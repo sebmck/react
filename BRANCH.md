@@ -4,7 +4,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/status-dark.png">
-  <img alt="Current status. December 22, 2026, 6:43 PM CST. React issues fixed: 135, +25 unreported, bugs that we found. Bundle size: 1.11× larger (React today 68.8 KB, This branch 76.1 KB). With hydration: 1.18× larger (React today 68.8 KB, This branch 81.4 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Update rows with own comparison, 2.2× slower; Render a parent again, first times, 1.7× slower; Update 1 row with own comparison, 1.7× slower; Change a text, first times, 1.5× slower; Update in a transition, first times, 1.4× slower; Change a title, first times, 1.3× slower; Choose another option, 1.3× slower; Move the last of 3 rows, 1.3× slower; Swap two of 3 rows, 1.3× slower; Set a state, first times, 1.3× slower; Suspense waits for new data, 1.2× slower; Hide and show an Activity, 1.2× slower; Start a transition, 1.16× slower; Go to another page, 1.16× slower; Update a store, 1.09× slower; Update 10,000 components, 1.08× slower; Press a key in a page with 200 rows, 1.07× slower; Update in a transition, later, 1.07× slower. Working on: Many updates at once, being tested; A smaller core, being tested; The action of a form in a portal, being tested; An API for DevTools, being tested; Element templates, being tested; Small updates as cheap as today, being built; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Short names for the fields that React uses internally, being built; Keep the fallback from the server until the content is ready, being built; Make the bundle smaller, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
+  <img alt="Current status. December 22, 2026, 6:59 PM CST. React issues fixed: 135, +27 unreported, bugs that we found. Bundle size: 1.11× larger (React today 68.8 KB, This branch 76.5 KB). With hydration: 1.19× larger (React today 68.8 KB, This branch 81.8 KB). Memory, 10,000 rows: 2.2× less (React today 21.2 MB, This branch 9.4 MB). Memory, usual page: 1.1× more (React today 2.58 MB, This branch 2.84 MB). Bugs fixed by area: Forms and inputs, 22; Events and elements, 18; Server Components, 15; Components and hooks, 14; Development and tests, 12; Hydration, 12; Rendering on the server, 11; Suspense, lazy and actions, 11; Media and resources, 7; View transitions, 7; Memory, 6. Slower than React today: Render a parent again, first times, 1.7× slower; Change a title, first times, 1.5× slower; Change a text, first times, 1.4× slower; Update in a transition, first times, 1.4× slower; Set a state, first times, 1.4× slower; Move the last of 3 rows, 1.3× slower; Hide and show an Activity, 1.2× slower; Suspense waits for new data, 1.2× slower; Swap two of 3 rows, 1.2× slower; Go to another page, 1.16× slower; Start a transition, 1.1× slower; Update a store, 1.09× slower; Update 10,000 components, 1.08× slower; Update in a transition, later, 1.07× slower; Update 40 nested components, 1.07× slower; Set a state, later, 1.06× slower; Remove and add a Suspense root, 1.04× slower; Show other elements, 1.04× slower. Working on: A smaller core, being tested; The action of a form in a portal, being tested; Element templates, being tested; Small updates as cheap as today, being built; Need less memory on ordinary pages too, being built; Be as fast as today the first time something happens, being built; Be as fast as today in Firefox and Safari too, being built; Short names for the fields that React uses internally, being built; Keep the fallback from the server until the content is ready, being built; Make the bundle smaller, being built; More realistic benchmarks, being built." src="branch-graphs/status-light.png">
 </picture>
 
 <!-- /status -->
@@ -41,9 +41,9 @@ Compared to React today:
 
 ### ⚠️ What doesn't yet
 
-- **Some small updates take longer,** above all the first 500 times. For example, a title that changes takes 8.6 µs then instead of 6.4. Rows with their own comparison take up to 2.2 times as long. In [four real apps](#real-apps) nobody would notice it so far, but it's what most apps do all the time, so it's what we work on most. [All of them](#whats-slower) are in Status.
+- **Some small updates take longer,** above all the first 500 times. For example, a title that changes takes 7.6 µs then instead of 5.2. In [four real apps](#real-apps) nobody would notice it so far, but it's what most apps do all the time, so it's what we work on most. [All of them](#whats-slower) are in Status.
 - **Without `memo`, an interrupted page can still start over,** like in React today. That happens if the text that someone types is in the same component as the page. [Rows with `memo`](#known-gaps) keep what they have.
-- **It's larger.** `react-dom/client` is 76.1 KB in an app that only uses `createRoot`, and 81.4 KB if it uses `hydrateRoot`. React today is 68.8 KB in both, minified and gzipped. In real apps with Vite 8, it's 6.7 to 7.2 KB more. Everyone pays for that, so getting it down is [really important](#-priorities).
+- **It's larger.** `react-dom/client` is 76.5 KB in an app that only uses `createRoot`, and 81.8 KB if it uses `hydrateRoot`. React today is 68.8 KB in both, minified and gzipped. In real apps with Vite 8, it's 6.7 to 7.2 KB more. Everyone pays for that, so getting it down is [really important](#-priorities).
 - **The DevTools you have installed don't work with it.** They have to be [built from this branch](#-use-it-in-your-app).
 
 [Status](#-status) has the rest.
@@ -193,9 +193,11 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 18:57:** Rows with their own comparison, `memo(Row, compare)`, are [faster than in React today](https://github.com/sebmck/react/commit/76fab58e4b) now. Updating all 4,000 takes 1.13 ms instead of 2.74, and one of them 155 µs instead of 430. A context that none of 100 rows read changes in 0.65 µs instead of 1.40. DevTools read React [through an API](https://github.com/sebmck/react/commit/fee75bb44d), so the next release can come with an extension to install. 18 of the things we time are still slower than in React today.
+- **Dec 22, 18:57:** Two more bugs are fixed that React today has too: content in a hidden `Activity` [could go missing for good](https://github.com/sebmck/react/commit/cd8ad5f778) if it needed a stylesheet, and HTML that React had hidden itself [was thrown away](https://github.com/sebmck/react/commit/71469f8c4e) as a mismatch.
 - **Dec 22, 18:42:** Choosing another option of a `<select>` [takes 1.90 µs instead of 2.55](https://github.com/sebmck/react/commit/5e9786a0bf), as long as in React today. An error in an interrupted transition takes [a quarter of the time](https://github.com/sebmck/react/commit/bf4bb4caa4), 21 µs instead of 82. And [less code for the DOM](https://github.com/sebmck/react/commit/52eb160e51) makes React 0.3 to 0.4 KB smaller.
 - **Dec 22, 18:20:** Eleventh release: [91a3473](https://github.com/sebmck/react/releases/tag/one-update-path-91a3473402). It fixes two bugs where a component could show a wrong context value, and small updates, clicks and mouse moves are faster.
-- **Dec 22, 18:07:** With what was merged this evening, 19 of the things we time are slower than in React today. The graphs before had 32, although some of the small cases are measured differently now. For example, opening a dialog over 1,000 rows takes 185 µs instead of 320, and moving the mouse takes less than half as long. [The graphs](#-status) show all of them.
+- **Dec 22, 18:07:** With what was merged this evening, 19 of the things we time were slower than in React today. The graphs before had 32, although some of the small cases are measured differently since then. For example, opening a dialog over 1,000 rows takes 185 µs instead of 320, and moving the mouse takes less than half as long. [The graphs](#-status) show all of them.
 - **Dec 22, 18:04:** Content that waits in `Suspense` [no longer keeps an old context value](https://github.com/sebmck/react/commit/88cd6d7d76), and [development builds release what a list removed](https://github.com/sebmck/react/commit/57a3b9d267). Both bugs were ours, and are in our last release.
 - **Dec 22, 17:45:** [Builds and type checks are faster](https://github.com/sebmck/react/commit/5c59b91bbc). A complete type check after a change takes 28 s instead of 117, and a stable release about a third less CPU time once most files are cached. It started with [a pull request by Sam Saccone](https://github.com/sebmck/react/pull/7), and two of its ideas are in there.
 - **Dec 22, 17:37:** [Small updates and events are faster](https://github.com/sebmck/react/commit/8b7fe2f48c). After 40,000 times, a title that changes with `flushSync` takes 0.76 µs, and React today takes 0.86. A click in a list of 200 rows takes 10 µs instead of 19, about as long as today. React also only listens to CSS transitions and animations [once an app uses them](https://github.com/sebmck/react/commit/39bb65e381). The first 500 updates are still slower than today.
@@ -346,6 +348,15 @@ The same app, but only until React is done:
   <img alt="An ordinary app on a slow processor: React’s part" src="branch-graphs/app-react-light.png">
 </picture>
 
+### Create, change and clear lists
+
+What tables and feeds do, until React is done. The browser’s own layout isn’t in here, and it’s most of what someone waits for.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/list-operations-dark.png">
+  <img alt="Create, change and clear lists" src="branch-graphs/list-operations-light.png">
+</picture>
+
 ### Long lists and big pages
 
 Thousands of rows or components, after a warm-up. That’s where this branch started, so it’s also where it’s best.
@@ -434,52 +445,52 @@ In Firefox, updating all rows and 10,000 components probably takes longer than w
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
 | Render a parent again, first times. With flushSync, the first 500 times | 5.60 µs | 9.60 µs | 🔴 71% slower |
-| Change a text, first times. With flushSync, the first 500 times | 6.00 µs | 8.80 µs | 🔴 47% slower |
-| Update in a transition, first times. startTransition, the first 500 times | 10.8 µs | 14.6 µs | 🔴 35% slower |
-| Change a title, first times. With flushSync, the first 500 times | 6.40 µs | 8.60 µs | 🔴 34% slower |
-| Set a state, first times. With setState, the first 500 times | 9.55 µs | 12.0 µs | 🔴 26% slower |
-| Update in a transition, later. startTransition, after 40,000 times | 2.75 µs | 2.95 µs | 🔴 7% slower |
-| Set a state, later. With setState, after a warm-up | 2.60 µs | 2.75 µs | 🔴 6% slower |
+| Change a title, first times. With flushSync, the first 500 times | 5.20 µs | 7.60 µs | 🔴 46% slower |
+| Change a text, first times. With flushSync, the first 500 times | 5.40 µs | 7.80 µs | 🔴 44% slower |
+| Update in a transition, first times. startTransition, the first 500 times | 10.6 µs | 14.4 µs | 🔴 36% slower |
+| Set a state, first times. With setState, the first 500 times | 9.00 µs | 12.2 µs | 🔴 36% slower |
+| Update in a transition, later. startTransition, after 40,000 times | 2.70 µs | 2.90 µs | 🔴 7% slower |
+| Set a state, later. With setState, after a warm-up | 2.35 µs | 2.50 µs | 🔴 6% slower |
 | Render a parent again, later. With flushSync, after a warm-up | 0.75 µs | 0.70 µs | 🟢 7% faster |
-| Change a text, later. With flushSync, after a warm-up | 0.65 µs | 0.60 µs | ⚪ Unclear |
 | Change a title, later. With flushSync, after a warm-up | 0.60 µs | 0.55 µs | ⚪ Unclear |
+| Change a text, later. With flushSync, after a warm-up | 0.65 µs | 0.55 µs | 🟢 18% faster |
 
-Measured on [`9b44b5b`](https://github.com/sebmck/react/commit/9b44b5bc88).
+Measured on [`962e3c8`](https://github.com/sebmck/react/commit/962e3c87d9).
 
 **Small changes and events, after a warm-up**
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| Update rows with own comparison. memo(Row, compare), 4,000 rows | 1.25 ms | 2.76 ms | 🔴 2.2x slower |
-| Update 1 row with own comparison. memo(Row, compare), 4,000 rows | 355 µs | 600 µs | 🔴 69% slower |
-| Choose another option. Of a select | 1.90 µs | 2.55 µs | 🔴 34% slower |
-| Move the last of 3 rows. Each is a memo component | 1.00 µs | 1.30 µs | 🔴 30% slower |
-| Swap two of 3 rows. With keys | 1.05 µs | 1.35 µs | 🔴 29% slower |
-| Suspense waits for new data. And then shows it | 6.50 µs | 8.05 µs | 🔴 24% slower |
-| Hide and show an Activity. With a few elements | 1.10 µs | 1.35 µs | 🔴 23% slower |
-| Start a transition. With useTransition | 3.65 µs | 4.25 µs | 🔴 16% slower |
-| Press a key in a page with 200 rows. With a handler | 2.70 µs | 2.90 µs | 🔴 7% slower |
-| Update 40 nested components. All get a new prop | 3.40 µs | 3.60 µs | ⚪ Unclear |
-| Click in a page with 200 rows. With a handler | 5.20 µs | 5.50 µs | ⚪ Unclear |
-| Press a key in a page with 20 rows. With a handler | 2.75 µs | 2.90 µs | ⚪ Unclear |
-| Run a form action. With one field | 11.9 µs | 12.4 µs | ⚪ About the same |
-| An error in a transition. That was interrupted | 129 µs | 134 µs | ⚪ About the same |
-| Update 10 nested components. All get a new prop | 1.15 µs | 1.20 µs | ⚪ About the same |
-| Show other elements. Like in a menu or a tab | 1.35 µs | 1.40 µs | ⚪ About the same |
-| Click in a page with 20 rows. With a handler | 5.05 µs | 5.20 µs | ⚪ About the same |
-| Remove and add a Suspense root. With one element | 7.70 µs | 7.80 µs | ⚪ About the same |
-| Swap two of 40 rows. With keys | 10.3 µs | 10.4 µs | ⚪ About the same |
-| Scroll in a page with 100 rows. Nothing in it listens | 0.25 µs | 0.25 µs | ⚪ About the same |
-| Change the selection in a page with 100 rows. Nothing in it listens | 0.30 µs | 0.25 µs | ⚪ Unclear |
-| Change an unread context. Above 100 rows | 1.95 µs | 1.55 µs | ⚪ Unclear |
-| Open and close a dialog. While 100 rows change | 46.6 µs | 36.2 µs | 🟢 29% faster |
-| Add or remove a row in a portal. 10 rows | 1.00 µs | 0.75 µs | 🟢 33% faster |
-| Add or remove a row. 10 rows | 2.10 µs | 1.55 µs | 🟢 35% faster |
-| Open and close a dialog over rows. 1,000 rows | 320 µs | 185 µs | 🟢 73% faster |
-| Move the mouse in a page with 20 rows. With a handler | 10.3 µs | 4.55 µs | 🟢 2.3x faster |
-| Move the mouse in a page with 200 rows. With a handler | 11.8 µs | 4.95 µs | 🟢 2.4x faster |
+| Move the last of 3 rows. Each is a memo component | 1.00 µs | 1.25 µs | 🔴 25% slower |
+| Hide and show an Activity. With a few elements | 1.05 µs | 1.30 µs | 🔴 24% slower |
+| Suspense waits for new data. And then shows it | 5.85 µs | 7.20 µs | 🔴 23% slower |
+| Swap two of 3 rows. With keys | 1.10 µs | 1.35 µs | 🔴 23% slower |
+| Start a transition. With useTransition | 3.65 µs | 4.00 µs | 🔴 10% slower |
+| Update 40 nested components. All get a new prop | 3.00 µs | 3.20 µs | 🔴 7% slower |
+| Run a form action. With one field | 12.2 µs | 12.8 µs | ⚪ About the same |
+| Remove and add a Suspense root. With one element | 7.30 µs | 7.60 µs | 🔴 4% slower |
+| Show other elements. Like in a menu or a tab | 1.30 µs | 1.35 µs | 🔴 4% slower |
+| Click in a page with 20 rows. With a handler | 4.65 µs | 4.75 µs | ⚪ About the same |
+| Swap two of 40 rows. With keys | 9.90 µs | 10.1 µs | ⚪ About the same |
+| Scroll in a page with 100 rows. Nothing in it listens | 0.20 µs | 0.20 µs | ⚪ About the same |
+| Press a key in a page with 20 rows. With a handler | 2.50 µs | 2.50 µs | ⚪ About the same |
+| Update 10 nested components. All get a new prop | 1.20 µs | 1.20 µs | ⚪ About the same |
+| Click in a page with 200 rows. With a handler | 4.50 µs | 4.40 µs | ⚪ About the same |
+| Choose another option. Of a select | 1.85 µs | 1.80 µs | ⚪ About the same |
+| Press a key in a page with 200 rows. With a handler | 2.75 µs | 2.65 µs | ⚪ About the same |
+| Update rows with own comparison. memo(Row, compare), 4,000 rows | 1.18 ms | 1.13 ms | ⚪ About the same |
+| Add or remove a row. 10 rows | 1.95 µs | 1.60 µs | 🟢 22% faster |
+| Change the selection in a page with 100 rows. Nothing in it listens | 0.25 µs | 0.20 µs | ⚪ Unclear |
+| Open and close a dialog. While 100 rows change | 47.0 µs | 37.2 µs | 🟢 26% faster |
+| Add or remove a row in a portal. 10 rows | 1.15 µs | 0.85 µs | 🟢 35% faster |
+| Open and close a dialog over rows. 1,000 rows | 340 µs | 205 µs | 🟢 66% faster |
+| Update 1 row with own comparison. memo(Row, compare), 4,000 rows | 305 µs | 155 µs | 🟢 2.0x faster |
+| Move the mouse in a page with 20 rows. With a handler | 10.4 µs | 4.65 µs | 🟢 2.2x faster |
+| Move the mouse in a page with 200 rows. With a handler | 10.6 µs | 4.60 µs | 🟢 2.3x faster |
+| Change an unread context. Above 100 rows | 1.80 µs | 0.65 µs | 🟢 2.8x faster |
+| An error in a transition. That was interrupted | 80.9 µs | 20.9 µs | 🟢 3.9x faster |
 
-Measured on [`9b44b5b`](https://github.com/sebmck/react/commit/9b44b5bc88).
+Measured on [`962e3c8`](https://github.com/sebmck/react/commit/962e3c87d9).
 
 **An ordinary app on a slow processor: until people see it**
 
@@ -539,6 +550,23 @@ Measured on [`4c6f6c5`](https://github.com/sebmck/react/commit/4c6f6c52d2).
 
 Measured on [`4c6f6c5`](https://github.com/sebmck/react/commit/4c6f6c52d2).
 
+**Create, change and clear lists**
+
+| | React today | This branch | Change |
+| --- | --- | --- | --- |
+| Clear 1,000 rows. All of them | 1.20 ms | 0.90 ms | 🟢 33% faster |
+| Clear 10,000 rows. All of them | 11.2 ms | 8.30 ms | 🟢 35% faster |
+| Remove one of 1,000 rows. With keys | 0.30 ms | 0.20 ms | ⚪ Unclear |
+| Create 1,000 rows. In an empty list | 1.80 ms | 1.20 ms | 🟢 50% faster |
+| Swap two of 1,000 rows. With keys | 2.00 ms | 1.30 ms | 🟢 54% faster |
+| Replace 1,000 rows. All of them | 3.70 ms | 2.30 ms | 🟢 61% faster |
+| Reverse 1,000 rows. With keys | 2.30 ms | 1.40 ms | 🟢 64% faster |
+| Add 1,000 rows. To a list of 10,000 | 3.10 ms | 1.80 ms | 🟢 72% faster |
+| Render the parent of 10,000 rows. None of them changes | 1.70 ms | 0.70 ms | 🟢 2.4x faster |
+| Create 10,000 rows. In an empty list | 91.9 ms | 8.90 ms | 🟢 10x faster |
+
+Measured on [`962e3c8`](https://github.com/sebmck/react/commit/962e3c87d9).
+
 **Long lists and big pages**
 
 | | React today | This branch | Change |
@@ -567,13 +595,13 @@ Measured on [`dff0c46`](https://github.com/sebmck/react/commit/dff0c46727) and [
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 81.4 KB | 🔴 18% larger |
-| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 76.1 KB | 🔴 11% larger |
+| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 81.8 KB | 🔴 19% larger |
+| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 76.5 KB | 🔴 11% larger |
 | Memory of an ordinary page. After 200 updates | 2.58 MB | 2.84 MB | 🔴 10% more |
 | Memory after 10 interruptions. 10,000 rows | 21.4 MB | 15.8 MB | 🟢 26% less |
 | Memory after an update. 10,000 rows | 21.2 MB | 9.4 MB | 🟢 2.2x less |
 
-Measured on [`09a992f`](https://github.com/sebmck/react/commit/09a992ff9c) and [`756dc3c`](https://github.com/sebmck/react/commit/756dc3ccbf).
+Measured on [`962e3c8`](https://github.com/sebmck/react/commit/962e3c87d9) and [`756dc3c`](https://github.com/sebmck/react/commit/756dc3ccbf).
 
 </details>
 
@@ -610,9 +638,8 @@ Nothing should be slower than in React today, so this comes before everything el
 | What's slower | State |
 | --- | --- |
 | The first 500 small updates | 🔨 We compared every function that one update runs with a [tiny React](#-experiments). About a third of what ours does is for nothing, like asking whether something is paused, or setting up contexts for children that nobody visits. A prototype asks once at the start whether anything special is going on. With it, the first 500 updates with `flushSync` take 8 to 20% fewer instructions than in React today, instead of 13 to 24% more. It isn't correct in every case yet, and has no times |
-| Rows with their own comparison | 🧪 The fix makes them faster than today, and is being tested |
 | `Activity` and `Suspense` | 🔨 `Activity` is only 5% slower than today with the [smaller core](#in-progress), instead of 33%. For `Suspense`, we [leave out a render that nobody needs](https://github.com/sebmck/react/issues/15). After a warm-up it takes half the instructions of React today then, but the first 10 times still take 42% more. It isn't timed or merged yet |
-| Swap or move one of a few rows | 🔨 Moving rows without fibers works. Swapping two of 3 takes 11.2 µs instead of 11.8, and React today takes 10.6. With 100 rows it's 36 µs, and React today takes 44. Those have 8 µs of the benchmark itself in them |
+| Swap or move one of a few rows | 🧪 Moving rows without fibers takes swapping two of 3 from 1.30 µs to 1.10, and React today takes 1.00. With 40 rows it's 7.65 µs, and React today takes 9.90. It waits for the smaller core |
 | `useTransition` and `startTransition` | 🧪 Each transition did the work for view transitions, even if the app has none. Without that, they take 7 to 8% fewer instructions than today after a warm-up, but still 14 to 20% more the first 500 times. It isn't timed yet, and waits for the smaller core |
 | A store or an own state in 10,000 components | 🔨 Being looked at. They're 8 to 9% slower |
 | Go to another page, and back | 🧪 The [smaller core](#in-progress) takes back two thirds of it. But a component that's added in a transition takes 57% more steps with it, so that has to be fixed first |
@@ -623,7 +650,6 @@ Nothing should be slower than in React today, so this comes before everything el
 | Work | State |
 | --- | --- |
 | Small updates as cheap as today: one element, a menu that opens, a click | 🔨 The most important one now. [The first part is merged](https://github.com/sebmck/react/commit/8b7fe2f48c), and later updates with `flushSync` take less time than in React today. The first 500 are still slower, and a short path for a single component is being built for them. [Known gaps](#known-gaps) has more |
-| Many updates at once: mark each parent only once | 🧪 1,000 components that update below 80 levels take 0.35 ms instead of 0.50, and React today takes 0.50 too. When tldraw opens, 1,216 stores change like that, and it takes 2% fewer instructions. It's being reviewed |
 | Need less memory on ordinary pages too, not only in long lists | 🔨 0.06 MB less since the last batch. What's left is mostly compiled code, so it gets better with less code |
 | Be as fast as today the first time something happens, not only after a warm-up | 🔨 We know the reason for small updates: the browser prepares each of our functions the first time it runs, and one update goes through 185 of them instead of 109. A short path for a single component, which goes through far fewer, is being reviewed |
 | Be as fast as today in Firefox and Safari too | 🔨 In Firefox, updating long lists takes between 6% less and 6% more time than today. In Safari's engine, clicks and keys are as fast as today or up to 7% faster on a Mac, except for the first keys. A change that makes clicks 7 to 12% faster than today isn't merged yet |
@@ -632,7 +658,6 @@ Nothing should be slower than in React today, so this comes before everything el
 | The action of a form in a portal, if an outer form prevents its own | 🧪 [Decided today](https://github.com/sebmck/react/issues/9). It works in the three browsers with clicks, Enter and `requestSubmit()`, and it's being reviewed |
 | Keep the fallback from the server until the content is ready | 🔨 [Decided today](https://github.com/sebmck/react/issues/10). React did this for three weeks in 2022 and took it back, probably because other parts of the page then waited too. We'll hydrate the fallback like other HTML, so that doesn't happen |
 | Make the bundle smaller, above all in real apps | 🔨 We measured [what each part costs](#what-the-extra-size-buys), and found nothing that can go for free. So it gets smaller where we need less code for the same thing, and where every app downloads code that only the experimental version uses |
-| An API for DevTools, so that they don't read or change fibers | 🧪 Works, and all of their 614 tests pass. With DevTools open, mounting takes 8% more instructions than before, and updating all rows 39% fewer. The next releases should come with a DevTools extension to install |
 | Element templates: with a compiler, React only compares values | 🧪 Finished and reviewed, also with components and lists inside. Compared to the same compiler without templates, rows take 16 to 28% fewer instructions to mount, and 34 to 44% fewer to update, but only 11% if there's a component inside. Hydrating those takes 5.6% more. It costs every app 0.5 to 0.6 KB, also those without a compiler, so we may wait with it until one can be used |
 | More realistic benchmarks | 🔨 Being built |
 
@@ -660,7 +685,6 @@ Nothing should be slower than in React today, so this comes before everything el
 - **Updates of thousands of components at once can still be slower than in React today.** 10,000 components that each set their own state take 3.0 ms instead of 2.7, 10,000 that read a store 3.2 instead of 2.8, and typing into one of 1,000 inputs that share their state 0.60 instead of 0.50. Those times are from before [the last fixes](https://github.com/sebmck/react/commit/329a4b0422), which made all three faster, and they're being measured again. Removing and adding every other row of a long list, again and again, takes 14% more instructions.
 - **An app that's bundled with Rollup's `preserveModules` may not start** if React is part of the bundle, and something reads a name from `import * as React` that's only known when it runs. That's a bug in Rollup, and it works with React today because that isn't an ES module. We can avoid it, but then all other apps would be 0.2 to 1.4 KB larger. Without `preserveModules`, or with React as an external package, it works.
 - **The first transitions over a long list take up to about 30% more instructions than with React today,** and about the same after 100. If comparing the rows pauses, all rows after that get a fiber. The smaller core that we're building removes most of that.
-- **Rows with their own comparison, `memo(Row, compare)`, take longer.** 4,000 of them take 1.90 ms to update instead of 1.20, and one of them 0.56 instead of 0.30. With a fix that isn't merged yet, it's 1.10 and 0.16.
 - **React Native** was only tested with its test suites, not in an app.
 - **Safari and Firefox:** 300 random apps, and pages used like a person would, behave the same as with React today in Firefox and WebKit, except for bugs that are fixed here. Updates are [slower in Firefox](#known-gaps). Safari itself, phones and real keyboards for languages like Japanese haven't been tested.
 
@@ -1210,6 +1234,8 @@ We found these while working on this branch. Each one happens in React today, wi
 - Elements [keep the names](https://github.com/sebmck/react/commit/4f62c0f0d2) they had during a view transition.
 - A boundary is animated in a view transition [if only a `ref` changed](https://github.com/sebmck/react/commit/29a853d967).
 - If many empty components in a list each show an element, [it gets slow much faster](https://github.com/sebmck/react/commit/df92b0a516) than the list gets longer: 4,000 take 44 ms, and here 2.3. With [two elements each](https://github.com/sebmck/react/commit/c1c16532a3), it's 113 ms, and here 3.5.
+- Content in a hidden `Activity` [can go missing for good](https://github.com/sebmck/react/commit/cd8ad5f778) if it needs a stylesheet.
+- HTML that React has hidden itself [is thrown away as a mismatch](https://github.com/sebmck/react/commit/71469f8c4e) when it hydrates.
 - A `<textarea>` that has its text as children [becomes empty](https://github.com/sebmck/react/commit/34d16bf4a8) when its component renders again.
 - Typing in a form [gets slower with every input](https://github.com/sebmck/react/commit/d5260049bb) in it. With 1,000 inputs, a keystroke takes 0.12 ms, and here 0.01.
 - Selecting another row [takes longer the longer the list is](https://github.com/sebmck/react/commit/184b4ade28), although only two rows change. Doing that 200 times in 16,000 rows takes 129 ms, and here 0.6.
