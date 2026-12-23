@@ -102,6 +102,128 @@ describe('unusual values', () => {
     expect(container.innerHTML).toBe('next');
   });
 
+  it('shows the closest boundary if a prop throws when it is read', async () => {
+    const {jsx} = require('react/jsx-runtime');
+    const Outer = createBoundary();
+    const Inner = createBoundary();
+    const Context = React.createContext(null);
+    const PassesOn = React.memo(({children}) => children);
+    const places = {
+      'directly in it': child => child,
+      'in an element': child => <p>{child}</p>,
+      'next to a component': child => (
+        <p>
+          <PassesOn>text</PassesOn>
+          {child}
+        </p>
+      ),
+      'in a fragment': child => (
+        <>
+          <i />
+          {child}
+        </>
+      ),
+      'in a provider': child => <Context value={null}>{child}</Context>,
+      'in a memo component': child => <PassesOn>{child}</PassesOn>,
+      'in a Suspense boundary': child => (
+        <React.Suspense>{child}</React.Suspense>
+      ),
+    };
+    const names = Object.keys(places);
+    for (let i = 0; i < names.length; i++) {
+      const App = ({count}) => (
+        <Outer key={names[i]}>
+          <div>
+            {count}
+            <Inner>
+              {places[names[i]](
+                jsx('b', {
+                  children: 'text',
+                  get title() {
+                    if (count === 1) {
+                      throw new Error(names[i]);
+                    }
+                    return 'title';
+                  },
+                }),
+              )}
+            </Inner>
+          </div>
+        </Outer>
+      );
+      errors.length = 0;
+      await act(() => root.render(<App count={0} />));
+      expect(container.querySelector('b').title).toBe('title');
+      await act(() => root.render(<App count={1} />));
+      expect(container.innerHTML).toBe('<div>1failed</div>');
+      expect(errors).toEqual(['caught ' + names[i]]);
+    }
+  });
+
+  it('shows the closest boundary if the value of a context throws', async () => {
+    const {jsx} = require('react/jsx-runtime');
+    const Boundary = createBoundary();
+    const Throwing = React.createContext('default');
+    const Other = React.createContext('default');
+    let setCount;
+    let setInner;
+    let canThrow = false;
+    const read = context => {
+      const Reads = () => React.useContext(context);
+      return <Reads />;
+    };
+    function Inner() {
+      const [count, _setCount] = React.useState(0);
+      setInner = _setCount;
+      return count;
+    }
+    const inner = <Inner />;
+    function App() {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <>
+          <Other value="outer">
+            <p>
+              <Boundary>
+                {jsx(Throwing.Provider, {
+                  get value() {
+                    if (canThrow) {
+                      throw new Error('from the value');
+                    }
+                    return count;
+                  },
+                  children: <i>{inner}</i>,
+                })}
+              </Boundary>
+              {count}
+              {read(Other)}
+              {read(Throwing)}
+            </p>
+          </Other>
+          {read(Other)}
+        </>
+      );
+    }
+    for (let i = 0; i < 2; i++) {
+      canThrow = false;
+      errors.length = 0;
+      await act(() => root.render(<App key={i} />));
+      expect(container.innerHTML).toBe('<p><i>0</i>0outerdefault</p>default');
+      canThrow = true;
+      // The second time, only something in the provider updates.
+      await act(() => (i === 0 ? setCount(1) : setInner(1)));
+      expect(errors).toEqual(['caught from the value']);
+      const count = i === 0 ? 1 : 0;
+      expect(container.innerHTML).toBe(
+        `<p>failed${count}outerdefault</p>default`,
+      );
+      // Nothing of it is left for other renders.
+      await act(() => setCount(5));
+      expect(container.innerHTML).toBe('<p>failed5outerdefault</p>default');
+    }
+  });
+
   it('compares with each memo if there is one in another', async () => {
     const log = [];
     const Row = ({text}) => {

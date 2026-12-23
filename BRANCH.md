@@ -697,6 +697,8 @@ KEYED_LIST_SEEDS=2000 yarn test ReactDOMKeyedListFuzz
 
 `ReactResumingContextFuzz` does that too. Run its small case again with `CONTEXT_FUZZ_CASE='{...}'`, add `CONTEXT_FUZZ_DEBUG=1` to see each action and the page after it, and `CONTEXT_FUZZ_DOM=1` to use React DOM. If it only fails without React DOM, look at the test renderer first.
 
+**What nothing runs.** Random apps only find what they can do. So we also counted which branches of the reconciler no test, search or real app gets to. There were 360, and scenarios written for those found two bugs that everything else had missed: updates of arrays that an app changes in place, and errors in props that no error boundary caught. 93 of them are reached now, and compared with React today. Six could never run and are gone. 124 aren't sorted yet.
+
 After a change, run new seeds, not only those that passed before. To trust a random test, break something on purpose and check that it fails.
 
 ## 🧪 Tests
@@ -827,6 +829,9 @@ We found these while working on this branch. Each one happens in React today, wi
 - An error in an action [only shows once all actions are done](https://github.com/sebmck/react/commit/7edf808765). If the action calls `start` after an `await`, its error [is lost](https://github.com/sebmck/react/commit/42a4cb1894).
 - If an urgent update fails while a transition waits for data, [fallbacks replace what's on the page](https://github.com/sebmck/react/commit/286ae06c74).
 - If two parts of a page start to wait for data shortly after each other, React [renders them over and over](https://github.com/sebmck/react/commit/66804d5937) until it arrives. The page looks done, but the processor stays busy. The same happens if a click waits for data and [also changes a deferred value](https://github.com/sebmck/react/commit/b86408eb6a).
+- If a component throws an object whose `then` throws when it's read, no error boundary shows, and the root never renders again.
+- If content waits for data while a form is sent, `useFormStatus` has `undefined` for `pending` in it once it appears, instead of `false`.
+- If the `value` of a context throws when it's read, other components can read a wrong value of their contexts after that, even one of React's own objects.
 - If a page is thousands of elements deep, most of it [can be missing](https://github.com/sebmck/react/commit/50bf62c94c) in the HTML from the server, without an error.
 - If a Server Component's result is read so deep in a page that the stack overflows, the server [keeps that error](https://github.com/sebmck/react/commit/3249ecba17) instead of trying again.
 - In Safari's engine, if the element under the mouse is removed, `onMouseEnter` [is called again](https://github.com/sebmck/react/commit/124cfeeb6b) for elements that the mouse never left.

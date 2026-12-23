@@ -3333,7 +3333,6 @@ function updateContextProvider(
 ) {
   const context: ReactContext<any> = workInProgress.type;
   const newProps = workInProgress.pendingProps;
-  const newValue = newProps.value;
 
   if (__DEV__) {
     if (!('value' in newProps)) {
@@ -3346,7 +3345,7 @@ function updateContextProvider(
     }
   }
 
-  pushProvider(workInProgress, context, newValue);
+  pushProvider(workInProgress, context, newProps);
 
   const newChildren = newProps.children;
   reconcileChildren(current, workInProgress, newChildren, renderLanes);
@@ -3626,7 +3625,7 @@ export function pushResumedWork(
       pushProvider(
         workInProgress,
         workInProgress.type,
-        workInProgress.memoizedProps.value,
+        workInProgress.memoizedProps,
       );
       break;
   }
@@ -3666,9 +3665,8 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
       pushHostContainer(workInProgress, workInProgress.stateNode.containerInfo);
       break;
     case ContextProvider: {
-      const newValue = workInProgress.memoizedProps.value;
       const context: ReactContext<any> = workInProgress.type;
-      pushProvider(workInProgress, context, newValue);
+      pushProvider(workInProgress, context, workInProgress.memoizedProps);
       break;
     }
     case Profiler:

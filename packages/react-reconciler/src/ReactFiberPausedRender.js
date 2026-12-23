@@ -52,6 +52,7 @@ import {
   checkIfContextChanged,
   readCurrentValue,
   hasChangedProvider,
+  hasSameValue,
   providesChangedContext,
 } from './ReactFiberNewContext';
 import type {KeptEarlyRenders} from './ReactFiberEarlyRender';
@@ -439,7 +440,7 @@ export function trackChangesOfCommit(
       getNodeChanges(root, permanent).self = change;
       if (
         finished.tag === ContextProvider &&
-        !is(finished.memoizedProps.value, permanent.memoizedProps.value)
+        !hasSameValue(finished.memoizedProps, permanent.memoizedProps)
       ) {
         markContextChanged(pausedRenders, finished.type);
       } else if (isTransitionAwareForm(finished)) {
@@ -456,7 +457,7 @@ export function trackChangesOfCommit(
         markChanged(root, leaf, change);
         if (
           leaf.tag === ContextProvider &&
-          !is(leaf.memoizedProps.value, nextProps.value)
+          !hasSameValue(leaf.memoizedProps, nextProps)
         ) {
           markContextChanged(pausedRenders, leaf.type);
         }
@@ -1324,7 +1325,7 @@ function reuseOnlyChildren(
 ): void {
   if (
     child.tag === ContextProvider &&
-    !is(child.memoizedProps.value, nextProps.value)
+    !hasSameValue(child.memoizedProps, nextProps)
   ) {
     // What's below it read the value from before.
     markOutdatedReadsInTree(root, child, new Set([child.type]), true);
@@ -1903,7 +1904,7 @@ function findOutdatedChildren(
         readNodeChanges(root, fiber).below > since &&
         // If it was removed since, it has no props anymore.
         fiber.memoizedProps !== null &&
-        !is(fiber.memoizedProps.value, props.value))
+        !hasSameValue(fiber.memoizedProps, props))
     ) {
       return true;
     }

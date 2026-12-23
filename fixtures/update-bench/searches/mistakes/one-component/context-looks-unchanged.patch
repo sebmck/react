@@ -1,13 +1,13 @@
 diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
-index 8435dee5f4..e52a04c984 100644
+index 27e7b117e1..e90d655401 100644
 --- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
 +++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
-@@ -916,8 +916,6 @@ function updateProvider(
+@@ -1202,8 +1202,6 @@ function updateProvider(
    }
    const context: ReactContext<any> = fiber.type;
    const didContextChangeAbove = didContextChange;
 -  didContextChange =
--    didContextChangeAbove || !is(prevProps.value, nextProps.value);
+-    didContextChangeAbove || !hasSameValue(prevProps, nextProps);
    let status: DirectUpdateStatus = NeedsFiber;
-   pushProvider(fiber, context, nextProps.value);
    try {
+     pushProvider(fiber, context, nextProps);

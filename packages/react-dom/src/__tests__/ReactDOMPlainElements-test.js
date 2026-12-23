@@ -782,6 +782,40 @@ describe('ReactDOMPlainElements', () => {
     expect(container.querySelectorAll('[title="d"]').length).toBe(300);
   });
 
+  it('creates what is next to a portal in its own document', async () => {
+    const otherDocument = document.implementation.createHTMLDocument();
+    const created = [];
+    const createElement = otherDocument.createElement;
+    otherDocument.createElement = function (type) {
+      created.push(type);
+      return createElement.apply(this, arguments);
+    };
+    const App = ({isAdded}) => (
+      <main>
+        {ReactDOM.createPortal(
+          <p>
+            <b>in the portal</b>
+            {isAdded ? <i /> : null}
+          </p>,
+          otherDocument.body,
+        )}
+        <p>
+          <b>next to it</b>
+          {isAdded ? <u /> : null}
+        </p>
+      </main>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App isAdded={false} />));
+    created.length = 0;
+    await act(() => root.render(<App isAdded={true} />));
+    expect(created).toEqual(['i']);
+    expect(container.innerHTML).toBe(
+      '<main><p><b>next to it</b><u></u></p></main>',
+    );
+    await act(() => root.unmount());
+  });
+
   it('changes between an element and a text that is the only child', async () => {
     const App = ({child}) => <p>{child}</p>;
     const root = ReactDOMClient.createRoot(container);

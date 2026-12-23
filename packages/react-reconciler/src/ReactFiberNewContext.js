@@ -92,13 +92,25 @@ export function exitDisallowedContextReadInDEV(): void {
 
 // The contexts of the providers on the stack that have a different value than before.
 const changedContexts: Array<ReactContext<any>> = [];
+// The providers that these are from.
+const changedProviders: Array<Fiber> = [];
+
+// Reading the value can throw. This is also asked in a commit, which must not fail, and where
+// a provider is rendered with that value, it throws again.
+export function hasSameValue(prevProps: any, nextProps: any): boolean {
+  try {
+    return prevProps === nextProps || is(prevProps.value, nextProps.value);
+  } catch {
+    return false;
+  }
+}
 
 function didProviderChange(providerFiber: Fiber): boolean {
   const current = providerFiber.alternate;
   return (
     current !== null &&
     providerFiber.tag === ContextProvider &&
-    !is(current.memoizedProps.value, providerFiber.pendingProps.value)
+    !hasSameValue(current.memoizedProps, providerFiber.pendingProps)
   );
 }
 
@@ -135,19 +147,20 @@ export function providesChangedContext(fiber: Fiber): boolean {
     : didProviderChange(fiber);
 }
 
+// The value is read once it's on the stack. So if that throws, it can be popped like any other.
 export function pushProvider<T>(
   providerFiber: Fiber,
   context: ReactContext<T>,
-  nextValue: T,
+  props: any,
 ): void {
   if (didProviderChange(providerFiber)) {
     changedContexts.push(context);
+    changedProviders.push(providerFiber);
   }
   // $FlowFixMe[constant-condition]
   if (isPrimaryRenderer) {
     push(valueCursor, context._currentValue, providerFiber);
 
-    context._currentValue = nextValue;
     if (__DEV__) {
       push(rendererCursorDEV, context._currentRenderer, providerFiber);
 
@@ -163,10 +176,10 @@ export function pushProvider<T>(
       }
       context._currentRenderer = rendererSigil;
     }
+    context._currentValue = props.value;
   } else {
     push(valueCursor, context._currentValue2, providerFiber);
 
-    context._currentValue2 = nextValue;
     if (__DEV__) {
       push(renderer2CursorDEV, context._currentRenderer2, providerFiber);
 
@@ -182,6 +195,7 @@ export function pushProvider<T>(
       }
       context._currentRenderer2 = rendererSigil;
     }
+    context._currentValue2 = props.value;
   }
 }
 
@@ -189,8 +203,9 @@ export function popProvider(
   context: ReactContext<any>,
   providerFiber: Fiber,
 ): void {
-  if (didProviderChange(providerFiber)) {
+  if (changedProviders[changedProviders.length - 1] === providerFiber) {
     changedContexts.pop();
+    changedProviders.pop();
   }
   const currentValue = valueCursor.current;
 

@@ -249,8 +249,8 @@ function mountNode(
         return false;
       }
       const context: ReactContext<any> = fiber.type;
-      pushProvider(fiber, context, props.value);
       try {
+        pushProvider(fiber, context, props);
         return mountChildren(
           fiber,
           props.children,

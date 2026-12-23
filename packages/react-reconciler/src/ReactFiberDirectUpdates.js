@@ -78,6 +78,7 @@ import {
 import {
   checkIfContextChanged,
   mayReadContext,
+  hasSameValue,
   popProvider,
   pushProvider,
 } from './ReactFiberNewContext';
@@ -499,23 +500,23 @@ export function compareOnlyComponent(
   updated.renderId = PermanentFiberId;
   childOfOwner = child;
   canRenderNow = true;
-  if (providers !== null) {
-    // From the outside to the inside.
-    for (let i = providers.length - 1; i >= 0; i--) {
-      enterUnchanged(providers[i]);
-    }
-  }
   comparedComponent = updated;
   comparedStatus = NeedsFiber;
   needsContainer = true;
+  let entered = providers === null ? 0 : providers.length;
   try {
+    // From the outside to the inside.
+    while (entered > 0) {
+      enterUnchanged((providers as any)[--entered]);
+    }
     comparedStatus = compareUnchanged(updated);
   } catch {
-    // It throws again when it renders from the root, so that the right boundary handles it.
+    // The value of a provider around it throws now. It throws again when it renders from the
+    // root, so that the right boundary handles it.
   }
   leaveContainer();
   if (providers !== null) {
-    for (let i = 0; i < providers.length; i++) {
+    for (let i = entered; i < providers.length; i++) {
       leaveUnchanged(providers[i]);
     }
   }
@@ -587,13 +588,13 @@ function updateInside(parent: Fiber, isUnchanged: boolean): DirectUpdateStatus {
   if (!didContextChange && !includesSomeLane(parent.childLanes, renderLanes)) {
     return status;
   }
-  if (isUnchanged) {
-    enterUnchanged(parent);
-  }
   let node: Fiber = parent;
   let rows = didContextChange ? null : getChildrenWithWork(node);
   let child: Fiber | null = rows === null ? node.child : rows[0];
   try {
+    if (isUnchanged) {
+      enterUnchanged(parent);
+    }
     while (child !== null || node !== parent) {
       let previous = child;
       if (child === null) {
@@ -605,8 +606,8 @@ function updateInside(parent: Fiber, isUnchanged: boolean): DirectUpdateStatus {
       } else {
         const childStatus = compareUnchanged(child);
         if (childStatus === GoInside) {
-          enterUnchanged(child);
           node = child;
+          enterUnchanged(node);
           rows = didContextChange ? null : getChildrenWithWork(node);
           child = rows === null ? node.child : rows[0];
           continue;
@@ -640,7 +641,7 @@ function updateInside(parent: Fiber, isUnchanged: boolean): DirectUpdateStatus {
 
 function enterUnchanged(fiber: Fiber): void {
   if (fiber.tag === ContextProvider) {
-    pushProvider(fiber, fiber.type, fiber.memoizedProps.value);
+    pushProvider(fiber, fiber.type, fiber.memoizedProps);
   } else if (fiber.tag === HostPortal) {
     portalDepth++;
   }
@@ -718,12 +719,19 @@ function compareNode(
     // first.
     return prevProps !== nextProps ? AlwaysNeedsFiber : NeedsFiber;
   }
-  comparedDepth++;
-  const status =
-    fiber.ref === nextRef || canUpdateRefDirectly(fiber, nextRef)
-      ? updateByTag(fiber, prevProps, nextProps, nextRef)
-      : AlwaysNeedsFiber;
-  comparedDepth--;
+  const depth = comparedDepth++;
+  let status: DirectUpdateStatus = NeedsFiber;
+  try {
+    status =
+      fiber.ref === nextRef || canUpdateRefDirectly(fiber, nextRef)
+        ? updateByTag(fiber, prevProps, nextProps, nextRef)
+        : AlwaysNeedsFiber;
+  } catch {
+    // A prop can throw when it's read, or the comparison of a memo component, or something
+    // that it adds can't be created. That happens again when this one has a fiber, so that
+    // the right boundary handles it.
+  }
+  comparedDepth = depth;
   if (status === AlwaysNeedsFiber) {
     fiber.mode |= NeedsFiberMode;
   } else if (status === NeedsFiber) {
@@ -975,10 +983,6 @@ function updateChangedElement(
         true,
         getContextToAdd,
       );
-    } catch {
-      // Something that it adds can't be created. It throws again when this element renders
-      // with a fiber, so that the right boundary handles it.
-      return NeedsFiber;
     } finally {
       if (containerOutsideOfPortal !== null) {
         restoreHostContainer(containerOutsideOfPortal);
@@ -1149,12 +1153,7 @@ function updateMemo(
   if (compare === null) {
     areEqual = shallowEqual(component.memoizedProps, nextProps);
   } else if (canRenderNow) {
-    try {
-      areEqual = compareMemo(fiber, compare, nextProps);
-    } catch {
-      // It throws again when it begins, so that it's the one that failed.
-      return NeedsFiber;
-    }
+    areEqual = compareMemo(fiber, compare, nextProps);
   } else {
     // Like a component, it's called in the order of the tree.
     return NeedsFiber;
@@ -1204,10 +1203,10 @@ function updateProvider(
   const context: ReactContext<any> = fiber.type;
   const didContextChangeAbove = didContextChange;
   didContextChange =
-    didContextChangeAbove || !is(prevProps.value, nextProps.value);
+    didContextChangeAbove || !hasSameValue(prevProps, nextProps);
   let status: DirectUpdateStatus = NeedsFiber;
-  pushProvider(fiber, context, nextProps.value);
   try {
+    pushProvider(fiber, context, nextProps);
     status = updateChildrenOfProps(fiber, prevProps, nextProps);
   } finally {
     popProvider(context, fiber);
