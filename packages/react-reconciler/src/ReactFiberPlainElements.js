@@ -760,10 +760,17 @@ export function commitPlainChildren(
   prevItem = nextItem = prevPosition = nextPosition = 0;
   isCommitting = true;
   updateChildren(fiber.stateNode, null as any, fiber);
-  const standIns = getKnownStandIns(before);
   if (before.nodes === after.nodes) {
     after.standIns = before.standIns;
-  } else if (standIns !== undefined) {
+  } else {
+    keepStandIns(before, after);
+  }
+}
+
+// In a function of its own, because it has a closure. That costs memory each time.
+function keepStandIns(before: PlainContent, after: PlainContent): void {
+  const standIns = getKnownStandIns(before);
+  if (standIns !== undefined) {
     // What stays keeps its own.
     const kept = createStandInList(
       after.nodes.map(node => standIns.fibers[before.nodes.indexOf(node)]),
