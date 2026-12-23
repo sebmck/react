@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberCommitWork.js b/packages/react-reconciler/src/ReactFiberCommitWork.js
+index 218048e069..41939b02b1 100644
+--- a/packages/react-reconciler/src/ReactFiberCommitWork.js
++++ b/packages/react-reconciler/src/ReactFiberCommitWork.js
+@@ -947,7 +947,7 @@ function hideOrUnhideAllChildrenOnFiber(
+     }
+     case OffscreenComponent: {
+       const offscreenState: OffscreenState | null = fiber.memoizedState;
+-      if (offscreenState !== null) {
++      if (offscreenState !== null && isHidden) {
+         // Found a nested Offscreen component that is hidden.
+         // Don't search any deeper. This tree should remain hidden.
+       } else {
