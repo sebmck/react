@@ -82,18 +82,22 @@ These numbers are from [ce0c1b17f5](https://github.com/sebmck/react/commit/ce0c1
 
 ## Real apps with their own tests
 
-We built four open source apps with this branch, and ran the tests that they have for a browser. That's how they notice if something looks or works differently. These ran in Chromium with production builds, with a version from shortly before [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e), next to React today:
+We built four open source apps with this branch, and ran the tests that they have for a browser. That's how they notice if something looks or works differently. These ran in Chromium with production builds, with [release 26](https://github.com/sebmck/react/releases/tag/one-update-path-978b3e0fff) or a version from shortly before it, next to React today:
 
-| App | Tests | Fail with both | Only with this branch |
-| --- | --- | --- | --- |
-| Actual, with and without screenshots | 259 | Some, because the server was busy | 0 |
-| Maputnik | 242 | 1 | 0 |
-| Docusaurus, a screenshot of each page | 291 | 0 | 2, because a file was preloaded twice. [Release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) fixes it |
-| Gutenberg, the pages of its components | 86 | 9 | 0 |
+| App | Tests | Full rounds | Fail with both | Only with this branch |
+| --- | --- | --- | --- | --- |
+| Actual, without screenshots | 259 | 1 | 1, but another one in each | 0 |
+| Maputnik | 242 | 3 | 1 | 0 |
+| Docusaurus, a screenshot of each page | 291 | 4 | 0 | 0 |
+| Gutenberg, the pages of its components | 86 | 3 | 9 | 0 |
 
-- **Actual:** its best round passes all 259 with release 24, and 258 with React today. What failed only with this branch passed alone in 191 of 192 runs, and that one test also failed once with React today.
+A test that failed in a round only with this branch ran again and again with both versions. None of them is a mistake of this branch:
+
+- **Actual:** its test for a filter fails because of a race in the app. If someone filters while the page still changes to another account, the filter is lost. That happened in 25 of 60 runs with React today, and in 6 of 60 with this branch.
+- **Maputnik:** a timer in its map closes a popup after a second, sometimes before the test does. That happened in 29 of 100 runs with React today, and in 28 of 100 with this branch. Two others only ran out of time, because the server was busy.
+- **Docusaurus:** a file was preloaded twice in [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e), and 2 tests noticed. That's fixed since [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67).
 - **Gutenberg:** its tests ask for old names of the pages, so we changed those. It has no screenshots to compare with, so React today made them.
-- **Not covered:** Firefox, Safari's engine, development, and newer releases.
+- **Not covered:** Firefox, Safari's engine, and development. We last compared Actual's screenshots shortly before release 24.
 
 ## Which features are used
 
