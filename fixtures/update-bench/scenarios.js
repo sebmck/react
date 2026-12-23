@@ -41,6 +41,7 @@ const PAGE_SCENARIOS = [
   'open',
   'hydrate',
   'first-click',
+  'early-click',
   'form',
   'filter',
   'dialog',
@@ -61,7 +62,7 @@ const DEVELOPMENT_SCENARIOS = [
   'development-update',
   'development-refresh',
 ];
-const NEEDS_HTML = ['hydrate', 'first-click'];
+const NEEDS_HTML = ['hydrate', 'first-click', 'early-click'];
 
 const BROWSER_FLAGS = [
   '--disable-frame-rate-limit',
@@ -106,6 +107,17 @@ async function runInPage(name, isInline, isModule) {
     } else {
       // The browser has it already, so this doesn't wait for the network.
       script.src = '/app.js';
+    }
+    if (name === 'early-click') {
+      // React only handles clicks once it's there, so the first ones are lost.
+      const button = document.querySelector('.card footer [aria-expanded]');
+      const click = () => {
+        if (button.getAttribute('aria-expanded') === 'false') {
+          button.click();
+        }
+      };
+      click();
+      setInterval(click, 10);
     }
     const start = performance.now();
     document.head.append(script);

@@ -162,6 +162,18 @@ const SCENARIOS = {
     };
   },
 
+  // Someone clicks as soon as the page from the server shows, and again until something
+  // happens. scenarios.js does that, because React isn't there yet.
+  async 'early-click'(start) {
+    const container = document.getElementById('root');
+    return {
+      'Click until the page reacts': await measure(() => {
+        hydrateApp(container, {page: 'tasks'});
+        return () => container.querySelector('.card .details') !== null;
+      }, start),
+    };
+  },
+
   async form() {
     const app = await openPage('tasks');
     await waitUntil(app.openDialog(3));
