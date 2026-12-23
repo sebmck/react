@@ -152,6 +152,53 @@ describe('ReactDOMReleasesMemory', () => {
     expect(rows.map(value => isReachable(value))).toEqual([true, false, false]);
   });
 
+  [false, true].forEach(hasEffect => {
+    const name = hasEffect ? 'something with an effect' : 'an element';
+    it(`releases ${name} each time a component hides it`, async () => {
+      let show;
+      const log = [];
+      const Content = ({value}) => {
+        React.useEffect(() => {
+          log.push('effect ' + value);
+          return () => log.push('cleanup ' + value);
+        }, [value]);
+        return <b>{value}</b>;
+      };
+      const App = () => {
+        const [shown, setShown] = React.useState(0);
+        show = setShown;
+        return (
+          <div>
+            {shown > 0 && (
+              <section title={shown}>
+                {hasEffect ? <Content value={shown} /> : <b>{shown}</b>}
+              </section>
+            )}
+          </div>
+        );
+      };
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App />));
+      for (let i = 1; i < 4; i++) {
+        await act(() => show(i));
+        const section = container.querySelector('section');
+        const fiber =
+          section[
+            Object.keys(section).find(key => key.startsWith('__reactFiber'))
+          ];
+        const props = fiber.memoizedProps;
+        expect(props.title).toBe(i);
+        log.length = 0;
+        await act(() => show(0));
+        expect(container.innerHTML).toBe('<div></div>');
+        expect(log).toEqual(hasEffect ? ['cleanup ' + i] : []);
+        // React lets go of it, also if the root has nothing to commit after that.
+        expect(fiber.child).toBe(null);
+        expect(fiber.memoizedProps).toBe(null);
+      }
+    });
+  });
+
   it('releases what an unmounted component had created (#30727)', async () => {
     let setShown;
     let created;

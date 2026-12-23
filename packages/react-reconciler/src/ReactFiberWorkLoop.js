@@ -161,6 +161,7 @@ import {
   MutationMask,
   LayoutMask,
   PassiveMask,
+  Placement,
   PlacementDEV,
   Visibility,
   DidDefer,
@@ -424,6 +425,7 @@ import {
 } from './ReactFiberGestureScheduler';
 import {repairPage} from './ReactFiberMutationTracking';
 import type {PausedRender} from './ReactFiberPausedRender';
+import {detachRemovedTrees} from './ReactFiberDirectChildren';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
   getParentOfChildren,
@@ -2258,6 +2260,9 @@ function performUpdateOfComponent(
   ReactSharedInternals.T = previousTransition;
   finishOnlyUpdate();
   releaseComparedFibers();
+  if (!hasPassiveEffects && (flags & Placement) !== NoFlags) {
+    detachRemovedTrees();
+  }
   markOnlyLaneFinished(
     root,
     lane,
@@ -5062,6 +5067,8 @@ function flushPassiveEffectsImpl() {
   if (updates !== null) {
     pendingOnlyUpdates = null;
     commitOnlyPassiveEffects(root, updates, lanes);
+    // Their cleanups needed what was removed.
+    detachRemovedTrees();
   } else {
     commitPassiveUnmountEffects(root.current);
     commitPassiveMountEffects(

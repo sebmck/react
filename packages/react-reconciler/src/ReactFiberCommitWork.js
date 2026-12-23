@@ -243,7 +243,10 @@ import {
   flagsOfOnlyUpdates,
 } from './ReactFiberDirectUpdates';
 import {getPlainNodes} from './ReactFiberPlainElements';
-import {getFlagsOfTree} from './ReactFiberDirectChildren';
+import {
+  forgetPreviousSiblings,
+  getFlagsOfTree,
+} from './ReactFiberDirectChildren';
 import {
   commitFragmentInstanceDeletionEffects,
   commitFragmentInstanceInsertionEffects,
@@ -1562,6 +1565,7 @@ export function commitOnlyMutations(
   } finally {
     currentHoistableContainer = null as any;
     resetInsertionPoints();
+    forgetPreviousSiblings();
     inProgressLanes = null;
     inProgressRoot = null;
   }

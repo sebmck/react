@@ -45,13 +45,7 @@ import {
   shouldSetTextContent,
   supportsResources,
 } from './ReactFiberConfig';
-import {
-  NoFlags,
-  Ref,
-  RefStatic,
-  StaticMask,
-  Update,
-} from './ReactFiberFlags';
+import {NoFlags, Ref, RefStatic, StaticMask, Update} from './ReactFiberFlags';
 import {appendAllChildren} from './ReactFiberCompleteWork';
 import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
 import {
@@ -508,9 +502,7 @@ const removedTrees: Array<Fiber> = [];
 
 // Called after everything has seen the commit.
 export function detachRemovedTrees(): void {
-  if (previousSiblings.size !== 0) {
-    previousSiblings.clear();
-  }
+  forgetPreviousSiblings();
   while (removedTrees.length > 0) {
     detachTree(removedTrees.pop() as any);
   }
@@ -533,6 +525,13 @@ function addToTreeDuration(
 // children is added and removed in between. In a short list, searching is faster.
 const previousSiblings: Map<Fiber, Fiber> = new Map();
 const LONG_LIST = 32;
+
+// They're only right during one commit.
+export function forgetPreviousSiblings(): void {
+  if (previousSiblings.size !== 0) {
+    previousSiblings.clear();
+  }
+}
 
 function setPreviousSibling(parent: Fiber, child: Fiber | null): void {
   if (child !== null && child.index >= LONG_LIST) {

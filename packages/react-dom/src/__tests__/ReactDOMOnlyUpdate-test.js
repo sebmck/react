@@ -343,6 +343,80 @@ describe('ReactDOMOnlyUpdate', () => {
     );
   });
 
+  [
+    // The place that the last commit remembered was removed in between.
+    [
+      36,
+      [
+        [31, 0, 1],
+        [31, 0, 1],
+      ],
+      [
+        [32, 1],
+        [32, 1],
+      ],
+      [
+        [32, 1],
+        [34, 1],
+      ],
+    ],
+    [
+      34,
+      [
+        [32, 0, 1],
+        [33, 1],
+      ],
+      [
+        [33, 1],
+        [32, 1],
+      ],
+      [[30, 1]],
+    ],
+    // It has another index.
+    [
+      50,
+      [[40, 1]],
+      [[33, 2]],
+      [[36, 0, 1]],
+      [[32, 12]],
+      [[34, 0, 9]],
+      [[0, 5]],
+    ],
+  ].forEach(([count, ...commits], n) => {
+    it('finds places in a long list again in each commit, ' + n, async () => {
+      let nextId = count;
+      const lists = [Array.from({length: count}, (_, i) => i)];
+      commits.forEach(changes => {
+        const list = lists[lists.length - 1].slice();
+        changes.forEach(([at, remove, add = 0]) =>
+          list.splice(at, remove, ...Array.from({length: add}, () => nextId++)),
+        );
+        lists.push(list);
+      });
+      await mount(
+        <Updated
+          render={state => (
+            <ul>
+              {lists[state].map(id => (
+                <li key={id}>{id}</li>
+              ))}
+            </ul>
+          )}
+        />,
+      );
+      for (let i = 1; i < lists.length; i++) {
+        ReactDOM.flushSync(() => setState(i));
+        expect(
+          Array.from(
+            container.querySelectorAll('li'),
+            item => +item.textContent,
+          ),
+        ).toEqual(lists[i]);
+      }
+      expectNoCommitOfRoot();
+    });
+  });
+
   it('only commits the root if children move, not if they come and go', async () => {
     const orders = [[1, 2, 3], [2], [4, 2, 5], [], [1, 2], [2, 1]];
     await mount(
