@@ -535,6 +535,23 @@ export const cases = {
       </>
     );
   },
+  rangeWithSteps() {
+    const [value, setValue] = useState('1');
+    const [changes, setChanges] = useState(0);
+    return (
+      <>
+        <input
+          type="range"
+          id="range"
+          max={5}
+          value={value}
+          title={changes}
+          onChange={() => setChanges(changes + 1)}
+        />
+        <button id="toggle" onClick={() => setValue('7.3')} />
+      </>
+    );
+  },
   movedEditor() {
     const [moved, setMoved] = useState(false);
     window.move = () => flushSync(() => setMoved(true));

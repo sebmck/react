@@ -14,6 +14,7 @@ let ReactDOMClient;
 let ReactDOM;
 let Scheduler;
 let act;
+let getFieldName;
 let waitFor;
 let waitForAll;
 let waitForPaint;
@@ -32,7 +33,13 @@ describe('ReactDOMDirectUpdates', () => {
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     Scheduler = require('scheduler');
-    ({act, waitFor, waitForAll, waitForPaint} = require('internal-test-utils'));
+    ({
+      act,
+      getFieldName,
+      waitFor,
+      waitForAll,
+      waitForPaint,
+    } = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
     root = ReactDOMClient.createRoot(container);
@@ -55,8 +62,9 @@ describe('ReactDOMDirectUpdates', () => {
         name.startsWith('__reactFiber'),
       );
       const fiber = node[key];
-      let index = fiber.index;
-      Object.defineProperty(fiber, 'index', {
+      const name = getFieldName(fiber, 'index');
+      let index = fiber[name];
+      Object.defineProperty(fiber, name, {
         get() {
           reads++;
           return index;
@@ -2743,10 +2751,11 @@ describe('ReactDOMDirectUpdates', () => {
         get: () => current,
         set(next) {
           if (next !== container[key]) {
+            const renderId = getFieldName(next, 'renderId');
             const visit = fiber => {
               count++;
               let child = fiber.child;
-              while (child !== null && child.renderId === next.renderId) {
+              while (child !== null && child[renderId] === next[renderId]) {
                 visit(child);
                 child = child.sibling;
               }
@@ -3164,7 +3173,9 @@ describe('ReactDOMDirectUpdates', () => {
         const [key] = Object.keys(node).filter(name =>
           name.startsWith('__reactFiber'),
         );
-        expect(node[key].lanes | node[key].childLanes).toBe(0);
+        const fiber = node[key];
+        expect(fiber[getFieldName(fiber, 'lanes')]).toBe(0);
+        expect(fiber[getFieldName(fiber, 'childLanes')]).toBe(0);
       });
     });
 

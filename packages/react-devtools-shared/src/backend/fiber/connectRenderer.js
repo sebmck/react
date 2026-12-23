@@ -15,8 +15,12 @@ import type {
 import type {ReactRenderer} from '../types';
 import type {NodeTree} from './DevToolsNodeTree';
 
-import {createDevToolsReader} from 'react-reconciler/src/ReactFiberDevToolsReader';
+import {
+  createDevToolsReader,
+  longFieldNames,
+} from 'react-reconciler/src/ReactFiberDevToolsReader';
 import {HostRoot} from 'react-reconciler/src/ReactWorkTags';
+import shortFieldNames from '../../../../../scripts/rollup/shortFieldNames.json';
 import {createNodeTree} from './DevToolsNodeTree';
 
 // The version of what React gives to connect(). It changes if something there gets another
@@ -244,6 +248,10 @@ export function readTreeOfFibers(internals: any): TreeOfFibers | null {
       set: (fiber, node) =>
         (fiber.tag === HostRoot ? rootNodes : nodes).set(fiber, node),
     },
+    // Other renderers keep the long names.
+    internals.bundleType === 0 && internals.rendererPackageName === 'react-dom'
+      ? {...longFieldNames, ...shortFieldNames}
+      : longFieldNames,
   );
   const {commit, getRoot, setHasContent, readAgain} = createNodeTree(
     readTree,

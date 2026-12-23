@@ -276,6 +276,47 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
+    it('does not wait for a view transition whose iframe was removed', async () => {
+      const {waitForAll} = require('internal-test-utils');
+      const iframe = document.body.appendChild(
+        document.createElement('iframe'),
+      );
+      const page = iframe.contentDocument;
+      page.fonts = document.fonts;
+      // The page of an iframe has its own prototypes, without what's mocked above.
+      page.documentElement.animate = Element.prototype.animate;
+      page.documentElement.getAnimations = Element.prototype.getAnimations;
+      page.startViewTransition = jest.fn(({update}) => {
+        update();
+        // Some browsers never finish it once the iframe is gone.
+        return {
+          ready: Promise.resolve(),
+          finished: new Promise(() => {}),
+          skipTransition() {},
+        };
+      });
+      const pageContainer = page.body.appendChild(page.createElement('div'));
+      function App({value}) {
+        return (
+          <ViewTransition>
+            <p>{value}</p>
+          </ViewTransition>
+        );
+      }
+      const root = ReactDOMClient.createRoot(pageContainer);
+      await act(() => root.render(null));
+      // These aren't in act, because that doesn't wait.
+      startTransition(() => root.render(<App value="b" />));
+      await waitForAll([]);
+      expect(pageContainer.textContent).toBe('b');
+      expect(page.startViewTransition).toHaveBeenCalledTimes(1);
+      iframe.remove();
+      startTransition(() => root.render(<App value="c" />));
+      await waitForAll([]);
+      expect(pageContainer.textContent).toBe('c');
+      await act(() => root.unmount());
+    });
+
     it('fires onEnter when a ViewTransition mounts', async () => {
       const onEnter = jest.fn();
       const startViewTransitionSpy = jest.fn(document.startViewTransition);
@@ -3352,5 +3393,27 @@ describe('ReactDOMViewTransition', () => {
         '    in ViewTransition (at **)\n' +
         '    in App (at **)',
     ]);
+  });
+
+  it('shows a transition in a page without a window', async () => {
+    // That's what's left of an iframe that was removed.
+    const page = document.implementation.createHTMLDocument('');
+    page.startViewTransition = jest.fn(() => {
+      throw new Error('There is nothing to animate.');
+    });
+    const pageContainer = page.body.appendChild(page.createElement('div'));
+    function App({value}) {
+      return (
+        <ViewTransition>
+          <p>{value}</p>
+        </ViewTransition>
+      );
+    }
+    const root = ReactDOMClient.createRoot(pageContainer);
+    await act(() => root.render(<App value="a" />));
+    await act(() => startTransition(() => root.render(<App value="b" />)));
+    expect(pageContainer.textContent).toBe('b');
+    expect(page.startViewTransition).not.toHaveBeenCalled();
+    await act(() => root.unmount());
   });
 });

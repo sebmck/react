@@ -2000,7 +2000,12 @@ function updateHostComponent(
 
   markRef(current, workInProgress);
   if (current === null) {
-    if (hasPlainChildren(type, nextProps)) {
+    if (nextChildren == null) {
+      // Most elements only have text, or nothing.
+      workInProgress.child = null;
+      return null;
+    }
+    if (hasPlainChildren(type, nextChildren)) {
       if (!getIsHydrating()) {
         // They're created when it completes.
         workInProgress.updateQueue = NoPlainNodes;

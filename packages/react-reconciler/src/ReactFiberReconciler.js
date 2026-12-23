@@ -119,7 +119,7 @@ export {
 import {getLabelForLane, TotalLanes} from 'react-reconciler/src/ReactFiberLane';
 import {registerDefaultIndicator} from './ReactFiberAsyncAction';
 import {forEachDirectUpdate} from './ReactFiberDirectUpdates';
-import {createDevToolsReader} from './ReactFiberDevToolsReader';
+import {createDevToolsReader, longFieldNames} from './ReactFiberDevToolsReader';
 import {getFirstStandIn} from './ReactFiberPlainElements';
 
 type OpaqueRoot = FiberRoot;
@@ -852,6 +852,7 @@ function createDevToolsRenderer(internals: any): Object {
         fiber._debugNode = node;
       },
     },
+    longFieldNames,
   );
   // What DevTools force a boundary to do. `false` is a boundary that has to forget the
   // error that it was forced to have, the next time it renders.

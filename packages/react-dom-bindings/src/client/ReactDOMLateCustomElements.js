@@ -79,7 +79,12 @@ export function waitForDefinition(element: Element): void {
 }
 
 function setLateProperties(element: any): void {
-  const {HTMLElement} = element.ownerDocument.defaultView;
+  const win = element.ownerDocument.defaultView;
+  if (win === null) {
+    // The iframe around it was removed.
+    return;
+  }
+  const {HTMLElement} = win;
   for (const propKey in getFiberCurrentPropsFromNode(element)) {
     // A setter can update the element or remove it, so these can be newer.
     const props: any = getFiberCurrentPropsFromNode(element);
