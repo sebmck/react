@@ -702,7 +702,7 @@ function* getSmallerCases(testCase) {
     usesWebStream: false,
     pieceSize: 1e9,
     highWaterMark: 16384,
-    way: testCase.isReply ? 'decodeReply' : 'pipe',
+    way: (testCase.isReply ? REPLY_WAYS : SERVER_WAYS)[0],
   };
   for (const name in simple) {
     if (testCase[name] !== simple[name]) {
