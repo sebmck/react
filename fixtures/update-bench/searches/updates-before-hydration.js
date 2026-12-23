@@ -3,18 +3,25 @@
 // Small pages from a server, where an update comes before all of the page has hydrated. Then
 // React has to hydrate a boundary before it can change what's in it. If it doesn't, it replaces
 // the fields in there, and what people typed is gone. That depends on what waits for data and
-// on when the update comes, so this goes through each combination once.
+// on when the update comes, so this goes through each combination once. Some updates remove the
+// boundary instead, or hide it and show it again. Then React changes HTML that it doesn't know yet.
 //
 //   SERVER=<React today> node search.js --today <React today> <build> updates-before-hydration
 //
 // Both versions get the same HTML from SERVER. All of the data is there, but React only knows
-// that once it has asked.
+// that once it has asked. If something is hidden, the data comes after it's shown again.
 
 const path = require('path');
 const {pickPlan} = require('../src/random-pairs');
 const {loadServer, renderToParts} = require('../src/render-page');
 
 const CHOICES = {
+  update: [
+    'another value',
+    'removes the boundary',
+    'hides and shows it',
+    'a fallback hides it',
+  ],
   Boundary: ['Suspense', 'Activity'],
   hasBoundaryAround: [false, true],
   deferred: ['none', 'deferred', 'deferred with an initial value'],
@@ -27,14 +34,21 @@ const CHOICES = {
   priority: ['transition', 'default', 'urgent'],
 };
 
-const PLANS = Object.entries(CHOICES).reduce(
-  (plans, [name, values]) =>
-    plans.flatMap(plan => values.map(value => ({...plan, [name]: value}))),
-  [{}]
-);
+const PLANS = Object.entries(CHOICES)
+  .reduce(
+    (plans, [name, values]) =>
+      plans.flatMap(plan => values.map(value => ({...plan, [name]: value}))),
+    [{}]
+  )
+  .filter(
+    ({update, deferred, hasBoundaryAround, pageWaits}) =>
+      // What's deferred only matters if the value changes.
+      (update === 'another value' || deferred === 'none') &&
+      (update !== 'a fallback hides it' || (hasBoundaryAround && pageWaits))
+  );
 
 function createApp({React, load, plan, controls}) {
-  const {createElement: h, Suspense, useDeferredValue} = React;
+  const {createElement: h, Activity, Suspense, useDeferredValue} = React;
   const Boundary = React[plan.Boundary];
   const read = (isWaiting, name) => (isWaiting ? React.use(load(name)) : name);
 
@@ -60,22 +74,37 @@ function createApp({React, load, plan, controls}) {
 
   return function App() {
     const [value, setValue] = React.useState(0);
+    const [shown, setShown] = React.useState('visible');
+    const [page, setPage] = React.useState(0);
     controls.setValue = setValue;
-    const inside = h(
+    controls.setShown = setShown;
+    controls.setPage = setPage;
+    const created = h(
       Boundary,
       plan.Boundary === 'Suspense' ? {fallback: 'loading'} : null,
       h(Field, {value}),
       plan.second === 'none' ? null : h(Second, {value}),
-      h(Third, {value})
+      h(Third, {value}),
+      // Not in an element of its own.
+      plan.update === 'another value' ? null : 'text'
     );
+    // If it's the same element, React shows it again without waiting for it to hydrate.
+    const [first] = React.useState(created);
+    const inside = plan.update === 'a fallback hides it' ? first : created;
+    const content =
+      plan.update === 'removes the boundary'
+        ? shown === 'visible' && inside
+        : plan.update === 'hides and shows it'
+          ? h(Activity, {mode: shown}, h('p', null, 'next to it'), inside)
+          : inside;
     return h(
       'main',
       null,
       h(
         plan.hasBoundaryAround ? Suspense : React.Fragment,
         plan.hasBoundaryAround ? {fallback: 'loading the page'} : null,
-        inside,
-        h(Page, {value})
+        content,
+        h(Page, {value: value + page})
       )
     );
   };
@@ -107,11 +136,22 @@ module.exports = {
     for (let i = 0; i < 3; i++) {
       page.letTimePass(500);
     }
-    // Every search changes all of the states a few times at the end.
-    for (const value of [0, 1, 2, 3, 4, 5]) {
-      for (const name of ['field', 'second', 'third', 'page']) {
-        page.resolveName(`${name} ${value}`);
+    const receiveData = () => {
+      // Every search changes all of the states a few times at the end.
+      for (const value of [0, 1, 2, 3, 4, 5]) {
+        for (const name of ['field', 'second', 'third', 'page']) {
+          page.resolveName(`${name} ${value}`);
+        }
       }
+    };
+    // What's hidden could hydrate before it's shown again, unless it waits for something.
+    if (
+      plan.update === 'hides and shows it' ||
+      plan.update === 'a fallback hides it'
+    ) {
+      page.resolveName('page 0');
+    } else {
+      receiveData();
     }
     await page.microtasks();
 
@@ -131,7 +171,31 @@ module.exports = {
     );
     await page.renderUntil(plan.rendersBefore);
     step('hydrates');
-    page.update(plan.priority, () => controls.setValue?.(1));
+    const settle = async description => {
+      await page.settle();
+      step(description);
+    };
+    switch (plan.update) {
+      case 'another value':
+        page.update(plan.priority, () => controls.setValue?.(1));
+        break;
+      case 'removes the boundary':
+        page.update(plan.priority, () => controls.setShown?.('hidden'));
+        break;
+      case 'hides and shows it':
+        page.update(plan.priority, () => controls.setShown?.('hidden'));
+        await settle('hidden');
+        page.update(plan.priority, () => controls.setShown?.('visible'));
+        await settle('shown');
+        break;
+      case 'a fallback hides it':
+        page.update(plan.priority, () => controls.setPage?.(1));
+        await settle('hidden');
+        page.resolveName('page 1');
+        await settle('shown');
+        break;
+    }
+    receiveData();
     await page.settle();
     // React may wait a few times before it shows more.
     await page.settle();

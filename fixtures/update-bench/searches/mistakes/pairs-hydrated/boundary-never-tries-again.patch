@@ -1,0 +1,17 @@
+diff --git a/packages/react-reconciler/src/ReactFiberHydration.js b/packages/react-reconciler/src/ReactFiberHydration.js
+index 60d28eaf65..e8729e0775 100644
+--- a/packages/react-reconciler/src/ReactFiberHydration.js
++++ b/packages/react-reconciler/src/ReactFiberHydration.js
+@@ -79,11 +79,7 @@ function registerDehydratedSuspenseRetry(
+   finishedWork: Fiber,
+   suspenseInstance: SuspenseInstance,
+ ): void {
+-  registerSuspenseInstanceRetry(
+-    suspenseInstance,
+-    // The other one keeps its state, also once this one shows something else.
+-    retryDehydratedSuspenseBoundary.bind(null, getPermanentFiber(finishedWork)),
+-  );
++  registerSuspenseInstanceRetry(suspenseInstance, () => {});
+ }
+ 
+ // Whether a render works on a boundary that isn't hydrated yet. If something went wrong in

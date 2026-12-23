@@ -1,0 +1,13 @@
+diff --git a/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js b/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
+index 899c9fe220..df817b5751 100644
+--- a/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
++++ b/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
+@@ -267,7 +267,7 @@ function scheduleCallbackIfUnblocked(
+   queuedEvent: QueuedReplayableEvent,
+   unblocked: Container | SuspenseInstance | ActivityInstance,
+ ) {
+-  if (queuedEvent.blockedOn === unblocked) {
++  if (queuedEvent.blockedOn === unblocked && unblocked.nodeType !== 8) {
+     queuedEvent.blockedOn = null;
+     if (!hasScheduledReplayAttempt) {
+       hasScheduledReplayAttempt = true;

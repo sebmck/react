@@ -1,0 +1,17 @@
+diff --git a/packages/react-reconciler/src/ReactFiberNewContext.js b/packages/react-reconciler/src/ReactFiberNewContext.js
+index 221e02341b..28a81a3c80 100644
+--- a/packages/react-reconciler/src/ReactFiberNewContext.js
++++ b/packages/react-reconciler/src/ReactFiberNewContext.js
+@@ -376,12 +376,6 @@ function propagateContextChanges<T>(
+         );
+       }
+ 
+-      addLanesToNode(parentSuspense, renderLanes);
+-      // This is intentionally passing this fiber as the parent
+-      // because we want to schedule this fiber as having work
+-      // on its children. We'll use the childLanes on
+-      // this fiber to indicate that a context has changed.
+-      scheduleContextWorkOnParentPath(parentSuspense, renderLanes, parent);
+       nextFiber = null;
+     } else if (
+       fiber.tag === SuspenseComponent &&

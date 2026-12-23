@@ -1,0 +1,15 @@
+diff --git a/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js b/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
+index f2b0e6d466..30ef424e5b 100644
+--- a/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
++++ b/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
+@@ -1269,7 +1269,9 @@ function clearHydrationBoundary(
+   const nodes = getNodesOfHydrationBoundary(hydrationInstance);
+   for (let i = 0; i < nodes.length; i++) {
+     const node = nodes[i];
+-    parentInstance.removeChild(node);
++    if (node.nodeType !== ELEMENT_NODE) {
++      parentInstance.removeChild(node);
++    }
+     if (node.nodeType === COMMENT_NODE) {
+       // If a preamble contribution marker is found within the bounds of this boundary,
+       // then it contributed to the html, head or body tag and we need to reset it.

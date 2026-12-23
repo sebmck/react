@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberReconciler.js b/packages/react-reconciler/src/ReactFiberReconciler.js
+index 3a6fa6ef7b..d97365eb59 100644
+--- a/packages/react-reconciler/src/ReactFiberReconciler.js
++++ b/packages/react-reconciler/src/ReactFiberReconciler.js
+@@ -450,7 +450,7 @@ export function attemptSynchronousHydration(fiber: Fiber): void {
+       break;
+     }
+     default:
+-      attemptHydrationAtLane(fiber, SyncLane);
++      break;
+   }
+ }
+ 
