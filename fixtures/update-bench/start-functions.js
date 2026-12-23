@@ -113,6 +113,83 @@ async function getCoverage(browser, script, html, steps) {
   return coverage;
 }
 
+// How many functions browsers compile early. Those that save the most come first, and the
+// ones after this many save little. Each one costs about a byte with gzip, and the browser
+// compiles all of them before the page shows, also if that doesn't need them.
+const MAX_START_FUNCTIONS = 200;
+
+// What V8 takes to compile a function when it's first called, in microseconds. It's an
+// estimate, so that each machine makes the same list.
+const TIME_PER_FUNCTION = 12;
+const TIME_PER_CHARACTER = 0.035;
+
+// What people do first in an app, and how much each of it counts. Functions are only
+// compiled the first time, so the steps of one page depend on the ones before.
+const START_SCENARIOS = [
+  {
+    isFromServer: false,
+    steps: {openSmall: 1, updateSmall: 1, clickSmall: 0.25, typeSmall: 0.25},
+  },
+  {isFromServer: false, steps: {open: 0.5, click: 0.5, navigate: 0.5}},
+  {isFromServer: true, steps: {hydrate: 1, click: 0.5}},
+];
+
+// Finds the functions that are worth compiling early. The build has to have the joined
+// functions, but no list for this, and react-dom/server. Closure has to have run, because
+// it puts functions into each other, and those don't exist anymore then.
+async function rankStartFunctions(build) {
+  const functionsOfReact = getFunctionsOfReact(build);
+  const getName = ({functionName}) =>
+    [
+      functionName,
+      // esbuild adds a number if a name is there twice.
+      functionName.replace(/\d+$/, ''),
+    ].find(name => functionsOfReact.has(name));
+  const {text} = await bundleWithBuild(build, 'src/start-app.js');
+  const html = await renderRealisticPage(build);
+  const browser = await launchBrowser();
+  const savings = new Map();
+  try {
+    for (const {isFromServer, steps} of START_SCENARIOS) {
+      const coverage = await getCoverage(
+        browser,
+        text,
+        isFromServer ? html : '',
+        Object.keys(steps)
+      );
+      const compiled = new Set();
+      Object.values(steps).forEach((weight, i) => {
+        const times = new Map();
+        for (const called of coverage[i]) {
+          const name = getName(called);
+          const [{startOffset, endOffset}] = called.ranges;
+          if (name !== undefined && !compiled.has(startOffset)) {
+            compiled.add(startOffset);
+            times.set(
+              name,
+              TIME_PER_FUNCTION + (endOffset - startOffset) * TIME_PER_CHARACTER
+            );
+          }
+        }
+        // Going to another page needs few new functions. Each step counts as a whole, or
+        // those would never be worth it next to opening one.
+        const total = [...times.values()].reduce((sum, time) => sum + time, 0);
+        for (const [name, time] of times) {
+          const saved = (time / total) * weight;
+          savings.set(name, (savings.get(name) ?? 0) + saved);
+        }
+      });
+    }
+  } finally {
+    await browser.close();
+  }
+  return [...savings]
+    .sort(([nameA, a], [nameB, b]) => b - a || (nameA < nameB ? -1 : 1))
+    .slice(0, MAX_START_FUNCTIONS)
+    .map(([name]) => name)
+    .sort();
+}
+
 // Finds which functions called which others, and in how many of the steps. V8 only tells
 // which parts of a function ran.
 function countCalls(script, coverage, functionsOfReact) {
