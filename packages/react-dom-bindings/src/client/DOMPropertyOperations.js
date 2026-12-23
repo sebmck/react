@@ -190,16 +190,10 @@ export function setValueForPropertyOnCustomComponent(
 
   trackHostMutation();
 
-  if (name in (node as any)) {
-    try {
-      (node as any)[name] = value;
-      return;
-    } catch (error) {
-      if (!isReadOnly(node, name)) {
-        throw error;
-      }
-      // It can still have an attribute, such as `form`.
-    }
+  // This is false if it has no setter. An assignment would throw then, but only in strict
+  // code, and bundlers can drop that. It can still have an attribute, such as `form`.
+  if (name in (node as any) && Reflect.set(node, name, value)) {
+    return;
   }
 
   if (value === true) {
@@ -209,16 +203,4 @@ export function setValueForPropertyOnCustomComponent(
 
   // From here, it's the same as any attribute
   setValueForAttribute(node, name, value);
-}
-
-function isReadOnly(node: Element, name: string): boolean {
-  let object: any = node;
-  while (object !== null) {
-    const property = Object.getOwnPropertyDescriptor(object, name);
-    if (property !== undefined) {
-      return property.set === undefined && property.writable !== true;
-    }
-    object = Object.getPrototypeOf(object);
-  }
-  return false;
 }
