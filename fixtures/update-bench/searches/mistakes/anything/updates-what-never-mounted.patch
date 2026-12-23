@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+index 4871c9e9aa..ef12d04974 100644
+--- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
++++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+@@ -452,7 +452,7 @@ export function compareOnlyComponent(
+   let parent = child.return;
+   // If something next to a new component suspends or throws, it never gets on the page. But
+   // it still leads to the root. What a render has worked on did mount, with all around it.
+-  let mayBeUnmounted = true;
++  let mayBeUnmounted = false;
+   while (true) {
+     // If it was removed, it doesn't lead to the root anymore.
+     if (parent === null) {
