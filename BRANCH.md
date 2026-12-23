@@ -643,7 +643,7 @@ Nothing should be slower than in React today, so this comes before everything el
 | `useTransition` and `startTransition` | 🧪 Each transition did the work for view transitions, even if the app has none. Without that, `useTransition` takes 3.15 µs after a warm-up instead of 3.95, and React today takes 3.70. The first 500 times still take 14 to 20% more instructions than today. It waits for the smaller core |
 | A store or an own state in 10,000 components | 🔨 Own state was even with today in the newest counts on a server. A store still takes 5 to 10% longer, because the processor waits for memory during the commit |
 | Remove a root and add it again | 🧪 7.7% more instructions than today, and 1.4% with a fix that isn't merged yet |
-| Go to another page, and back | 🧪 The [smaller core](#in-progress) takes back two thirds of it. But a component that's added in a transition takes 57% more steps with it, so that has to be fixed first |
+| Go to another page, and back | 🔨 What's left is compiling: the browser compiles 242 functions in that moment, and 161 with React today. If the build marks 97 of them, the browser compiles those while the page loads. Going to another page takes 22 ms then on a slow processor, and React today takes 26 to 28. We're checking that opening a page doesn't get slower because of it. Going back is still up to 10% slower |
 | Lists in Firefox | ⚪ Between 6% faster and 6% slower in the newest timing. Using objects again between updates would help there, but makes Chrome slower |
 
 ### In progress
