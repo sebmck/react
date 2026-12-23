@@ -181,7 +181,6 @@ import {
   includesOnlyTransitions,
   includesBlockingLane,
   includesTransitionLane,
-  getTransitionLanes,
   includesRetryLane,
   includesIdleGroupLanes,
   includesExpiredLane,
@@ -503,6 +502,9 @@ let workInProgressRootIsPrerendering: boolean = false;
 // different that whether something suspended, because we don't add multiple
 // listeners to a promise we've already seen (per root and lane).
 let workInProgressRootDidAttachPingListener: boolean = false;
+// Whether this render includes transitions that only render synchronously because we hope
+// that they can finish right away. If something suspends, it must not leave anything behind.
+let isEagerAttempt: boolean = false;
 
 // A contextual version of workInProgressRootRenderLanes. It is a superset of
 // the lanes that we started working on at the root. When we enter a subtree
@@ -1003,13 +1005,15 @@ export function performWorkOnRoot(
   root: FiberRoot,
   lanes: Lanes,
   forceSync: boolean,
-  // Whether transitions only render synchronously because we hope that they can
-  // finish right away.
+  // Whether there are transitions in these lanes that only render synchronously because we
+  // hope that they can finish right away, see shouldAttemptEagerTransition.
   areTransitionsEager: boolean,
-): void {
+): boolean {
   if ((executionContext & (RenderContext | CommitContext)) !== NoContext) {
     throw new Error('Should not already be working.');
   }
+
+  isEagerAttempt = areTransitionsEager;
 
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
     if (workInProgressRootRenderLanes !== NoLanes && workInProgress !== null) {
@@ -1044,11 +1048,6 @@ export function performWorkOnRoot(
     // even for regular pings.
     checkIfRootIsPrerendering(root, lanes);
 
-  // Not if it's only added below, after an error. An urgent update that doesn't work without
-  // the transition can't leave it out, or it would fail again right away, forever.
-  const isEagerTransition =
-    areTransitionsEager && includesTransitionLane(lanes);
-
   let exitStatus: RootExitStatus = shouldTimeSlice
     ? renderRoot(root, lanes, true, false)
     : renderRoot(root, lanes, false, true);
@@ -1058,6 +1057,30 @@ export function performWorkOnRoot(
   let renderWasConcurrent = shouldTimeSlice || didResumePausedRender(root);
 
   do {
+    if (
+      isEagerAttempt &&
+      (exitStatus === RootInProgress ||
+        exitStatus === RootSuspendedWithDelay ||
+        exitStatus === RootSuspendedAtTheShell)
+    ) {
+      // Something suspended, so this can't finish right away. It's as if we hadn't tried: the
+      // urgent updates that rendered together with the transitions render without them, and
+      // the transitions wait like all others.
+      if (enableProfilerTimer && enableComponentPerformanceTrack) {
+        const renderEndTime = now();
+        setCurrentTrackFromLanes(lanes);
+        logSuspendedRenderPhase(
+          renderStartTime,
+          renderEndTime,
+          lanes,
+          workInProgressUpdateTask,
+        );
+        finalizeRender(lanes, renderEndTime);
+      }
+      prepareFreshStack(root, NoLanes);
+      ensureRootIsScheduled(root);
+      return false;
+    }
     if (exitStatus === RootInProgress) {
       // Render phase is still in progress.
       if (workInProgressRootIsPrerendering && !shouldTimeSlice) {
@@ -1205,18 +1228,6 @@ export function performWorkOnRoot(
         break;
       }
 
-      if (
-        isEagerTransition &&
-        includesTransitionLane(lanes) &&
-        (exitStatus === RootSuspendedWithDelay ||
-          exitStatus === RootSuspendedAtTheShell)
-      ) {
-        // Something suspended, so this can't finish right away. From here on it's
-        // like every other transition, and waits instead of showing a fallback.
-        // Urgent updates that rendered together with it render again without it.
-        lanes = getTransitionLanes(lanes);
-      }
-
       // We now have a consistent tree. The next step is either to commit it,
       // or, if something suspended, wait to commit it after a timeout.
       finishConcurrentRender(
@@ -1231,6 +1242,7 @@ export function performWorkOnRoot(
   } while (true);
 
   ensureRootIsScheduled(root);
+  return true;
 }
 
 function recoverFromConcurrentError(
@@ -2689,6 +2701,7 @@ export function renderDidSuspendDelayIfPossible(): void {
   // Check if there are updates that we skipped tree that might have unblocked
   // this render.
   if (
+    !isEagerAttempt &&
     (includesNonIdleWork(workInProgressRootSkippedLanes) ||
       includesNonIdleWork(workInProgressRootInterleavedUpdatedLanes)) &&
     workInProgressRoot !== null
