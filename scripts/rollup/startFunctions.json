@@ -1,5 +1,955 @@
 {
   "start": [],
-  "everyUpdate": {},
-  "someUpdates": {}
+  "everyUpdate": {
+    "applyUpdates": [
+      "addBaseUpdates",
+      "isSubsetOfLanes",
+      "peekRunningActionThenable",
+      "removeLanes"
+    ],
+    "attemptEarlyBailoutIfNoScheduledUpdate": [
+      "bailoutOnAlreadyFinishedWork",
+      "pushHostContext",
+      "pushHostRootContext",
+      "resetHydrationState"
+    ],
+    "bailoutOnAlreadyFinishedWork": [
+      "continueWithUpdatedChildren",
+      "hasChangedProvider",
+      "includesSomeLane",
+      "markSkippedUpdateLanes",
+      "takeEarlyRender"
+    ],
+    "beginWork": [
+      "attemptEarlyBailoutIfNoScheduledUpdate",
+      "checkScheduledUpdateOrContext"
+    ],
+    "bubbleProperties": [
+      "canHavePartialChildren",
+      "hasPartialChildren",
+      "includesSomeLane",
+      "mergeLanes",
+      "removeLanes"
+    ],
+    "canRenderPartialChildren": [
+      "canHavePartialChildren",
+      "includesOnlyViewTransitionEligibleLanes",
+      "isGestureRender",
+      "isInRevealedTree"
+    ],
+    "checkScheduledUpdateOrContext": [
+      "includesSomeLane"
+    ],
+    "clearDirectUpdates": [
+      "hasDirectUpdates",
+      "setFirstUpdate"
+    ],
+    "cloneChildrenWithWork": [
+      "canHaveDirectUpdates",
+      "disconnectUnusedWork",
+      "finishChildren",
+      "getChildrenWithWork",
+      "getUpdatedChildren",
+      "hasChangedProvider",
+      "hasChildToReuse",
+      "includesSomeLane",
+      "reuseOrCreateWork",
+      "startDirectUpdates",
+      "updateDirectly"
+    ],
+    "commitBeforeMutationEffects": [
+      "commitBeforeMutationEffects_begin",
+      "includesOnlyViewTransitionEligibleLanes",
+      "prepareForCommit",
+      "resetAppearingViewTransitions"
+    ],
+    "commitBeforeMutationEffects_begin": [
+      "commitBeforeMutationEffects_complete",
+      "commitDirectSnapshots",
+      "getFirstSnapshot"
+    ],
+    "commitBeforeMutationEffects_complete": [
+      "commitBeforeMutationEffectsOnFiber"
+    ],
+    "commitDirectUpdate": [
+      "commitEarlyRender",
+      "commitHostUpdate",
+      "getAddedStaticFlags",
+      "getPlainNodes",
+      "hasEffectsInPhase"
+    ],
+    "commitDirectUpdates": [
+      "commitDirectUpdate"
+    ],
+    "commitEarlyRender": [
+      "finishLanes",
+      "getEarlyRender"
+    ],
+    "commitHostUpdate": [
+      "commitPlainChildren",
+      "needsHostUpdate",
+      "updateFiberProps"
+    ],
+    "commitMutationEffects": [
+      "commitMutationEffectsOnFiber",
+      "resetInsertionPoints"
+    ],
+    "commitMutationEffectsOnFiber": [
+      "commitHostUpdate",
+      "commitReconciliationEffects",
+      "getHoistableRoot",
+      "getPlainNodes",
+      "popMutationContext",
+      "prepareToCommitHoistables",
+      "pushRootMutationContext",
+      "recursivelyTraverseMutationEffects"
+    ],
+    "commitRoot": [
+      "commitBeforeMutationEffects",
+      "flushLayoutEffects",
+      "flushMutationEffects",
+      "flushSpawnedWork",
+      "getConcurrentlyUpdatedLanesForRoot",
+      "getCurrentUpdatePriority",
+      "getTransitionTypesOfLanes",
+      "holdLanes",
+      "includesOnlyViewTransitionEligibleLanes",
+      "markRootFinished",
+      "mergeLanes",
+      "pingLanesWhenActionsFinish",
+      "releasePausedRendersOnCommit",
+      "resetShouldStartViewTransition",
+      "setCurrentUpdatePriority",
+      "trackChangesOfCommit"
+    ],
+    "compareNode": [
+      "updateByTag"
+    ],
+    "compareUnchanged": [
+      "compareNode",
+      "hasOwnWork",
+      "hasWork",
+      "isEarlyRenderedType"
+    ],
+    "completeRoot": [
+      "commitRoot",
+      "flushPendingEffects"
+    ],
+    "completeRootWhenReady": [
+      "completeRoot",
+      "includesOnlyViewTransitionEligibleLanes"
+    ],
+    "completeUnitOfWork": [
+      "completeWork"
+    ],
+    "completeWork": [
+      "bubbleProperties",
+      "popHostContainer",
+      "popHostContext",
+      "popTreeContext",
+      "preloadInstanceAndSuspendIfNeeded",
+      "updateHostComponent",
+      "updateHostContainer"
+    ],
+    "continueWith": [
+      "completeUnitOfWork"
+    ],
+    "continueWithUpdatedChildren": [
+      "canRenderPartialChildren",
+      "cloneChildrenWithWork",
+      "hasChangedProvider",
+      "needsToRemountChild"
+    ],
+    "createUnconnectedWork": [
+      "copyCurrent",
+      "createFiber",
+      "markFiberOwner"
+    ],
+    "createWorkInProgress": [
+      "createUnconnectedWork"
+    ],
+    "didHostTransitionChange": [
+      "getHostTransitionProvider"
+    ],
+    "dispatchSetState": [
+      "dispatchSetStateInternal",
+      "requestUpdateLane"
+    ],
+    "dispatchSetStateInternal": [
+      "basicStateReducer",
+      "createStateUpdate",
+      "getCurrentFiber",
+      "getPermanentFiber",
+      "isRenderPhaseUpdate",
+      "scheduleHookUpdate"
+    ],
+    "endLaneStorageEvent": [
+      "releaseLanes"
+    ],
+    "enqueueConcurrentUpdate": [
+      "addLanesToNode",
+      "addWaitingUpdate",
+      "getPermanentFiber",
+      "getRootForUpdatedFiber"
+    ],
+    "ensureRootIsScheduled": [
+      "ensureScheduleIsScheduled"
+    ],
+    "ensureScheduleIsScheduled": [
+      "scheduleImmediateRootScheduleTask"
+    ],
+    "entangleTransitionsOfQueue": [
+      "isTransitionLane"
+    ],
+    "finishChildren": [
+      "finishDirectUpdates"
+    ],
+    "finishConcurrentRender": [
+      "completeRootWhenReady",
+      "includesOnlyRetries",
+      "shouldForceFlushFallbacksInDEV"
+    ],
+    "finishDirectUpdates": [
+      "setFirstUpdate"
+    ],
+    "finishLanes": [
+      "includesSomeLane",
+      "isUpdateQueued",
+      "removeLanes"
+    ],
+    "finishQueueingConcurrentUpdates": [
+      "addPendingUpdate",
+      "isStillWaiting",
+      "markUpdateLaneFromFiberToRoot"
+    ],
+    "finishRenderingHooks": [
+      "checkIfWorkInProgressReceivedUpdate"
+    ],
+    "flushLayoutEffects": [
+      "releaseLanes"
+    ],
+    "flushMutationEffects": [
+      "commitMutationEffects",
+      "finishQueueingConcurrentUpdates",
+      "getCurrentUpdatePriority",
+      "markTreeUnsettled",
+      "resetAfterCommit",
+      "setCurrentUpdatePriority"
+    ],
+    "flushSpawnedWork": [
+      "ensureRootIsScheduled",
+      "flushPendingEffects",
+      "flushSyncWorkOnAllRoots",
+      "includesOnlyViewTransitionEligibleLanes",
+      "includesSomeLane",
+      "includesSyncLane",
+      "lanesToEventPriority",
+      "onCommitRoot",
+      "runViewTransitionEvents"
+    ],
+    "flushSyncWorkAcrossRoots_impl": [
+      "checkIfRootIsPrerendering",
+      "getNextLanes",
+      "getWorkInProgressRoot",
+      "getWorkInProgressRootRenderLanes",
+      "includesSyncLane",
+      "performSyncWorkOnRoot"
+    ],
+    "flushSyncWorkOnAllRoots": [
+      "flushSyncWorkAcrossRoots_impl"
+    ],
+    "forgetAttempt": [
+      "forgetKeptEarlyRenders"
+    ],
+    "getChildHostContext": [
+      "getChildHostContextProd"
+    ],
+    "getCurrentFiber": [
+      "getPermanentFiber"
+    ],
+    "getEarlyRender": [
+      "isEarlyRenderedType"
+    ],
+    "getEntangledLanes": [
+      "getLanesInSameGroups"
+    ],
+    "getFirstUpdate": [
+      "canHaveDirectUpdates",
+      "isStoredOnInstance"
+    ],
+    "getNextHook": [
+      "checkIsRendering",
+      "createHook"
+    ],
+    "getNextLanes": [
+      "getHighestPriorityLanes",
+      "getNewerTransitionLanes"
+    ],
+    "getPausableRender": [
+      "includesBlockingLane"
+    ],
+    "getRootForUpdatedFiber": [
+      "getPermanentFiber",
+      "throwIfInfiniteUpdateLoopDetected"
+    ],
+    "getRootHostContext": [
+      "getChildHostContextProd",
+      "getOwnHostContext"
+    ],
+    "getTransitionTypesOfLanes": [
+      "getInstancesOfLanes"
+    ],
+    "getUpdatedChildren": [
+      "getFirstUpdate"
+    ],
+    "hasChangedProvider": [
+      "didHostTransitionChange"
+    ],
+    "hasDirectUpdates": [
+      "getFirstUpdate"
+    ],
+    "hasOwnWork": [
+      "includesSomeLane"
+    ],
+    "hasWork": [
+      "includesSomeLane"
+    ],
+    "holdLanes": [
+      "holdLane",
+      "pickArbitraryLaneIndex"
+    ],
+    "holdRootLanes": [
+      "holdLane",
+      "pickArbitraryLaneIndex"
+    ],
+    "jsxProd": [
+      "ReactElement",
+      "getOwner",
+      "hasValidKey"
+    ],
+    "lanesToEventPriority": [
+      "getHighestPriorityLane",
+      "isHigherEventPriority"
+    ],
+    "markRenderFinished": [
+      "getPausableRender"
+    ],
+    "markRootFinished": [
+      "holdRootLanes",
+      "includesOnlyRetries",
+      "includesSomeLane",
+      "pickArbitraryLaneIndex",
+      "releaseLane",
+      "unsuspendLanes"
+    ],
+    "markRootUpdated$1": [
+      "holdRootLanes",
+      "unsuspendLanes"
+    ],
+    "markRootUpdated": [
+      "markRootUpdated$1",
+      "pingLanesWhenActionsFinish"
+    ],
+    "markSkippedUpdateLanes": [
+      "mergeLanes"
+    ],
+    "markUpdateLaneFromFiberToRoot": [
+      "addChildLanesToNode",
+      "addLanesToNode",
+      "getPermanentFiber",
+      "markChildWithWork",
+      "markUpdatedWhilePaused"
+    ],
+    "moveContent": [
+      "forgetChildrenWithWork"
+    ],
+    "needsFiberAfterRender": [
+      "needsFiberForEffects",
+      "removeLanes"
+    ],
+    "needsHostUpdate": [
+      "canSkipUpdate",
+      "hasSameAttributes"
+    ],
+    "performSyncWorkOnRoot": [
+      "flushPendingEffects",
+      "performWorkOnRoot"
+    ],
+    "performUnitOfWork": [
+      "beginWork",
+      "continueWith"
+    ],
+    "performWorkOnRoot": [
+      "checkIfRootIsPrerendering",
+      "didResumePausedRender",
+      "ensureRootIsScheduled",
+      "finishConcurrentRender",
+      "renderRoot"
+    ],
+    "popHostContainer": [
+      "pop"
+    ],
+    "prepareForCommit": [
+      "isEnabled",
+      "setEnabled",
+      "startCheckingTexts"
+    ],
+    "prepareFreshStack": [
+      "cancelSuspendedCommit",
+      "checkIfRootIsPrerendering",
+      "createWorkInProgress",
+      "finishQueueingConcurrentUpdates",
+      "getEntangledLanes",
+      "pauseUncommittedRenders",
+      "resetWorkInProgressStack",
+      "settlePermanentTree",
+      "startRender"
+    ],
+    "processRootScheduleInMicrotask": [
+      "endLaneStorageEvent",
+      "flushSyncWorkAcrossRoots_impl",
+      "hasPendingCommitEffects",
+      "scheduleTaskForRootDuringMicrotask"
+    ],
+    "processUpdatesOfHook": [
+      "applyUpdates",
+      "hasUpdates",
+      "markWorkInProgressReceivedUpdate",
+      "resetDidReadFromEntangledAsyncAction",
+      "suspendIfUpdateReadFromEntangledAsyncAction"
+    ],
+    "pushHostContainer": [
+      "getRootHostContext",
+      "pop",
+      "push"
+    ],
+    "pushHostContext": [
+      "getChildHostContext",
+      "requiredContext"
+    ],
+    "pushHostRootContext": [
+      "pushHostContainer"
+    ],
+    "pushUpdate": [
+      "addUpdate"
+    ],
+    "recursivelyTraverseMutationEffects": [
+      "commitDirectEffectEvents",
+      "commitDirectUpdates",
+      "commitMutationEffectsOnFiber",
+      "getFirstUpdate"
+    ],
+    "releaseComparedFibers": [
+      "releasePlainNodes"
+    ],
+    "releaseLanes": [
+      "pickArbitraryLaneIndex",
+      "releaseLane"
+    ],
+    "releasePausedRendersOnCommit": [
+      "forgetAttempt"
+    ],
+    "renderEarly": [
+      "createUnconnectedWork",
+      "getEarlyRenderedWork",
+      "hasChildToReuse",
+      "renderWork",
+      "shouldPauseRender"
+    ],
+    "renderFunctionComponent": [
+      "prepareToReadContext",
+      "renderWithHooks"
+    ],
+    "renderRoot": [
+      "markRenderFinished",
+      "popAsyncDispatcher",
+      "popDispatcher",
+      "prepareFreshStack",
+      "pushAsyncDispatcher",
+      "pushDispatcher",
+      "resetContextDependencies",
+      "workLoopSync"
+    ],
+    "renderWithHooks": [
+      "finishRenderingHooks"
+    ],
+    "renderWork": [
+      "checkDidRenderIdHook",
+      "prepareToRenderEarly",
+      "setEarlyRender"
+    ],
+    "requestUpdateLane": [
+      "eventPriorityToLane",
+      "requestCurrentTransition",
+      "resolveUpdatePriority"
+    ],
+    "resetAfterCommit": [
+      "restoreSelection",
+      "setEnabled",
+      "startCheckingTexts"
+    ],
+    "reuseOrCreateWork": [
+      "createWorkInProgress",
+      "getEarlyRenderedWork",
+      "reuseChild"
+    ],
+    "scheduleHookUpdate": [
+      "enqueueConcurrentUpdate",
+      "entangleTransitionsOfQueue",
+      "scheduleUpdateOnFiber"
+    ],
+    "scheduleTaskForRootDuringMicrotask": [
+      "getNextLanes",
+      "getWorkInProgressRoot",
+      "getWorkInProgressRootRenderLanes",
+      "markStarvedLanesAsExpired"
+    ],
+    "scheduleUpdateOnFiber": [
+      "ensureRootIsScheduled",
+      "markRootUpdated"
+    ],
+    "setFirstUpdate": [
+      "isStoredOnInstance"
+    ],
+    "settle": [
+      "clearDirectUpdates",
+      "moveContent",
+      "settleChildren"
+    ],
+    "settleChildren": [
+      "hasPartialChildren",
+      "settle"
+    ],
+    "settlePermanentTree": [
+      "detachRemovedTrees",
+      "markTreeSettled",
+      "releaseComparedFibers",
+      "settle"
+    ],
+    "startRender": [
+      "forgetAttempt",
+      "forgetComparisons",
+      "isDeferredRender"
+    ],
+    "takeEarlyRender": [
+      "getEarlyRender"
+    ],
+    "updateByTag": [
+      "updateChangedElement",
+      "updateComponent"
+    ],
+    "updateChangedElement": [
+      "isText",
+      "maySuspendCommit",
+      "pushUpdate",
+      "shouldPauseComparing",
+      "shouldSetTextContent"
+    ],
+    "updateChild": [
+      "getNextProps",
+      "updateNode"
+    ],
+    "updateChildren": [
+      "isArray",
+      "rendersNothing",
+      "unwrapTopLevelFragment",
+      "updateChild"
+    ],
+    "updateComponent": [
+      "canRenderEarly",
+      "disconnectEarlyWork",
+      "getEarlyRender",
+      "hasOwnWork",
+      "needsFiberAfterRender",
+      "pushUpdate",
+      "renderEarly",
+      "updateChildren"
+    ],
+    "updateDirectly": [
+      "updateNode"
+    ],
+    "updateElement": [
+      "compareNode",
+      "updateUnchanged"
+    ],
+    "updateNode": [
+      "updateElement"
+    ],
+    "updateUnchanged": [
+      "compareUnchanged"
+    ],
+    "useState": [
+      "resolveDispatcher"
+    ],
+    "useStateImpl": [
+      "getNextHook",
+      "processUpdatesOfHook"
+    ],
+    "workLoopSync": [
+      "performUnitOfWork"
+    ]
+  },
+  "someUpdates": {
+    "accumulateListeners": [
+      "addDispatchListener",
+      "getListener"
+    ],
+    "batchedUpdates": [
+      "finishEventHandler",
+      "runEventHandlers"
+    ],
+    "checkIfContextChanged": [
+      "readCurrentValue"
+    ],
+    "checkText": [
+      "isPageTranslated"
+    ],
+    "commitDirectEffectEvents": [
+      "commitEffectEvents",
+      "getFirstUpdate",
+      "hasEffectsInPhase"
+    ],
+    "commitDirectLayoutEffects": [
+      "commitEffects",
+      "hasEffectsInPhase"
+    ],
+    "commitDirectPassiveMountEffects": [
+      "commitEffects",
+      "hasEffectsInPhase"
+    ],
+    "commitDirectPassiveUnmountEffects": [
+      "commitEffects",
+      "hasEffectsInPhase"
+    ],
+    "commitDirectUpdate": [
+      "commitEffects"
+    ],
+    "commitHookLayoutEffects": [
+      "commitHookEffectListMount"
+    ],
+    "commitHookLayoutUnmountEffects": [
+      "commitHookEffectListUnmount"
+    ],
+    "commitHookMutationEffects": [
+      "commitHookEffectListMount",
+      "commitHookEffectListUnmount",
+      "commitHookLayoutUnmountEffects"
+    ],
+    "commitHookPassiveMountEffects": [
+      "commitHookEffectListMount"
+    ],
+    "commitHookPassiveUnmountEffects": [
+      "commitHookEffectListUnmount"
+    ],
+    "commitHostUpdate": [
+      "commitUpdate"
+    ],
+    "commitLayoutEffectOnFiber": [
+      "recursivelyTraverseLayoutEffects"
+    ],
+    "commitLayoutEffects": [
+      "commitLayoutEffectOnFiber"
+    ],
+    "commitLayoutEffectsOfUpdate": [
+      "commitHookLayoutEffects"
+    ],
+    "commitPassiveMountEffects": [
+      "commitPassiveMountOnFiber"
+    ],
+    "commitPassiveMountEffectsOfUpdate": [
+      "commitHookPassiveMountEffects"
+    ],
+    "commitPassiveMountOnFiber": [
+      "includesOnlyViewTransitionEligibleLanes",
+      "recursivelyTraversePassiveMountEffects"
+    ],
+    "commitPassiveUnmountEffects": [
+      "commitPassiveUnmountOnFiber"
+    ],
+    "commitPassiveUnmountEffectsOfUpdate": [
+      "commitHookPassiveUnmountEffects"
+    ],
+    "commitPassiveUnmountOnFiber": [
+      "recursivelyTraversePassiveUnmountEffects"
+    ],
+    "commitPlainChildren": [
+      "updateChildren$1"
+    ],
+    "commitRoot": [
+      "scheduleCallback"
+    ],
+    "commitTextUpdate": [
+      "checkText"
+    ],
+    "commitUpdate": [
+      "isCustomElement",
+      "updateFiberProps",
+      "updateProperties"
+    ],
+    "comparePlainChildren": [
+      "createFibers",
+      "getPlainNodes",
+      "isText",
+      "updateChildren$1"
+    ],
+    "compareUnchanged": [
+      "markSkippedUpdateLanes",
+      "mayReadContext"
+    ],
+    "dispatchEvent": [
+      "dispatchEventForPluginEventSystem",
+      "findInstanceBlockingTarget",
+      "getEventTarget"
+    ],
+    "dispatchEventForPluginEventSystem": [
+      "batchedUpdates"
+    ],
+    "dispatchEventWithPriority": [
+      "dispatchEvent",
+      "getCurrentUpdatePriority",
+      "setCurrentUpdatePriority"
+    ],
+    "dispatchEventsForPlugins": [
+      "extractEvents",
+      "processDispatchQueue"
+    ],
+    "extractEvents$3": [
+      "accumulateListeners",
+      "queueEvent"
+    ],
+    "extractEvents$5": [
+      "accumulateEnterLeaveListeners",
+      "queueEvent"
+    ],
+    "extractEvents$6": [
+      "isChangeEvent"
+    ],
+    "extractEvents": [
+      "extractEvents$1",
+      "extractEvents$2",
+      "extractEvents$3",
+      "extractEvents$4",
+      "extractEvents$5",
+      "extractEvents$6",
+      "extractEvents$7"
+    ],
+    "findInstanceBlockingTarget": [
+      "canBeDehydrated",
+      "getClosestInstanceFromNode",
+      "getNearestMountedFiber"
+    ],
+    "finishEventHandler": [
+      "needsStateRestore"
+    ],
+    "finishRenderingHooks": [
+      "checkIfContextChanged",
+      "markWorkInProgressReceivedUpdate"
+    ],
+    "flushLayoutEffects": [
+      "commitLayoutEffects",
+      "getCurrentUpdatePriority",
+      "setCurrentUpdatePriority"
+    ],
+    "flushPassiveEffects": [
+      "flushPassiveEffectsImpl",
+      "getCurrentUpdatePriority",
+      "lanesToEventPriority",
+      "lowerEventPriority",
+      "setCurrentUpdatePriority"
+    ],
+    "flushPassiveEffectsImpl": [
+      "commitPassiveMountEffects",
+      "commitPassiveUnmountEffects",
+      "flushSyncWorkOnAllRoots",
+      "onPostCommitRoot",
+      "scheduleSkippedTasks",
+      "settlePermanentTree"
+    ],
+    "flushPendingEffects": [
+      "flushLayoutEffects",
+      "flushMutationEffects",
+      "flushPassiveEffects",
+      "flushSpawnedWork"
+    ],
+    "flushSpawnedWork": [
+      "settlePermanentTree"
+    ],
+    "flushSyncWork$1": [
+      "flushSyncWorkOnAllRoots"
+    ],
+    "flushSyncWork": [
+      "flushSyncWork$1"
+    ],
+    "getActiveElementDeep": [
+      "getActiveElement"
+    ],
+    "getListener": [
+      "isInteractive"
+    ],
+    "getNearestMountedFiber": [
+      "getPermanentFiber"
+    ],
+    "getSelectionInformation": [
+      "getActiveElementDeep",
+      "hasSelectionCapabilities"
+    ],
+    "hasNoNode": [
+      "rendersNothing"
+    ],
+    "hasOwnWork": [
+      "checkIfContextChanged"
+    ],
+    "hasSelectionCapabilities": [
+      "getNodeName",
+      "isEditingHost"
+    ],
+    "markStarvedLanesAsExpired": [
+      "computeExpirationTime",
+      "pickArbitraryLaneIndex"
+    ],
+    "onBubbledEvent": [
+      "dispatchEventWithPriority"
+    ],
+    "onCapturedEvent": [
+      "dispatchEventWithPriority"
+    ],
+    "popProvider": [
+      "didProviderChange",
+      "pop"
+    ],
+    "prepareForCommit": [
+      "rememberFocus"
+    ],
+    "processDispatchQueue": [
+      "processDispatchQueueItemsInOrder"
+    ],
+    "processDispatchQueueItemsInOrder": [
+      "executeDispatch"
+    ],
+    "processRootScheduleInMicrotask": [
+      "includesSyncLane"
+    ],
+    "pushEffectOfHook": [
+      "areHookInputsEqual",
+      "getNextHook",
+      "pushSimpleEffect"
+    ],
+    "pushLayoutEffect": [
+      "pushEffectOfHook"
+    ],
+    "pushPassiveEffect": [
+      "pushEffectOfHook"
+    ],
+    "pushProvider": [
+      "didProviderChange",
+      "push"
+    ],
+    "pushSimpleEffect": [
+      "getComponentUpdateQueue"
+    ],
+    "readContext": [
+      "readContextForConsumer"
+    ],
+    "recursivelyTraverseLayoutEffects": [
+      "commitDirectLayoutEffects",
+      "commitLayoutEffectOnFiber",
+      "getFirstUpdate"
+    ],
+    "recursivelyTraversePassiveMountEffects": [
+      "commitDirectPassiveMountEffects",
+      "commitPassiveMountOnFiber",
+      "getFirstUpdate",
+      "includesOnlyViewTransitionEligibleLanes"
+    ],
+    "recursivelyTraversePassiveUnmountEffects": [
+      "commitDirectPassiveUnmountEffects",
+      "commitPassiveUnmountOnFiber",
+      "getFirstUpdate"
+    ],
+    "rememberFocus": [
+      "getSelectionInformation"
+    ],
+    "scheduleTaskForRootDuringMicrotask": [
+      "checkIfRootIsPrerendering",
+      "includesSyncLane"
+    ],
+    "setBuiltInProp": [
+      "getAttributeAlias_default",
+      "setValueForAttribute",
+      "trackHostMutation"
+    ],
+    "setChangedProps": [
+      "isCustomElement",
+      "setProp"
+    ],
+    "setProp": [
+      "setBuiltInProp",
+      "setTextContent",
+      "trackHostMutation",
+      "validateNoContent"
+    ],
+    "setValueForAttribute": [
+      "isAttributeNameSafe",
+      "setValueForKnownAttribute"
+    ],
+    "setValueForKnownAttribute": [
+      "isAttributeValue"
+    ],
+    "updateByTag": [
+      "updateProvider"
+    ],
+    "updateChangedElement": [
+      "canSkipUpdate",
+      "comparePlainChildren",
+      "hasSameAttributes",
+      "needsHostUpdate",
+      "updateChildren",
+      "updateInsideChanged"
+    ],
+    "updateChild$1": [
+      "commitTextUpdate",
+      "hasSameAttributes",
+      "isPlainElement",
+      "isText",
+      "shouldSetTextContent",
+      "trackHostMutation"
+    ],
+    "updateChildren$1": [
+      "hasNoNode",
+      "isArray",
+      "isSameChild",
+      "updateChild$1"
+    ],
+    "updateChildrenOfProps": [
+      "updateInsideChanged"
+    ],
+    "updateInside": [
+      "compareUnchanged",
+      "enterUnchanged",
+      "includesSomeLane",
+      "leaveUnchanged"
+    ],
+    "updateInsideChanged": [
+      "hasOwnWork",
+      "updateInside"
+    ],
+    "updateProperties": [
+      "setChangedProps"
+    ],
+    "updateProvider": [
+      "popProvider",
+      "pushProvider",
+      "pushUpdate",
+      "updateChildrenOfProps"
+    ],
+    "useContext": [
+      "resolveDispatcher"
+    ],
+    "useEffect": [
+      "resolveDispatcher"
+    ],
+    "useLayoutEffect": [
+      "resolveDispatcher"
+    ]
+  }
 }
