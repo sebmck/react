@@ -226,6 +226,7 @@ import {
   resetInsertionPoints,
 } from './ReactFiberCommitHostEffects';
 import {
+  getParentFragmentInstances,
   commitFragmentInstanceDeletionEffects,
   commitFragmentInstanceInsertionEffects,
 } from './ReactFiberFragmentInstance';
@@ -263,9 +264,22 @@ import type {Flags} from './ReactFiberFlags';
 
 type LayoutEffectTraversalFlags = number;
 
-const NoLayoutEffectTraversalFlags = /*        */ 0b00;
-const IncludeWorkInProgressEffects = /*       */ 0b01;
-const IncludeHostSingletons = /*              */ 0b10;
+const NoLayoutEffectTraversalFlags = /*        */ 0b000;
+const IncludeWorkInProgressEffects = /*       */ 0b001;
+const IncludeHostSingletons = /*              */ 0b010;
+const HasParentFragmentInstance = /*          */ 0b100;
+
+function getInitialLayoutEffectTraversalFlags(
+  finishedWork: Fiber,
+): LayoutEffectTraversalFlags {
+  let layoutEffectTraversalFlags = supportsSingletons
+    ? IncludeHostSingletons
+    : NoLayoutEffectTraversalFlags;
+  if (getParentFragmentInstances(finishedWork) !== null) {
+    layoutEffectTraversalFlags |= HasParentFragmentInstance;
+  }
+  return layoutEffectTraversalFlags;
+}
 
 // Used during the commit phase to track the state of the Offscreen component stack.
 // Allows us to avoid traversing the return path to find the nearest Offscreen ancestor.
@@ -610,12 +624,8 @@ function commitLayoutEffectOnRareFiber(
           // traversing the layout effects, we must also re-mount layout
           // effects that were unmounted when the Offscreen subtree was
           // hidden. So this is a superset of the normal commitLayoutEffects.
-          let layoutEffectTraversalFlags: LayoutEffectTraversalFlags;
-          if (supportsSingletons) {
-            layoutEffectTraversalFlags = IncludeHostSingletons;
-          } else {
-            layoutEffectTraversalFlags = NoLayoutEffectTraversalFlags;
-          }
+          let layoutEffectTraversalFlags =
+            getInitialLayoutEffectTraversalFlags(finishedWork);
           if ((finishedWork.subtreeFlags & LayoutMask) !== NoFlags) {
             layoutEffectTraversalFlags |= IncludeWorkInProgressEffects;
           }
@@ -2459,7 +2469,12 @@ function recursivelyTraverseLayoutEffects(
 
 export function disappearLayoutEffectsForDEVValidation(finishedWork: Fiber) {
   if (__DEV__) {
-    disappearLayoutEffects(finishedWork, NoLayoutEffectTraversalFlags);
+    disappearLayoutEffects(
+      finishedWork,
+      getParentFragmentInstances(finishedWork) !== null
+        ? HasParentFragmentInstance
+        : NoLayoutEffectTraversalFlags,
+    );
   }
 }
 
@@ -2468,7 +2483,7 @@ function disappearContent(offscreen: Fiber): void {
   offscreenSubtreeIsHidden = true;
   recursivelyTraverseDisappearLayoutEffects(
     offscreen,
-    supportsSingletons ? IncludeHostSingletons : NoLayoutEffectTraversalFlags,
+    getInitialLayoutEffectTraversalFlags(offscreen),
   );
   offscreenSubtreeIsHidden = false;
 }
@@ -2487,16 +2502,25 @@ function disappearLayoutEffects(
     case ForwardRef:
     case MemoComponent:
     case SimpleMemoComponent: {
-      // TODO (Offscreen) Check: flags & LayoutStatic
-      commitHookLayoutUnmountEffects(
-        finishedWork,
-        finishedWork.return,
-        HookLayout,
-      );
-      recursivelyTraverseDisappearLayoutEffects(
-        finishedWork,
-        layoutEffectTraversalFlags,
-      );
+      if ((finishedWork.flags & LayoutStatic) !== NoFlags) {
+        commitHookLayoutUnmountEffects(
+          finishedWork,
+          finishedWork.return,
+          HookLayout,
+        );
+      }
+      if (
+        mayHaveLayoutEffects(
+          finishedWork,
+          LayoutStatic,
+          layoutEffectTraversalFlags,
+        )
+      ) {
+        recursivelyTraverseDisappearLayoutEffects(
+          finishedWork,
+          layoutEffectTraversalFlags,
+        );
+      }
       break;
     }
     case ClassComponent: {
@@ -2537,7 +2561,13 @@ function disappearLayoutEffects(
 
       // HostHoistable must not be attributed to fragment instances. HostText has
       // its own case below.
-      commitFragmentInstanceDeletionEffects(finishedWork);
+      if (
+        (layoutEffectTraversalFlags & HasParentFragmentInstance) !==
+        NoLayoutEffectTraversalFlags
+      ) {
+        commitFragmentInstanceDeletionEffects(finishedWork);
+        layoutEffectTraversalFlags &= ~HasParentFragmentInstance;
+      }
 
       recursivelyTraverseDisappearLayoutEffects(
         finishedWork,
@@ -2546,7 +2576,12 @@ function disappearLayoutEffects(
       break;
     }
     case HostText: {
-      commitFragmentInstanceDeletionEffects(finishedWork);
+      if (
+        (layoutEffectTraversalFlags & HasParentFragmentInstance) !==
+        NoLayoutEffectTraversalFlags
+      ) {
+        commitFragmentInstanceDeletionEffects(finishedWork);
+      }
       break;
     }
     case HostHoistable: {
@@ -2602,6 +2637,9 @@ function disappearLayoutEffects(
     }
     case Fragment: {
       safelyDetachRef(finishedWork, finishedWork.return);
+      if (finishedWork.stateNode !== null) {
+        layoutEffectTraversalFlags |= HasParentFragmentInstance;
+      }
       // Fallthrough
     }
     default: {
@@ -2637,12 +2675,19 @@ function disappearLayoutEffects(
   popComponentEffectDidSpawnUpdate(prevEffectDidSpawnUpdate);
 }
 
-// Everything that does something when it's shown or hidden has LayoutStatic, so an element
-// without it inside can be skipped as a whole. That's not true for other parents: a
-// fragment with a ref above needs to know the nodes until the next element.
-function mayHaveLayoutEffects(parentFiber: Fiber, flags: Flags): boolean {
+// Everything that does something when it's shown or hidden has LayoutStatic, so a subtree
+// without it inside can be skipped as a whole, except:
+// - If an Offscreen is hidden, its own flags don't always know what's inside of it.
+// - If a fragment with a ref is above, it needs to know the nodes until the next element.
+function mayHaveLayoutEffects(
+  parentFiber: Fiber,
+  flags: Flags,
+  layoutEffectTraversalFlags: LayoutEffectTraversalFlags,
+): boolean {
   return (
-    parentFiber.tag !== HostComponent ||
+    parentFiber.tag === OffscreenComponent ||
+    (layoutEffectTraversalFlags & HasParentFragmentInstance) !==
+      NoLayoutEffectTraversalFlags ||
     (parentFiber.subtreeFlags & flags) !== NoFlags
   );
 }
@@ -2651,7 +2696,9 @@ function recursivelyTraverseDisappearLayoutEffects(
   parentFiber: Fiber,
   layoutEffectTraversalFlags: LayoutEffectTraversalFlags,
 ) {
-  if (!mayHaveLayoutEffects(parentFiber, LayoutStatic)) {
+  if (
+    !mayHaveLayoutEffects(parentFiber, LayoutStatic, layoutEffectTraversalFlags)
+  ) {
     return;
   }
   let child = parentFiber.child;
@@ -2671,7 +2718,9 @@ export function reappearLayoutEffectsForDEVValidation(
       finishedRoot,
       current,
       finishedWork,
-      NoLayoutEffectTraversalFlags,
+      getParentFragmentInstances(finishedWork) !== null
+        ? HasParentFragmentInstance
+        : NoLayoutEffectTraversalFlags,
     );
   }
 }
@@ -2698,13 +2747,22 @@ function reappearLayoutEffects(
     case FunctionComponent:
     case ForwardRef:
     case SimpleMemoComponent: {
-      recursivelyTraverseReappearLayoutEffects(
-        finishedRoot,
-        finishedWork,
-        layoutEffectTraversalFlags,
-      );
-      // TODO: Check flags & LayoutStatic
-      commitHookLayoutEffects(finishedWork, HookLayout);
+      if (
+        mayHaveLayoutEffects(
+          finishedWork,
+          LayoutStatic | LayoutMask,
+          layoutEffectTraversalFlags,
+        )
+      ) {
+        recursivelyTraverseReappearLayoutEffects(
+          finishedRoot,
+          finishedWork,
+          layoutEffectTraversalFlags,
+        );
+      }
+      if ((finishedWork.flags & LayoutStatic) !== NoFlags) {
+        commitHookLayoutEffects(finishedWork, HookLayout);
+      }
       break;
     }
     case ClassComponent: {
@@ -2753,7 +2811,13 @@ function reappearLayoutEffects(
       // Fallthrough
     }
     case HostComponent: {
-      commitFragmentInstanceInsertionEffects(finishedWork);
+      if (
+        (layoutEffectTraversalFlags & HasParentFragmentInstance) !==
+        NoLayoutEffectTraversalFlags
+      ) {
+        commitFragmentInstanceInsertionEffects(finishedWork);
+        layoutEffectTraversalFlags &= ~HasParentFragmentInstance;
+      }
       recursivelyTraverseReappearLayoutEffects(
         finishedRoot,
         finishedWork,
@@ -2773,7 +2837,12 @@ function reappearLayoutEffects(
       break;
     }
     case HostText: {
-      commitFragmentInstanceInsertionEffects(finishedWork);
+      if (
+        (layoutEffectTraversalFlags & HasParentFragmentInstance) !==
+        NoLayoutEffectTraversalFlags
+      ) {
+        commitFragmentInstanceInsertionEffects(finishedWork);
+      }
       break;
     }
     case HostHoistable: {
@@ -2916,6 +2985,9 @@ function reappearLayoutEffects(
     }
     case Fragment: {
       safelyAttachRef(finishedWork, finishedWork.return);
+      if (finishedWork.stateNode !== null) {
+        layoutEffectTraversalFlags |= HasParentFragmentInstance;
+      }
       // Fallthrough
     }
     default: {
@@ -2957,7 +3029,13 @@ function recursivelyTraverseReappearLayoutEffects(
   parentFiber: Fiber,
   layoutEffectTraversalFlags: LayoutEffectTraversalFlags,
 ) {
-  if (!mayHaveLayoutEffects(parentFiber, LayoutStatic | LayoutMask)) {
+  if (
+    !mayHaveLayoutEffects(
+      parentFiber,
+      LayoutStatic | LayoutMask,
+      layoutEffectTraversalFlags,
+    )
+  ) {
     return;
   }
   // This function visits both newly finished work and nodes that were re-used
@@ -3613,15 +3691,21 @@ export function reconnectPassiveEffects(
     case FunctionComponent:
     case ForwardRef:
     case SimpleMemoComponent: {
-      recursivelyTraverseReconnectPassiveEffects(
-        finishedRoot,
-        finishedWork,
-        committedLanes,
-        includeWorkInProgressEffects,
-        endTime,
-      );
-      // TODO: Check for PassiveStatic flag
-      commitHookPassiveMountEffects(finishedWork, HookPassive);
+      if (
+        includeWorkInProgressEffects ||
+        (finishedWork.subtreeFlags & PassiveStatic) !== NoFlags
+      ) {
+        recursivelyTraverseReconnectPassiveEffects(
+          finishedRoot,
+          finishedWork,
+          committedLanes,
+          includeWorkInProgressEffects,
+          endTime,
+        );
+      }
+      if ((finishedWork.flags & (PassiveStatic | Passive)) !== NoFlags) {
+        commitHookPassiveMountEffects(finishedWork, HookPassive);
+      }
       break;
     }
     // Unlike commitPassiveMountOnFiber, we don't need to handle HostRoot
@@ -4206,18 +4290,24 @@ export function disconnectPassiveEffect(
     case FunctionComponent:
     case ForwardRef:
     case SimpleMemoComponent: {
-      // TODO: Check PassiveStatic flag
-      commitHookPassiveUnmountEffects(
-        finishedWork,
-        finishedWork.return,
-        HookPassive,
-      );
+      if ((finishedWork.flags & PassiveStatic) !== NoFlags) {
+        commitHookPassiveUnmountEffects(
+          finishedWork,
+          finishedWork.return,
+          HookPassive,
+        );
+      }
       // When disconnecting passive effects, we fire the effects in the same
       // order as during a deletiong: parent before child
-      recursivelyTraverseDisconnectPassiveEffects(
-        finishedWork,
-        includeWorkInProgressEffects,
-      );
+      if (
+        includeWorkInProgressEffects ||
+        (finishedWork.subtreeFlags & PassiveStatic) !== NoFlags
+      ) {
+        recursivelyTraverseDisconnectPassiveEffects(
+          finishedWork,
+          includeWorkInProgressEffects,
+        );
+      }
       break;
     }
     case OffscreenComponent: {
