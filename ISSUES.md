@@ -210,9 +210,9 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#34966](https://github.com/react/react/issues/34966) | Waiting for the whole page before sending it still gives hidden content and scripts for large boundaries. | 4 | 2 | Open |
 | [#22794](https://github.com/react/react/issues/22794) | onWheel, onTouchStart and onTouchMove can't prevent scrolling, because React's listeners are passive. | 4 | 3 | Open |
 | [#19637](https://github.com/react/react/issues/19637) | Collects cases for and against events that bubble from a portal to its React parents. | 4 | 3 | Open |
-| [#12363](https://github.com/react/react/issues/12363) | Removing a focused element doesn't call onBlur on its parents. | 4 | 3 | Open |
+| [#12363](https://github.com/react/react/issues/12363) | Removing a focused element doesn't call onBlur on its parents. | 4 | 3 | Stays as it is, see [the decisions](BRANCH.md#-decisions) |
 | [#11896](https://github.com/react/react/issues/11896) | React copies the value of controlled inputs into the value attribute, and that's behind many bugs with browsers. | 4 | 3 | Open |
-| [#9142](https://github.com/react/react/issues/9142) | onBlur isn't called if the focused button is disabled or removed. | 4 | 3 | Open |
+| [#9142](https://github.com/react/react/issues/9142) | onBlur isn't called if the focused button is disabled or removed. | 4 | 3 | Stays as it is, see [the decisions](BRANCH.md#-decisions) |
 | [#8938](https://github.com/react/react/issues/8938) | [iOS only] Clear on a date input sets it back to the old value. | 4 | 3 | Open |
 | [#6436](https://github.com/react/react/issues/6436) | Asks for a way to choose passive or active listeners. | 4 | 3 | Open |
 | [#37091](https://github.com/react/react/issues/37091) | Asks for a build with only ES modules. | 4 | 4 | Open |
