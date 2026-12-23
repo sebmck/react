@@ -273,6 +273,10 @@ let firstUpdate: ListedUpdate | null = null;
 // something old to something new, and a variable of this file is old. There's one of these for
 // each component that updates.
 let listEnd: {update: ListedUpdate | null} = {update: null};
+// The flags of everything in the list. Going through it again for those takes long if it has
+// thousands of updates. If something was taken out of it, they can be too many.
+let flagsOfList: Flags = NoFlags;
+let areFlagsExact: boolean = true;
 let newWork: Fiber = null as any;
 // Whether something between the owner and an update has a fiber too.
 let hasOtherOwners = false;
@@ -684,6 +688,7 @@ function pushUpdate(
     work,
     next: null,
   };
+  flagsOfList |= flags;
   const last = listEnd.update;
   if (last === null) {
     firstUpdate = update;
@@ -1474,6 +1479,7 @@ function compareWithFiber(
   before: ListedUpdate | null,
 ): DirectUpdateStatus {
   connectUpdates(before === null ? firstUpdate : before.next);
+  areFlagsExact = false;
   listEnd.update = before;
   if (before === null) {
     firstUpdate = null;
@@ -1717,8 +1723,7 @@ export function releaseComparedFibers(): void {
   newWork = owner = permanentOwner = childOfOwner = null as any;
 }
 
-function listUpdate(workInProgress: Fiber, update: ListedUpdate): void {
-  const {flags} = update;
+function addFlags(workInProgress: Fiber, flags: Flags): void {
   workInProgress.flags |=
     DirectUpdate |
     (flags &
@@ -1749,6 +1754,8 @@ export function updateChildrenDirectly(
       : 0;
   firstUpdate = null;
   listEnd = {update: null};
+  flagsOfList = NoFlags;
+  areFlagsExact = true;
   const {sibling} = workInProgress;
   const status =
     children === undefined
@@ -1766,8 +1773,12 @@ export function updateChildrenDirectly(
     giveUpdatesToOwners();
   } else if (firstUpdate !== null) {
     workInProgress.deletions = firstUpdate as any;
-    for (let update = firstUpdate; update !== null; update = update.next) {
-      listUpdate(workInProgress, update);
+    if (areFlagsExact) {
+      addFlags(workInProgress, flagsOfList);
+    } else {
+      for (let update = firstUpdate; update !== null; update = update.next) {
+        addFlags(workInProgress, update.flags);
+      }
     }
   }
   firstUpdate = listEnd.update = null;
@@ -1798,7 +1809,7 @@ function giveUpdatesToOwners(): void {
       last.next = update;
     }
     lastOfOwners.set(work, update);
-    listUpdate(work, update);
+    addFlags(work, update.flags);
     update = next;
   }
 }
