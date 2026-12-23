@@ -1,5 +1,5 @@
 diff --git a/packages/react-dom-bindings/src/events/plugins/EnterLeaveEventPlugin.js b/packages/react-dom-bindings/src/events/plugins/EnterLeaveEventPlugin.js
-index 6c32967..9b0b7c5 100644
+index 6c329678c9..3659598937 100644
 --- a/packages/react-dom-bindings/src/events/plugins/EnterLeaveEventPlugin.js
 +++ b/packages/react-dom-bindings/src/events/plugins/EnterLeaveEventPlugin.js
 @@ -38,6 +38,36 @@ function registerEvents() {
@@ -39,17 +39,18 @@ index 6c32967..9b0b7c5 100644
  /**
   * For almost every interaction we care about, there will be both a top-level
   * `mouseover` and `mouseout` event that occurs. Only use `mouseout` so that
-@@ -59,7 +89,9 @@ function extractEvents(
+@@ -59,6 +89,10 @@ function extractEvents(
    const isOutEvent =
      domEventName === 'mouseout' || domEventName === 'pointerout';
  
-+  let parentOfRemoved = null;
++  // Also for what only hydrated after the mouse got there.
++  let parentOfRemoved = isOverEvent
++    ? getParentOfRemoved(domEventName, nativeEvent)
++    : null;
    if (isOverEvent && !isReplayingEvent(nativeEvent)) {
-+    parentOfRemoved = getParentOfRemoved(domEventName, nativeEvent);
      // If this is an over event with a target, we might have already dispatched
      // the event in the out event of the other target. If this is replayed,
-     // then it's because we couldn't dispatch against this target previously
-@@ -75,6 +107,7 @@ function extractEvents(
+@@ -75,6 +109,7 @@ function extractEvents(
        ) {
          return;
        }
@@ -57,7 +58,7 @@ index 6c32967..9b0b7c5 100644
      }
    }
  
-@@ -102,6 +135,8 @@ function extractEvents(
+@@ -102,6 +137,8 @@ function extractEvents(
    let to;
    if (isOutEvent) {
      const related = nativeEvent.relatedTarget || (nativeEvent as any).toElement;
@@ -66,7 +67,7 @@ index 6c32967..9b0b7c5 100644
      from = targetInst;
      to = related ? getClosestInstanceFromNode(related as any) : null;
      if (to !== null) {
-@@ -115,8 +150,9 @@ function extractEvents(
+@@ -115,8 +152,9 @@ function extractEvents(
        }
      }
    } else {

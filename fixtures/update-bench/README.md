@@ -182,7 +182,7 @@ It lists what changed most, the largest first, in percent of an average action: 
   - `refs`: a changed `ref` doesn't count as a change in a view transition.
   - `errors`: if an urgent update fails while a transition waits, the content stays, unless the transition fixes the error.
   - `names`: elements don't keep the names of a view transition that's done.
-  - `mouse`: if what the mouse was over is gone, Safari says that the mouse comes from nowhere. The elements around it aren't entered again then. That's a bug in React today.
+  - `mouse`: if what the mouse was over is gone, Safari says that the mouse comes from nowhere. The elements around it aren't entered again then, also if what it's over next only hydrates after that. That's a bug in React today.
   - `textarea`: `<textarea>text</textarea>` from a server keeps its text when it renders again. That's a bug in React today.
   - `typed`: `onChange` also runs for what someone typed or clicked before the page hydrated. In React today, that's only in the experimental channel.
   - `roots`: if a component updates another root while it renders, and that root waits for a stylesheet, contexts keep their values. That's a [bug in React today](https://github.com/react/react/issues/38040).
