@@ -1925,13 +1925,23 @@ describe('ReactDOMEarlyRender', () => {
           return this.props.text;
         }
       }
-      const App = ({text, after}) => (
+      const shown = [];
+      const Late = ({text}) => {
+        if (text === 'c') {
+          value = 'changed';
+        }
+        React.useLayoutEffect(() => {
+          shown.push(container.textContent);
+        });
+        return null;
+      };
+      const App = ({text}) => (
         <main>
           <Boundary>
             <Reader text={text} />
             <NeedsFiber text={text} />
           </Boundary>
-          {after}
+          <Late text={text} />
         </main>
       );
       await act(() => root.render(<App text="a" />));
@@ -1948,18 +1958,11 @@ describe('ReactDOMEarlyRender', () => {
       // Everything is done, so there's nothing left to try.
       expect(fiberRoot.pendingLanes).toBe(0);
       // And it still finds out if the store changes before this commits, also silently.
-      const Late = ({text}) => {
-        if (text === 'c') {
-          value = 'changed';
-        }
-        return null;
-      };
+      shown.length = 0;
       await act(() =>
-        React.startTransition(() =>
-          root.render(<App text="c" after={<Late text="c" />} />),
-        ),
+        React.startTransition(() => root.render(<App text="c" />)),
       );
-      expect(container.textContent).toBe('cchangedc');
+      expect(shown).toEqual(['cchangedc']);
     },
   );
 
