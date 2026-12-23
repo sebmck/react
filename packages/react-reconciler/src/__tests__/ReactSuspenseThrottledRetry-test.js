@@ -17,6 +17,7 @@ let Suspense;
 let startTransition;
 let waitForAll;
 let waitFor;
+let assertLog;
 
 let textCache;
 
@@ -33,6 +34,7 @@ describe('ReactSuspenseThrottledRetry', () => {
     const InternalTestUtils = require('internal-test-utils');
     waitForAll = InternalTestUtils.waitForAll;
     waitFor = InternalTestUtils.waitFor;
+    assertLog = InternalTestUtils.assertLog;
 
     textCache = new Map();
   });
@@ -249,5 +251,202 @@ describe('ReactSuspenseThrottledRetry', () => {
     resolveText('O2 (more)');
     await waitForAll(['O2']);
     expect(root).toMatchRenderedOutput('AO2');
+  });
+
+  // An idle render, like for hidden content, waits for all others. So if one of them waits
+  // for the throttle, hidden content requests its data late.
+  it.each([false, true])(
+    'does not hold back hidden content for a boundary in it (arrived: %s)',
+    async hasArrived => {
+      if (!gate(flags => flags.enableSuspenseThrottleConfig)) {
+        // Then all boundaries share one time, also if they show nothing new.
+        return;
+      }
+      let show;
+      function Content() {
+        const [isShown, setShown] = React.useState(false);
+        show = setShown;
+        return (
+          <Suspense fallback="Loading A...">
+            {isShown && <AsyncText text="A" />}
+          </Suspense>
+        );
+      }
+      let hide;
+      function Tab() {
+        const [isHidden, setHidden] = React.useState(false);
+        hide = setHidden;
+        return (
+          <React.Activity mode={isHidden ? 'hidden' : 'visible'}>
+            <Content />
+            {isHidden && (
+              <Suspense fallback="Loading B...">
+                <AsyncText text="B" />
+              </Suspense>
+            )}
+          </React.Activity>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      root.render(<Tab />);
+      await waitForAll([]);
+      ReactNoop.flushSync(() => show(true));
+      assertLog(['Suspend! [A]']);
+      await waitForAll(['Suspend! [A]']);
+      if (hasArrived) {
+        resolveText('A');
+        // It's ready, but the fallback has only just appeared.
+        await waitForAll(['A']);
+        expect(root).toMatchRenderedOutput('Loading A...');
+      }
+
+      ReactNoop.flushSync(() => hide(true));
+      assertLog([]);
+      // No time passes.
+      await waitForAll([hasArrived ? 'A' : 'Suspend! [A]', 'Suspend! [B]']);
+    },
+  );
+
+  it.each([true, false])(
+    'still waits to show a boundary if one next to it is hidden (before it: %s)',
+    async isBefore => {
+      if (!gate(flags => flags.enableSuspenseThrottleConfig)) {
+        // Then all boundaries share one time.
+        return;
+      }
+      let hide;
+      const load = [];
+      function Content({text}) {
+        const [isShown, setShown] = React.useState(false);
+        load.push(setShown);
+        return (
+          <Suspense fallback={`Loading ${text}...`}>
+            {isShown && <AsyncText text={text} />}
+          </Suspense>
+        );
+      }
+      function Tab() {
+        const [isHidden, setHidden] = React.useState(false);
+        hide = setHidden;
+        return (
+          <React.Activity mode={isHidden ? 'hidden' : 'visible'}>
+            <span>
+              <Content text="A" />
+            </span>
+          </React.Activity>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      root.render(
+        <>
+          {isBefore && <Tab key="tab" />}
+          <Content text="B" />
+          {!isBefore && <Tab key="tab" />}
+        </>,
+      );
+      await waitForAll([]);
+      ReactNoop.flushSync(() => load.forEach(show => show(true)));
+      Scheduler.unstable_flushAllWithoutAsserting();
+      Scheduler.unstable_clearLog();
+      resolveText('A');
+      resolveText('B');
+      await null;
+      await waitForAll(isBefore ? ['A', 'B'] : ['B', 'A']);
+
+      ReactNoop.flushSync(() => hide(true));
+      Scheduler.unstable_clearLog();
+      await null;
+      Scheduler.unstable_flushAllWithoutAsserting();
+      Scheduler.unstable_clearLog();
+      const getText = () => {
+        const text = JSON.stringify(root.getChildrenAsJSX());
+        return text.includes('Loading B...') ? 'waits' : 'shown';
+      };
+      expect(getText()).toBe('waits');
+      jest.advanceTimersByTime(1000);
+      Scheduler.unstable_advanceTime(1000);
+      await null;
+      Scheduler.unstable_flushAllWithoutAsserting();
+      Scheduler.unstable_clearLog();
+      expect(getText()).toBe('shown');
+    },
+  );
+
+  it('still waits to show a row whose data arrives while its render is paused', async () => {
+    if (!gate(flags => flags.enableSuspenseThrottleConfig)) {
+      // Then all boundaries share one time.
+      return;
+    }
+    const {SuspenseList} = React;
+    const promises = new Map();
+    const load = text => {
+      if (!promises.has(text)) {
+        let resolve;
+        const promise = new Promise(r => (resolve = r));
+        promises.set(text, {promise, resolve});
+      }
+      return promises.get(text);
+    };
+    const Data = ({text}) => React.use(load(text).promise);
+    let setIsShown;
+    function Page() {
+      const [isShown, _setIsShown] = React.useState(false);
+      setIsShown = _setIsShown;
+      return (
+        <Suspense fallback="Loading page...">
+          <Suspense fallback="Loading A...">
+            {isShown && (
+              <Suspense fallback="Loading B...">
+                <Data text="B" />
+              </Suspense>
+            )}
+            <Data text="A" />
+          </Suspense>
+          <SuspenseList revealOrder="forwards" tail="hidden">
+            <SuspenseList key="rows" revealOrder="forwards" tail="hidden">
+              <Suspense key="row" fallback="Loading row...">
+                <Data text="Row" />
+              </Suspense>
+              <span key="last" />
+            </SuspenseList>
+            <Data key="next" text="Next" />
+          </SuspenseList>
+        </Suspense>
+      );
+    }
+    const flush = async () => {
+      for (let i = 0; i < 4; i++) {
+        // Promises that wait for other promises.
+        for (let j = 0; j < 10; j++) {
+          await null;
+        }
+        Scheduler.unstable_flushAllWithoutAsserting();
+        Scheduler.unstable_clearLog();
+      }
+    };
+    const root = ReactNoop.createRoot();
+    root.render(<Page />);
+    await flush();
+    expect(root).toMatchRenderedOutput('Loading A...');
+    startTransition(() => setIsShown(true));
+    await flush();
+
+    // No time has passed since the fallback appeared.
+    load('Row').resolve('Row');
+    load('Next').resolve('Next');
+    await flush();
+    expect(root).toMatchRenderedOutput('Loading A...');
+
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flush();
+    expect(root).toMatchRenderedOutput(
+      <>
+        {'Loading A...'}
+        {'Row'}
+        <span />
+        Next
+      </>,
+    );
   });
 });

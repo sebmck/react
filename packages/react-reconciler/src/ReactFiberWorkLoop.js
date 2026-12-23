@@ -14,6 +14,7 @@ import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {
+  BoundaryReveal,
   RetryQueue,
   SuspenseListRenderState,
   SuspenseState,
@@ -595,10 +596,10 @@ let globalMostRecentTransitionTime: number = 0;
 const FALLBACK_THROTTLE_MS: number = DEFAULT_SUSPENSE_THROTTLE_MS;
 
 // Range of deadlines for boundaries revealing in this render.
-let workInProgressRootPrewarmTime = 0;
-let workInProgressRootHasSuspenseListRetry = false;
-let workInProgressRootFirstReveal = Infinity;
-let workInProgressRootLastReveal = -1;
+// Boundaries that suspended again. Their times only count if nothing else can be shown.
+let workInProgressRootPrewarms: Array<BoundaryReveal> = [];
+let workInProgressRootReveals: Array<BoundaryReveal> = [];
+let workInProgressRootRetriedLists: Array<Fiber> = [];
 let workInProgressRootRevealThrottleCutoff = -1;
 
 // The absolute time for when we should start giving up on rendering
@@ -1545,7 +1546,8 @@ function finishConcurrentRender(
       includesOnlyRetries(lanes) &&
       (alwaysThrottleRetries ||
         exitStatus === RootSuspended ||
-        (enableSuspenseThrottleConfig && workInProgressRootLastReveal >= 0))
+        (enableSuspenseThrottleConfig &&
+          workInProgressRootReveals.length !== 0))
     ) {
       const currentTime = enableSuspenseThrottleConfig ? now() : 0;
       const msUntilTimeout = enableSuspenseThrottleConfig
@@ -1568,10 +1570,11 @@ function finishConcurrentRender(
         // Keep the finished tree and commit at the latest deadline instead.
         const mixed =
           enableSuspenseThrottleConfig &&
-          !workInProgressRootHasSuspenseListRetry &&
-          workInProgressRootLastReveal - workInProgressRootFirstReveal > 10;
+          workInProgressRootRetriedLists.length === 0 &&
+          getLastRevealTime(workInProgressRootReveals) - getFirstRevealTime() >
+            10;
         const wait = mixed
-          ? workInProgressRootFirstReveal - currentTime
+          ? getFirstRevealTime() - currentTime
           : msUntilTimeout;
         if (enableProfilerTimer && enableComponentPerformanceTrack && mixed) {
           // This tree won't commit. Record the render now, even if another
@@ -1606,7 +1609,7 @@ function finishConcurrentRender(
           // cancellation and ping path as a throttled commit. The others have
           // to go back to their fallback, so it can't continue this render.
           root.finishedRender = null;
-          const first = workInProgressRootFirstReveal;
+          const first = getFirstRevealTime();
           const retry = () => {
             root.timeoutHandle = noTimeout;
             root.pendingRevealThrottleCutoff = Math.max(first, now());
@@ -2121,12 +2124,9 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
   render.skippedLanes = workInProgressRootSkippedLanes;
   render.deferredLane = workInProgressDeferredLane;
   if (enableSuspenseThrottleConfig) {
-    render.revealTimes = {
-      prewarm: workInProgressRootPrewarmTime,
-      first: workInProgressRootFirstReveal,
-      last: workInProgressRootLastReveal,
-      hasSuspenseListRetry: workInProgressRootHasSuspenseListRetry,
-    };
+    render.reveals = workInProgressRootReveals;
+    render.prewarms = workInProgressRootPrewarms;
+    render.retriedLists = workInProgressRootRetriedLists;
   }
   return render;
 }
@@ -2805,14 +2805,17 @@ function prepareFreshStack(
   workInProgressThrownValue = null;
   workInProgressRootDidSkipSuspendedSiblings = false;
   if (enableSuspenseThrottleConfig) {
-    const revealTimes = resumed !== null ? resumed.revealTimes : null;
-    workInProgressRootPrewarmTime =
-      revealTimes !== null ? revealTimes.prewarm : 0;
-    workInProgressRootHasSuspenseListRetry =
-      revealTimes !== null && revealTimes.hasSuspenseListRetry;
-    workInProgressRootFirstReveal =
-      revealTimes !== null ? revealTimes.first : Infinity;
-    workInProgressRootLastReveal = revealTimes !== null ? revealTimes.last : -1;
+    // What was hidden or removed since the pause doesn't hold back anything anymore, like
+    // data that hidden content needs.
+    workInProgressRootReveals = keepVisible(
+      resumed !== null ? resumed.reveals : null,
+    );
+    workInProgressRootPrewarms = keepVisible(
+      resumed !== null ? resumed.prewarms : null,
+    );
+    const retriedLists = resumed !== null ? resumed.retriedLists : null;
+    workInProgressRootRetriedLists =
+      retriedLists !== null ? retriedLists.filter(isStillVisible) : [];
     workInProgressRootRevealThrottleCutoff = includesOnlyRetries(lanes)
       ? root.pendingRevealThrottleCutoff
       : -1;
@@ -4310,6 +4313,13 @@ function commitRoot(
   root.finishedRender = null;
   if (__DEV__ && hasPotentialUseWarnings()) {
     clearUseWarningsOfRoot(root);
+  }
+  if (enableSuspenseThrottleConfig && workInProgressRoot === null) {
+    // They have fibers, which would keep the page in memory. If another root renders now, they
+    // are from that one.
+    workInProgressRootReveals = [];
+    workInProgressRootPrewarms = [];
+    workInProgressRootRetriedLists = [];
   }
   if (root.pausedRenders !== null) {
     trackChangesOfCommit(root, finishedWork, root.pausedRenders);
@@ -6088,13 +6098,46 @@ function scheduleCallback(priorityLevel: any, callback) {
 }
 
 function getRetryTime(): number {
-  return workInProgressRootLastReveal >= 0
-    ? workInProgressRootLastReveal
-    : workInProgressRootPrewarmTime;
+  return getLastRevealTime(
+    workInProgressRootReveals.length !== 0
+      ? workInProgressRootReveals
+      : workInProgressRootPrewarms,
+  );
 }
 
-export function markSuspenseListRetry(): void {
-  workInProgressRootHasSuspenseListRetry = true;
+function getFirstRevealTime(): number {
+  return workInProgressRootReveals.reduce(
+    (first, {time}) => Math.min(first, time),
+    Infinity,
+  );
+}
+
+function getLastRevealTime(reveals: Array<BoundaryReveal>): number {
+  return reveals.reduce((last, {time}) => Math.max(last, time), 0);
+}
+
+function keepVisible(
+  reveals: Array<BoundaryReveal> | null,
+): Array<BoundaryReveal> {
+  return reveals !== null
+    ? reveals.filter(({boundary}) => isStillVisible(boundary))
+    : [];
+}
+
+// Whether a boundary of a paused render is still there, and nothing around it was hidden.
+function isStillVisible(boundary: Fiber): boolean {
+  let node = boundary;
+  while (node.return !== null) {
+    node = getPermanentFiber(node.return);
+    if (node.tag === OffscreenComponent && node.memoizedState !== null) {
+      return false;
+    }
+  }
+  return node.tag === HostRoot;
+}
+
+export function markSuspenseListRetry(list: Fiber): void {
+  workInProgressRootRetriedLists.push(getPermanentFiber(list));
   // This list may have joined a retry that was already split.
   workInProgressRootRevealThrottleCutoff = -1;
 }
@@ -6125,21 +6168,16 @@ export function trackSuspenseBoundaryRetry(
   boundary: Fiber,
   stillSuspended: boolean,
 ): void {
-  const time = getSuspenseRevealTime(boundary);
-  if (stillSuspended) {
-    // Prewarming can suspend again without revealing anything. Such a
-    // boundary must never hold back another boundary that's ready.
-    workInProgressRootPrewarmTime = Math.max(
-      workInProgressRootPrewarmTime,
-      time,
-    );
-  } else {
-    workInProgressRootFirstReveal = Math.min(
-      workInProgressRootFirstReveal,
-      time,
-    );
-    workInProgressRootLastReveal = Math.max(workInProgressRootLastReveal, time);
-  }
+  // Prewarming can suspend again without revealing anything. Such a boundary must never
+  // hold back another boundary that's ready. But its data can arrive while the render is
+  // paused, or behind another row of a list.
+  const boundaries = stillSuspended
+    ? workInProgressRootPrewarms
+    : workInProgressRootReveals;
+  boundaries.push({
+    boundary: getPermanentFiber(boundary),
+    time: getSuspenseRevealTime(boundary),
+  });
 }
 
 // A SuspenseList can go through its rows again, and then doesn't show what was ready.
@@ -6148,14 +6186,10 @@ export function trackSuspenseListReveal(
   isSecondPass: boolean,
 ): void {
   if (enableSuspenseThrottleConfig) {
-    if (isSecondPass && renderState.revealTimesBefore !== undefined) {
-      [workInProgressRootFirstReveal, workInProgressRootLastReveal] =
-        renderState.revealTimesBefore;
+    if (isSecondPass && renderState.revealsBefore !== undefined) {
+      workInProgressRootReveals = renderState.revealsBefore.slice();
     } else {
-      renderState.revealTimesBefore = [
-        workInProgressRootFirstReveal,
-        workInProgressRootLastReveal,
-      ];
+      renderState.revealsBefore = workInProgressRootReveals.slice();
     }
   }
 }

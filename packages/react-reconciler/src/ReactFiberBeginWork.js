@@ -3081,7 +3081,7 @@ function updateSuspenseListComponent(
   if (!shouldForceFallback) {
     if (current !== null && (current.flags & DidCapture) !== NoFlags) {
       if (enableSuspenseThrottleConfig && revealOrder === 'together') {
-        markSuspenseListRetry();
+        markSuspenseListRetry(workInProgress);
       }
       // If we previously forced a fallback, we need to schedule work
       // on any nested boundaries to let them know to try to render

@@ -12,7 +12,7 @@ import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue, Hook} from './ReactFiberHooks';
 import type {Lane, Lanes} from './ReactFiberLane';
-import type {RetryQueue} from './ReactFiberSuspenseComponent';
+import type {BoundaryReveal, RetryQueue} from './ReactFiberSuspenseComponent';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 
 import {forgetRecoverableErrors} from './ReactFiberWorkLoop';
@@ -153,8 +153,11 @@ export type PausedRender = {
   entangledLanes: Lanes,
   skippedLanes: Lanes,
   deferredLane: Lane,
-  // enableSuspenseThrottleConfig only. When the boundaries that finished can be shown.
-  revealTimes: RevealTimes | null,
+  // enableSuspenseThrottleConfig only. The boundaries that finished, those that suspended
+  // again, and the permanent fibers of "together" lists that tried again.
+  reveals: Array<BoundaryReveal> | null,
+  prewarms: Array<BoundaryReveal> | null,
+  retriedLists: Array<Fiber> | null,
   // The number of the last change when the tree was first paused.
   startedAt: number,
   // Nodes that rendered again after that, and the last change at that time. A render
@@ -193,13 +196,6 @@ export type PausedRender = {
   memoCaches: WeakMap<Fiber, Array<Array<any>>>,
   // Whether the root handled an error, or something changed that isn't tracked.
   mustStartOver: boolean,
-};
-
-export type RevealTimes = {
-  prewarm: number,
-  first: number,
-  last: number,
-  hasSuspenseListRetry: boolean,
 };
 
 // Showing the fallback only changes these. The primary child stays as it is, because
@@ -306,7 +302,9 @@ export function getAttemptToKeep(): PausedRender {
       mustStartOver: false,
     } as any;
     if (enableSuspenseThrottleConfig) {
-      (attempt as any).revealTimes = null;
+      (attempt as any).reveals = null;
+      (attempt as any).prewarms = null;
+      (attempt as any).retriedLists = null;
     }
   }
   return attempt as any;

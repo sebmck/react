@@ -66,7 +66,14 @@ export type SuspenseListRenderState = {
   // Keep track of total number of forks during multiple passes
   treeForkCount: number,
   // enableSuspenseThrottleConfig only. What the render would show outside of this list.
-  revealTimesBefore?: [number, number],
+  revealsBefore?: Array<BoundaryReveal>,
+};
+
+// enableSuspenseThrottleConfig only. A boundary that finished, and when it can be shown.
+export type BoundaryReveal = {
+  // Its permanent fiber.
+  boundary: Fiber,
+  time: number,
 };
 
 export type RetryQueue = Set<Wakeable>;
