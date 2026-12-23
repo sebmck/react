@@ -517,14 +517,6 @@ function updateHostComponent(
   }
 }
 
-// This function must be called at the very end of the complete phase, because
-// it might throw to suspend, and if the resource immediately loads, the work
-// loop will resume rendering as if the work-in-progress completed. So it must
-// fully complete.
-// TODO: This should ideally move to begin phase, but currently the instance is
-// not created until the complete phase. For our existing use cases, host nodes
-// that suspend don't have children, so it doesn't matter. But that might not
-// always be true in the future.
 // Creating a fiber and its node one after the other mixes them in memory. With thousands
 // of new rows, each garbage collection takes longer then. So what's added to a list gets
 // all of its fibers first, and its nodes after that.
@@ -609,6 +601,14 @@ export function createDelayedNodes(nodes: DelayedNodes): void {
   }
 }
 
+// This function must be called at the very end of the complete phase, because
+// it might throw to suspend, and if the resource immediately loads, the work
+// loop will resume rendering as if the work-in-progress completed. So it must
+// fully complete.
+// TODO: This should ideally move to begin phase, but currently the instance is
+// not created until the complete phase. For our existing use cases, host nodes
+// that suspend don't have children, so it doesn't matter. But that might not
+// always be true in the future.
 function preloadInstanceAndSuspendIfNeeded(
   workInProgress: Fiber,
   type: Type,
