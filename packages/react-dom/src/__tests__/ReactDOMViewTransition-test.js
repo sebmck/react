@@ -3357,6 +3357,61 @@ describe('ReactDOMViewTransition', () => {
         await flush();
         expect(container.querySelector('img')).toBe(images[0].element);
       });
+
+      describe('that need longer than it would wait', () => {
+        const createResource = (initiatorType, startTime, transferSize) => ({
+          initiatorType,
+          startTime,
+          duration: 100,
+          responseEnd: startTime + 100,
+          transferSize,
+        });
+
+        afterEach(() => {
+          delete performance.getEntriesByType;
+        });
+
+        // This image has about 250 KB, so 4 Mbit/s are needed to get it in half a second.
+        async function isShownAfter(time, resources) {
+          performance.getEntriesByType = type =>
+            type === 'resource' ? resources : [];
+          const root = ReactDOMClient.createRoot(container);
+          startTransition(() => {
+            root.render(
+              <ViewTransition>
+                <img src="/large" width="1000" height="1000" />
+              </ViewTransition>,
+            );
+          });
+          await flush();
+          expect(container.innerHTML).toBe('');
+          jest.advanceTimersByTime(time);
+          await flush();
+          return container.querySelector('img') !== null;
+        }
+
+        it('waits only shortly if other files were slow', async () => {
+          expect(
+            await isShownAfter(100, [
+              createResource('script', 0, 30000),
+              // These say nothing about it: one comes from the cache, one from an API.
+              createResource('script', 200, 0),
+              createResource('fetch', 400, 1000000),
+            ]),
+          ).toBe(true);
+        });
+
+        it('waits longer if other files were fast, also at the same time', async () => {
+          const resources = [
+            createResource('script', 0, 30000),
+            createResource('css', 0, 30000),
+          ];
+          expect(await isShownAfter(100, resources)).toBe(false);
+          jest.advanceTimersByTime(800);
+          await flush();
+          expect(container.querySelector('img')).not.toBe(null);
+        });
+      });
     });
 
     describe('if several roots have view transitions', () => {

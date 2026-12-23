@@ -268,4 +268,31 @@ describe('ReactDOMSVG', () => {
         '<path clip-path="e"></path></svg>',
     );
   });
+
+  it('sets, updates and removes attributes with a namespace', async () => {
+    const xlink = 'http://www.w3.org/1999/xlink';
+    const xml = 'http://www.w3.org/XML/1998/namespace';
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const createLink = (title, lang) => (
+      <svg>
+        <a xlinkTitle={title} xlinkShow="new" xmlLang={lang} />
+      </svg>
+    );
+    await act(() => root.render(createLink('one', 'en')));
+    const link = container.querySelector('a');
+    expect(link.getAttributeNS(xlink, 'title')).toBe('one');
+    expect(link.getAttributeNS(xlink, 'show')).toBe('new');
+    expect(link.getAttributeNS(xml, 'lang')).toBe('en');
+    expect(ReactDOMServer.renderToStaticMarkup(createLink('one', 'en'))).toBe(
+      container.innerHTML,
+    );
+
+    await act(() => root.render(createLink('two', null)));
+    expect(link.getAttributeNS(xlink, 'title')).toBe('two');
+    expect(link.hasAttributeNS(xml, 'lang')).toBe(false);
+    expect(container.innerHTML).toBe(
+      '<svg><a xlink:title="two" xlink:show="new"></a></svg>',
+    );
+  });
 });
