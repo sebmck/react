@@ -56,6 +56,7 @@ import {
   getTreeId,
   pushMaterializedTreeId,
   pushTreeId,
+  repushTreeContext,
 } from './ReactFiberTreeContext';
 import {retryDehydratedSuspenseBoundary} from './ReactFiberWorkLoop';
 
@@ -105,6 +106,7 @@ export type HydrationImplementation = {
   pushMaterializedTreeId: typeof pushMaterializedTreeId,
   pushTreeId: typeof pushTreeId,
   registerDehydratedSuspenseRetry: typeof registerDehydratedSuspenseRetry,
+  repushTreeContext: typeof repushTreeContext,
   throwWhileHydrating: typeof throwWhileHydrating,
   tryToClaimNextHydratableFormMarkerInstance: typeof tryToClaimNextHydratableFormMarkerInstance,
   tryToClaimNextHydratableInstance: typeof tryToClaimNextHydratableInstance,
@@ -140,6 +142,7 @@ function createHydrationImplementation(): HydrationImplementation {
     pushMaterializedTreeId,
     pushTreeId,
     registerDehydratedSuspenseRetry,
+    repushTreeContext,
     throwWhileHydrating,
     tryToClaimNextHydratableFormMarkerInstance,
     tryToClaimNextHydratableInstance,

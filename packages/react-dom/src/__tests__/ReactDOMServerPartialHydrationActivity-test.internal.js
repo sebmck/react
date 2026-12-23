@@ -3118,4 +3118,59 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
     ]);
     expect(container.innerHTML).toBe('<p>Client</p>');
   });
+
+  // @gate enableSuspenseList
+  it.each(['forwards', 'unstable_legacy-backwards'])(
+    'hydrates an Activity in a SuspenseList with revealOrder="%s" if an update moves what is in it',
+    async revealOrder => {
+      const {waitForMicrotasks} = require('internal-test-utils');
+      let isServer = true;
+      function Child() {
+        if (isServer) {
+          throw new Error('Only on the server');
+        }
+        return <b>A</b>;
+      }
+      function Row({text}) {
+        Scheduler.log(text);
+        return <b>{text}</b>;
+      }
+      function App({isMoved}) {
+        const first = (
+          <Suspense key="A" fallback="Loading">
+            <Child />
+          </Suspense>
+        );
+        const second = <Row key="B" text="B" />;
+        return (
+          <Suspense fallback="Loading">
+            <React.SuspenseList revealOrder={revealOrder}>
+              <Activity key="activity">
+                {isMoved ? [second, first] : [first, second]}
+              </Activity>
+              <Row key="C" text="C" />
+            </React.SuspenseList>
+          </Suspense>
+        );
+      }
+      const container = document.createElement('div');
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      Scheduler.unstable_clearLog();
+      isServer = false;
+      const root = ReactDOMClient.hydrateRoot(container, <App />, {
+        onRecoverableError() {},
+      });
+      // It's in the middle of hydrating the list.
+      await waitFor(['C']);
+      root.render(<App isMoved={true} />);
+      for (let i = 0; i < 6; i++) {
+        await waitForMicrotasks();
+        Scheduler.unstable_flushAllWithoutAsserting();
+        Scheduler.unstable_advanceTime(1000);
+        jest.advanceTimersByTime(1000);
+      }
+      Scheduler.unstable_clearLog();
+      expect(container.textContent).toBe('BAC');
+    },
+  );
 });

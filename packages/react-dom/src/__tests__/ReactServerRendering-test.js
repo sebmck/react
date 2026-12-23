@@ -1107,4 +1107,20 @@ describe('ReactDOMServer', () => {
     expect(ReactDOMServer.renderToStaticMarkup(element)).toBe('a default');
     expect(reads).toBe(1);
   });
+
+  it('renders the content of a deferred Suspense boundary, without scripts', () => {
+    const element = (
+      <div>
+        <React.Suspense defer={true} fallback="Loading">
+          <b>content</b>
+        </React.Suspense>
+      </div>
+    );
+    expect(ReactDOMServer.renderToStaticMarkup(element)).toBe(
+      '<div><b>content</b></div>',
+    );
+    expect(ReactDOMServer.renderToString(element)).toBe(
+      '<div><!--$--><b>content</b><!--/$--></div>',
+    );
+  });
 });

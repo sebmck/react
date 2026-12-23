@@ -76,6 +76,7 @@ import {
   Snapshot,
   ChildDeletion,
   StaticMask,
+  ContextStatic,
   ForceClientRender,
   MaySuspendCommit,
   ScheduleRetry,
@@ -83,6 +84,7 @@ import {
   Cloned,
   ViewTransitionStatic,
   ViewTransitionStaticParent,
+  LayoutStatic,
   Hydrating,
   PortalStatic,
 } from './ReactFiberFlags';
@@ -127,7 +129,7 @@ import {
 } from './ReactFiberSuspenseContext';
 import {isCurrentTreeHidden, popHiddenContext} from './ReactFiberHiddenContext';
 import {getLaneStorageOfPosition} from './ReactFiberLaneStorage';
-import {findFirstSuspended} from './ReactFiberSuspenseComponent';
+import {findFirstSuspended, canBeLeftOut} from './ReactFiberSuspenseComponent';
 import {popProvider} from './ReactFiberNewContext';
 import {
   prepareToHydrateHostActivityInstance,
@@ -145,10 +147,12 @@ import {
   shouldRemainOnPreviousScreen,
   markSpawnedRetryLane,
   trackSuspenseBoundaryRetry,
+  trackSuspenseListReveal,
 } from './ReactFiberWorkLoop';
 import {
   OffscreenLane,
   SomeRetryLane,
+  includesOnlyRetriesOrOffscreen,
   NoLanes,
   includesSomeLane,
   mergeLanes,
@@ -166,7 +170,7 @@ import {
   getParentOfChildren,
   hasPartialChildren,
 } from './ReactFiberPermanentFiber';
-import {popTreeContext, pushTreeFork} from './ReactFiberTreeContext';
+import {popTreeContext} from './ReactFiberTreeContext';
 import {suspendCommit} from './ReactFiberThenable';
 import type {Flags} from './ReactFiberFlags';
 
@@ -707,6 +711,9 @@ function completeSuspenseList(
       workInProgress.memoizedState = newRenderState;
     }
   }
+  // If a stylesheet suspended in a row that can be hidden, the list caught it. Nothing
+  // pings for that, so the list has to try again right away, like a boundary.
+  scheduleRetryEffect(workInProgress, null);
   bubbleProperties(workInProgress);
 }
 
@@ -1195,12 +1202,21 @@ function completeSuspenseListComponent(
             const retryQueue: RetryQueue | null = suspended.updateQueue as any;
             workInProgress.updateQueue = retryQueue;
             scheduleRetryEffect(workInProgress, retryQueue);
+            if (retryQueue === null) {
+              // Its content is ready, but has to wait before it's shown.
+              // Then its lanes are all that brings it back.
+              workInProgress.lanes = mergeLanes(
+                workInProgress.lanes,
+                suspended.lanes,
+              );
+            }
 
             // Rerender the whole list, but this time, we'll force fallbacks
             // to stay in place.
             // Reset the effect flags before doing the second pass since that's now invalid.
             // The rows are kept, except for what has to show its fallback.
             workInProgress.subtreeFlags = NoFlags;
+            trackSuspenseListReveal(renderState, true);
             if (getIsHydrating()) {
               resetChildFibers(workInProgress, renderLanes);
             } else {
@@ -1211,8 +1227,11 @@ function completeSuspenseListComponent(
             // immediately rerender the children.
             pushSuspenseListContext(workInProgress, true);
             if (getIsHydrating()) {
-              // Re-apply tree fork since we popped the tree fork context in the beginning of this function.
-              pushTreeFork(workInProgress, renderState.treeForkCount);
+              // Re-apply the tree context since we popped it in the beginning of this function.
+              hydration.repushTreeContext(
+                workInProgress,
+                renderState.treeForkCount,
+              );
             }
             // Don't bubble properties in this case.
             return workInProgress.child;
@@ -1221,7 +1240,13 @@ function completeSuspenseListComponent(
         }
       }
 
-      if (renderState.tail !== null && now() > getRenderTargetTime()) {
+      if (
+        renderState.tail !== null &&
+        now() > getRenderTargetTime() &&
+        // A retry always renders at least one row. What's around the list may take
+        // all of the time each time, and then it would never get any further.
+        !includesOnlyRetriesOrOffscreen(renderLanes)
+      ) {
         // We have already passed our CPU deadline but we still have rows
         // left in the tail. We'll just give up further attempts to render
         // the main content and only render fallbacks.
@@ -1257,6 +1282,13 @@ function completeSuspenseListComponent(
         const retryQueue: RetryQueue | null = suspended.updateQueue as any;
         workInProgress.updateQueue = retryQueue;
         scheduleRetryEffect(workInProgress, retryQueue);
+        if (retryQueue === null) {
+          // A list around this one takes its lanes over from here.
+          workInProgress.lanes = mergeLanes(
+            workInProgress.lanes,
+            suspended.lanes,
+          );
+        }
 
         cutOffTailIfNeeded(renderState, true);
         // This might have been modified.
@@ -1278,7 +1310,11 @@ function completeSuspenseListComponent(
         // time we have to render. So rendering one more row would likely
         // exceed it.
         now() * 2 - renderState.renderingStartTime > getRenderTargetTime() &&
-        renderLanes !== OffscreenLane
+        renderLanes !== OffscreenLane &&
+        !(
+          includesOnlyRetriesOrOffscreen(renderLanes) &&
+          canBeLeftOut(workInProgress)
+        )
       ) {
         // We have now passed our CPU deadline and we'll just give up further
         // attempts to render the main content and only render fallbacks.
@@ -1351,8 +1387,8 @@ function completeSuspenseListComponent(
     }
     // Do a pass over the next row.
     if (getIsHydrating()) {
-      // Re-apply tree fork since we popped the tree fork context in the beginning of this function.
-      pushTreeFork(workInProgress, renderState.treeForkCount);
+      // Re-apply the tree context since we popped it in the beginning of this function.
+      hydration.repushTreeContext(workInProgress, renderState.treeForkCount);
     }
     // Don't bubble properties in this case.
     return next;
@@ -1441,6 +1477,7 @@ function completeWork(
         const nextResource: Resource | null = workInProgress.memoizedState;
         if (current === null) {
           // We are mounting and must Update this Hoistable in this commit
+          workInProgress.flags |= LayoutStatic;
           // @TODO refactor this block to create the instance here in complete
           // phase if we are not hydrating.
           markUpdate(workInProgress);
@@ -1745,6 +1782,9 @@ function completeWork(
     }
     case ActivityComponent: {
       const nextState: null | ActivityState = workInProgress.memoizedState;
+      if (nextState !== null) {
+        workInProgress.flags |= ContextStatic;
+      }
 
       if (
         (hydration as any) !== null &&
@@ -1788,6 +1828,9 @@ function completeWork(
     }
     case SuspenseComponent: {
       const nextState: null | SuspenseState = workInProgress.memoizedState;
+      if (nextState !== null) {
+        workInProgress.flags |= ContextStatic;
+      }
 
       // Special path for dehydrated boundaries. We may eventually move this
       // to its own fiber type so that we can add other kinds of hydration
@@ -1919,6 +1962,10 @@ function completeWork(
       popHiddenContext(workInProgress);
       const nextState: OffscreenState | null = workInProgress.memoizedState;
       const nextIsHidden = nextState !== null;
+      if (nextIsHidden) {
+        // Its parent only knows what's in here after that has rendered.
+        workInProgress.flags |= ContextStatic;
+      }
 
       // Schedule a Visibility effect if the visibility has changed
       if (current !== null) {
@@ -1957,10 +2004,11 @@ function completeWork(
 
       const offscreenQueue: OffscreenQueue | null =
         workInProgress.updateQueue as any;
-      if (offscreenQueue !== null) {
-        const retryQueue = offscreenQueue.retryQueue;
-        scheduleRetryEffect(workInProgress, retryQueue);
-      }
+      // It also has to try again if only a stylesheet suspended. There's no queue then.
+      scheduleRetryEffect(
+        workInProgress,
+        offscreenQueue !== null ? offscreenQueue.retryQueue : null,
+      );
 
       return null;
     }
@@ -1968,7 +2016,7 @@ function completeWork(
       // We're a component that might need an exit transition. This flag will
       // bubble up to the parent tree to indicate that there's a child that
       // might need an exit View Transition upon unmount.
-      workInProgress.flags |= ViewTransitionStatic;
+      workInProgress.flags |= ViewTransitionStatic | LayoutStatic;
       if (enableViewTransitionParentEnterExit) {
         const props = workInProgress.pendingProps;
         if (

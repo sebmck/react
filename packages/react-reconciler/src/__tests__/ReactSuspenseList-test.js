@@ -3711,4 +3711,377 @@ describe('ReactSuspenseList', () => {
     Scheduler.unstable_clearLog();
     expect(ReactNoop).toMatchRenderedOutput('1ABC');
   });
+
+  // @gate enableSuspenseList
+  it('shows a row whose content was held back after another boundary was shown', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Content({text}) {
+      React.use(data);
+      return text;
+    }
+    ReactNoop.render(
+      <>
+        <Suspense unstable_throttle={200} fallback="Loading A">
+          <Content text="A" />
+        </Suspense>
+        <SuspenseList revealOrder="forwards" tail="visible">
+          <Suspense key="B" unstable_throttle={500} fallback="Loading B">
+            <Content text="B" />
+          </Suspense>
+          <i key="C" />
+        </SuspenseList>
+      </>,
+    );
+    await waitForAll([]);
+    expect(ReactNoop).toMatchRenderedOutput(
+      <>
+        {'Loading A'}
+        {'Loading B'}
+        <i />
+      </>,
+    );
+
+    Scheduler.unstable_advanceTime(50);
+    resolve();
+    await waitForAll([]);
+    for (let i = 0; i < 4; i++) {
+      Scheduler.unstable_advanceTime(300);
+      jest.advanceTimersByTime(300);
+      await waitForAll([]);
+    }
+    expect(ReactNoop).toMatchRenderedOutput(
+      <>
+        {'A'}
+        {'B'}
+        <i />
+      </>,
+    );
+  });
+
+  // @gate enableSuspenseList
+  it('shows a row whose content was held back in a list inside a list', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Content({text}) {
+      React.use(data);
+      return text;
+    }
+    ReactNoop.render(
+      <>
+        <Suspense unstable_throttle={200} fallback="Loading A">
+          <Content text="A" />
+        </Suspense>
+        <SuspenseList revealOrder="forwards" tail="visible">
+          <SuspenseList key="list" revealOrder="forwards" tail="collapsed">
+            <Suspense key="B" unstable_throttle={500} fallback="Loading B">
+              <Content text="B" />
+            </Suspense>
+            <i key="i" />
+          </SuspenseList>
+          <i key="C" />
+        </SuspenseList>
+      </>,
+    );
+    await waitForAll([]);
+    Scheduler.unstable_advanceTime(50);
+    resolve();
+    await waitForAll([]);
+    for (let i = 0; i < 4; i++) {
+      Scheduler.unstable_advanceTime(300);
+      jest.advanceTimersByTime(300);
+      await waitForAll([]);
+    }
+    expect(ReactNoop).toMatchRenderedOutput(
+      <>
+        {'A'}
+        {'B'}
+        <i />
+        <i />
+      </>,
+    );
+  });
+
+  // @gate enableSuspenseList
+  it('does not wait for what is hidden in a row', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Content() {
+      return React.use(data);
+    }
+    ReactNoop.render(
+      <SuspenseList revealOrder="forwards" tail="visible">
+        <React.Activity key="A" mode="hidden">
+          <Suspense fallback={null}>
+            <Content />
+          </Suspense>
+        </React.Activity>
+        <Suspense key="B" fallback="Loading B">
+          <Text text="B" />
+        </Suspense>
+      </SuspenseList>,
+    );
+    await waitForAll(['B']);
+    expect(ReactNoop).toMatchRenderedOutput(<span>B</span>);
+
+    // This finishes the hidden content. It used to try again forever.
+    resolve(<b>A</b>);
+    await waitForAll([]);
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await waitForAll([]);
+    expect(ReactNoop).toMatchRenderedOutput(
+      <>
+        <b hidden={true}>A</b>
+        <span>B</span>
+      </>,
+    );
+  });
+
+  // @gate enableSuspenseList
+  it('removes a row although another one suspends in the same update', async () => {
+    const B = createAsyncText('B');
+    const render = children =>
+      ReactNoop.render(
+        <Suspense fallback="Loading">
+          <SuspenseList revealOrder="forwards">{children}</SuspenseList>
+        </Suspense>,
+      );
+    render([<Text key="A" text="A" />, <Text key="C" text="C" />]);
+    await waitForAll(['A', 'C']);
+
+    render([<Text key="C" text="C" />, <B key="B" />]);
+    await waitForAll(['C', 'Suspend! [B]']);
+    expect(ReactNoop).toMatchRenderedOutput(<span>C</span>);
+
+    await B.resolve();
+    await waitForAll(['B']);
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await waitForAll([]);
+    expect(ReactNoop).toMatchRenderedOutput(
+      <>
+        <span>C</span>
+        <span>B</span>
+      </>,
+    );
+  });
+
+  // @gate enableSuspenseList
+  it('does not render again and again while the first row still has to wait', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Content({text}) {
+      React.use(data);
+      Scheduler.log(text);
+      return text;
+    }
+    ReactNoop.render(
+      <SuspenseList revealOrder="forwards" tail="visible">
+        <Suspense key="A" unstable_throttle={500} fallback="Loading A">
+          <Content text="A" />
+        </Suspense>
+        <Suspense key="B" unstable_throttle={200} fallback="Loading B">
+          <Content text="B" />
+        </Suspense>
+        <i key="C" />
+      </SuspenseList>,
+    );
+    await waitForAll([]);
+    Scheduler.unstable_advanceTime(250);
+    jest.advanceTimersByTime(250);
+    resolve();
+    await null;
+    await null;
+    let renders = 0;
+    for (let time = 250; time < 1000; time += 50) {
+      Scheduler.unstable_flushNumberOfYields(30);
+      renders += Scheduler.unstable_clearLog().length;
+      Scheduler.unstable_advanceTime(50);
+      jest.advanceTimersByTime(50);
+      await null;
+    }
+    expect(ReactNoop).toMatchRenderedOutput(
+      <>
+        {'A'}
+        {'B'}
+        <i />
+      </>,
+    );
+    expect(renders).toBeLessThan(10);
+  });
+
+  describe('if a row takes longer than a list may render', () => {
+    let renderCount;
+    beforeEach(() => {
+      renderCount = 0;
+    });
+
+    function Slow({data, time = 700, text}) {
+      if (++renderCount > 50) {
+        throw new Error('It renders again and again.');
+      }
+      Scheduler.unstable_advanceTime(time);
+      return data === undefined ? text : React.use(data);
+    }
+
+    async function finish() {
+      for (let i = 0; i < 6; i++) {
+        await waitForAll([]);
+        Scheduler.unstable_advanceTime(300);
+        jest.advanceTimersByTime(300);
+      }
+      await waitForAll([]);
+    }
+
+    function createRows(texts) {
+      return texts.map(text => (
+        <Suspense key={text} fallback={`Loading ${text},`}>
+          <Slow time={50} text={`${text},`} />
+        </Suspense>
+      ));
+    }
+
+    ['together', 'forwards', 'backwards'].forEach(outerOrder => {
+      ['forwards', 'backwards'].forEach(innerOrder => {
+        // @gate enableSuspenseList
+        it(`shows all rows of a list with "${innerOrder}" in one with "${outerOrder}"`, async () => {
+          // Children of a list with "backwards" are in reverse.
+          const getText = (text, rows) => {
+            const list = rows.map(row => row + ',');
+            const inner = innerOrder === 'backwards' ? list.reverse() : list;
+            return outerOrder === 'backwards'
+              ? inner.join('') + text
+              : text + inner.join('');
+          };
+          const ready = Promise.resolve('ready,');
+          let resolve;
+          const data = new Promise(r => (resolve = r));
+          function App({slowData, texts}) {
+            return (
+              <SuspenseList
+                revealOrder={outerOrder}
+                tail={outerOrder === 'together' ? undefined : 'collapsed'}>
+                <Suspense key="slow" fallback="Loading data,">
+                  <Slow data={slowData} />
+                </Suspense>
+                <SuspenseList
+                  key="list"
+                  revealOrder={innerOrder}
+                  tail="collapsed">
+                  {createRows(texts)}
+                </SuspenseList>
+              </SuspenseList>
+            );
+          }
+          ReactNoop.render(<App slowData={ready} texts={['A', 'B', 'C']} />);
+          await finish();
+          expect(ReactNoop).toMatchRenderedOutput(
+            getText('ready,', ['A', 'B', 'C']),
+          );
+
+          // It doesn't try again and again while there's no data.
+          ReactNoop.render(
+            <App slowData={data} texts={['A', 'B', 'C', 'D', 'E']} />,
+          );
+          await finish();
+          const count = renderCount;
+          await finish();
+          expect(renderCount).toBe(count);
+
+          resolve('data,');
+          await finish();
+          expect(ReactNoop).toMatchRenderedOutput(
+            getText('data,', ['A', 'B', 'C', 'D', 'E']),
+          );
+        });
+      });
+    });
+
+    // @gate enableSuspenseList
+    it('shows all rows of a list in one with "independent" in one with "together"', async () => {
+      let resolve;
+      const data = new Promise(r => (resolve = r));
+      React.startTransition(() => {
+        ReactNoop.render(
+          <SuspenseList revealOrder="together">
+            <SuspenseList key="independent" revealOrder="independent">
+              <SuspenseList key="list" revealOrder="forwards">
+                <Slow key="A" text="A" />
+                <SuspenseList key="B" revealOrder="forwards">
+                  <Slow key="data" data={data} />
+                  <Slow key="C" text="C" />
+                </SuspenseList>
+              </SuspenseList>
+            </SuspenseList>
+          </SuspenseList>,
+        );
+      });
+      await finish();
+      resolve('B');
+      await finish();
+      expect(ReactNoop).toMatchRenderedOutput('ABC');
+    });
+
+    // @gate enableSuspenseList
+    it('finishes a hidden list in another list', async () => {
+      ReactNoop.render(
+        <React.Activity mode="hidden">
+          <SuspenseList revealOrder="forwards" tail="visible">
+            <SuspenseList key="list" revealOrder="forwards">
+              <b key="A">
+                <Slow text="A" />
+              </b>
+              <b key="B">
+                <Slow text="B" />
+              </b>
+            </SuspenseList>
+            <i key="C">C</i>
+          </SuspenseList>
+        </React.Activity>,
+      );
+      await finish();
+      expect(renderCount).toBeLessThan(10);
+      expect(ReactNoop).toMatchRenderedOutput(
+        <>
+          <b hidden={true}>A</b>
+          <b hidden={true}>B</b>
+          <i hidden={true}>C</i>
+        </>,
+      );
+    });
+
+    // @gate enableSuspenseList
+    it('still shows the rows of a list step by step', async () => {
+      const shown = new Map();
+      function Row({text}) {
+        React.useLayoutEffect(() => {
+          const time = Scheduler.unstable_now();
+          shown.set(time, (shown.get(time) || '') + text);
+        }, [text]);
+        return <Slow time={300} text={text} />;
+      }
+      React.startTransition(() => {
+        ReactNoop.render(
+          <SuspenseList revealOrder="forwards" tail="collapsed">
+            {['A', 'B', 'C', 'D', 'E', 'F'].map(text => (
+              <Suspense key={text} fallback="...">
+                <Row text={text} />
+              </Suspense>
+            ))}
+          </SuspenseList>,
+        );
+      });
+      await finish();
+      expect(ReactNoop).toMatchRenderedOutput('ABCDEF');
+      expect(Array.from(shown.values())).toEqual([
+        'A',
+        'B',
+        'C',
+        'D',
+        'E',
+        'F',
+      ]);
+    });
+  });
 });

@@ -760,8 +760,11 @@ function markCommitLifecycles(
 ): void {
   const instance = workInProgress.stateNode;
   if (current === null) {
+    // Also without it, because it can have a ref, componentWillUnmount, or callbacks that
+    // wait until it's shown.
+    workInProgress.flags |= LayoutStatic;
     if (typeof instance.componentDidMount === 'function') {
-      workInProgress.flags |= Update | LayoutStatic;
+      workInProgress.flags |= Update;
     }
     if (__DEV__ && (workInProgress.mode & StrictEffectsMode) !== NoMode) {
       workInProgress.flags |= MountLayoutDev;

@@ -200,6 +200,78 @@ describe('ReactDOMEarlyRender', () => {
     expect(container.innerHTML).toBe('<div>1<p>text</p><u></u></div>');
   });
 
+  it('calls the comparison of a memo component inside of another one', async () => {
+    const Row = React.memo(
+      ({value}) => {
+        Scheduler.log(`Row ${value}`);
+        return value;
+      },
+      (prev, next) => prev.value === next.value,
+    );
+    const List = React.memo(({value, other}) => (
+      <div>
+        {/* This one has a new function each time, but its comparison ignores it. */}
+        <Row value={value} onClick={() => {}} />
+        {other}
+      </div>
+    ));
+    await mount(props => <List {...props} />, {value: 0, other: 'a'});
+    assertLog(['Row 0']);
+    await act(() => setApp({value: 0, other: 'b'}));
+    assertLog([]);
+    expect(container.innerHTML).toBe('<div>0b</div>');
+    await act(() => setApp({value: 1, other: 'b'}));
+    assertLog(['Row 1']);
+    expect(container.innerHTML).toBe('<div>1b</div>');
+  });
+
+  it('calls the comparison of memo components in the order of the page', async () => {
+    const Text = ({value}) => {
+      Scheduler.log(`Text ${value}`);
+      return value;
+    };
+    const Row = React.memo(
+      ({value}) => {
+        Scheduler.log(`Row ${value}`);
+        return value;
+      },
+      (prev, next) => {
+        Scheduler.log(`compare ${prev.value} with ${next.value}`);
+        return prev.value === next.value;
+      },
+    );
+    await mount(
+      value => (
+        <div>
+          <Text value={value} />
+          <p>
+            <Row value={value} />
+          </p>
+          <Row value="same" />
+          {/* It needs a fiber, so all of this is compared again. */}
+          {value === 1 ? <React.Suspense /> : null}
+        </div>
+      ),
+      0,
+    );
+    assertLog(['Text 0', 'Row 0', 'Row same']);
+    await act(() => setApp(1));
+    assertLog([
+      'Text 1',
+      'compare 0 with 1',
+      'Row 1',
+      'compare same with same',
+    ]);
+    await act(() => setApp(2));
+    assertLog([
+      'Text 2',
+      'compare 1 with 2',
+      'Row 2',
+      'compare same with same',
+    ]);
+    expect(container.innerHTML).toBe('<div>2<p>2</p>same</div>');
+  });
+
   it('warns about the same key in every update', async () => {
     await mount(
       value => (
