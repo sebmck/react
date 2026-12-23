@@ -1084,6 +1084,110 @@ describe('ReactDOMServerHydration', () => {
     expect(errors[0]).not.toContain('off');
   });
 
+  // Another render can hide it if hydrating changed something, so there's none.
+  it.each([
+    ['a textarea with a text', () => <textarea>text</textarea>],
+    ['a textarea with a number', () => <textarea>{0}</textarea>],
+    ['a textarea with an empty text', () => <textarea>{''}</textarea>],
+    ['a textarea with an array', () => <textarea>{['text']}</textarea>],
+    ['a textarea with a line break', () => <textarea>{'\n\na\n'}</textarea>],
+    ['a textarea with defaultValue', () => <textarea defaultValue={'\na'} />],
+    [
+      'a textarea without a value',
+      () => <textarea value={null}>text</textarea>,
+    ],
+    [
+      'a select with a selected option',
+      () => (
+        <select>
+          <option>a</option>
+          <option selected={true}>b</option>
+        </select>
+      ),
+    ],
+    [
+      'a select with defaultValue',
+      () => (
+        <select defaultValue="b 1">
+          <option>a</option>
+          <option>b {1}</option>
+        </select>
+      ),
+    ],
+    [
+      'a select with several values',
+      () => (
+        <select multiple={true} value={['a', 'c']} readOnly={true}>
+          <option>a</option>
+          <option>b</option>
+          <option value="c">{['c', 'd']}</option>
+        </select>
+      ),
+    ],
+    [
+      'an option with HTML',
+      () => (
+        <select defaultValue="b">
+          <option>a</option>
+          <option value="b" dangerouslySetInnerHTML={{__html: 'raw'}} />
+        </select>
+      ),
+    ],
+    [
+      'a checkbox with checked',
+      () => <input type="checkbox" checked={true} readOnly={true} />,
+    ],
+    [
+      'a checkbox with defaultChecked',
+      () => <input type="checkbox" defaultChecked={true} />,
+    ],
+    [
+      'radio buttons',
+      () => (
+        <p>
+          <input type="radio" name="a" value="b" />
+          <input type="radio" name="a" value="c" defaultChecked={true} />
+        </p>
+      ),
+    ],
+    ['a field with value', () => <input value="a" readOnly={true} />],
+    ['a number', () => <input type="number" defaultValue={0} />],
+    ['a date', () => <input type="date" defaultValue="2020-01-02" />],
+    ['a button', () => <input type="submit" />],
+    ['a style', () => <style>{'a > b {}'}</style>],
+    [
+      'a script',
+      () => (
+        <script type="text/plain" dangerouslySetInnerHTML={{__html: 'a < b'}} />
+      ),
+    ],
+    ['HTML', () => <pre dangerouslySetInnerHTML={{__html: '\n<b>a</b>'}} />],
+    ['a line break', () => <pre>{'\na'}</pre>],
+  ])('leaves %s as it was in the HTML', async (name, render) => {
+    spyOnDev(console, 'error').mockImplementation(() => {});
+    const form = document.createElement('form');
+    form.innerHTML = ReactDOMServer.renderToString(render());
+    const getState = () =>
+      Array.from(form.querySelectorAll('*')).map(node => [
+        node,
+        node.value,
+        node.defaultValue,
+        node.checked,
+        node.defaultChecked,
+        node.selected,
+        node.textContent,
+      ]);
+    const state = getState();
+    const onError = jest.fn();
+    await act(() => {
+      ReactDOMClient.hydrateRoot(form, render(), {onRecoverableError: onError});
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(getState()).toEqual(state);
+    form.reset();
+    expect(getState()).toEqual(state);
+  });
+
   // Hydration looks at the name of each element. These are the special ones.
   it.each([
     [
