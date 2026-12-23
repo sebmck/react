@@ -41,6 +41,7 @@ Compared to React today:
 
 ### ⚠️ What doesn't yet
 
+- **Some lists don't update.** If an app changes an array of elements in place, like `rows.push(<li>…</li>)`, the page [can stay as it was](#known-gaps). We're fixing that before anything else.
 - **Some small updates take longer,** above all the first 500 times. For example, showing other elements, like in a menu, takes 8.4 µs then instead of 7.2. In Firefox, [more of them do](#known-gaps), also after a warm-up. In [four real apps](BRANCH_PERFORMANCE.md#real-apps) nobody would notice it so far, but it's what most apps do all the time, so it's what we work on most. [All of them](BRANCH_PERFORMANCE.md#whats-slower) are in Status.
 - **Without `memo`, an interrupted page can still start over,** like in React today. That happens if the text that someone types is in the same component as the page. [Rows with `memo`](#known-gaps) keep what they have.
 - **It's larger.** `react-dom/client` is 77.8 KB in an app that only uses `createRoot`, and 83.2 KB if it uses `hydrateRoot`. React today is 68.8 KB in both, minified and gzipped. In [three real apps](BRANCH_PERFORMANCE.md#real-apps) with Vite 8's bundler, it's 9 to 10 KB more, because libraries make the bundler keep all of `react`, and an app that only calls `createRoot` leaves most of it out. That's 2 to 3% of the app. On a slow connection, that also takes time: with 4 Mbit/s, a small page shows after 312 ms, and after 299 with React today. Everyone pays for that, so getting it down is [really important](#-priorities).
