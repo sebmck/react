@@ -4478,7 +4478,7 @@ function commitRoot(
     workInProgressRootRetriedLists = [];
   }
   if (root.pausedRenders !== null) {
-    trackChangesOfCommit(root, finishedWork, root.pausedRenders);
+    trackChangesOfCommit(root, finishedWork, lanes, root.pausedRenders);
   }
 
   // Check which lanes no longer have any work scheduled on them, and mark

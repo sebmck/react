@@ -520,11 +520,32 @@ function didChange(previous: Fiber, finished: Fiber): boolean {
   );
 }
 
+// A commit doesn't render what's hidden, but from then on its updates belong to it. So a paused
+// render that shows it has to have them too.
+function markUpdatesOfHiddenTree(
+  root: FiberRoot,
+  parent: Fiber,
+  lanes: Lanes,
+  change: number,
+): void {
+  let child = parent.child;
+  while (child !== null) {
+    if (includesSomeLane(child.lanes, lanes)) {
+      markChanged(root, child, change);
+    }
+    if (includesSomeLane(child.childLanes, lanes)) {
+      markUpdatesOfHiddenTree(root, child, lanes, change);
+    }
+    child = child.sibling;
+  }
+}
+
 // Called when a tree is about to commit.
 /** @noinline */
 export function trackChangesOfCommit(
   root: FiberRoot,
   finishedWork: Fiber,
+  finishedLanes: Lanes,
   pausedRenders: Array<PausedRender>,
 ): void {
   const change = (changeOfInstances = ++lastChange);
@@ -535,6 +556,13 @@ export function trackChangesOfCommit(
     if (permanent === null) {
       // It was mounted, and so was everything below it.
       continue;
+    }
+    if (
+      finished.tag === OffscreenComponent &&
+      finished.memoizedState !== null &&
+      includesSomeLane(permanent.childLanes, finishedLanes)
+    ) {
+      markUpdatesOfHiddenTree(root, permanent, finishedLanes, change);
     }
     if (didChange(permanent, finished)) {
       if (finished.tag === HostRoot) {

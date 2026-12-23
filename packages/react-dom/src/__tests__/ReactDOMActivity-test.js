@@ -895,4 +895,46 @@ describe('ReactDOMActivity', () => {
       await act(() => root.unmount());
     },
   );
+
+  it('shows the newest state of a page that waited for older data while it was hidden', async () => {
+    const never = new Promise(() => {});
+    const setters = {};
+    function Data({number}) {
+      return number === 1 ? React.use(never) : 'page ' + number;
+    }
+    function Page() {
+      const [first, setFirst] = React.useState(0);
+      const [second, setSecond] = React.useState(0);
+      Object.assign(setters, {setFirst, setSecond});
+      return (
+        <p>
+          <Data number={first + second} />
+        </p>
+      );
+    }
+    function App() {
+      const [mode, setMode] = React.useState('hidden');
+      const [, setOther] = React.useState(0);
+      Object.assign(setters, {setMode, setOther});
+      return (
+        <Activity mode={mode}>
+          <Page />
+        </Activity>
+      );
+    }
+    const inTransition = callback =>
+      act(() => {
+        React.startTransition(callback);
+      });
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    await inTransition(() => {
+      setters.setMode('visible');
+      setters.setFirst(1);
+    });
+    // After this one, others don't join the first one anymore.
+    await inTransition(() => setters.setOther(1));
+    await inTransition(() => setters.setSecond(1));
+    expect(container.innerHTML).toBe('<p style="">page 2</p>');
+  });
 });
