@@ -10,6 +10,8 @@
 //                browser.
 //   JSON=<file>  Also write down every run, and the version of the browser.
 //   BROWSER=chrome CHROME=<file>   Use Google's chrome-headless-shell, not Chromium.
+//   BROWSER=firefox  Or webkit. Their garbage collector can run at any time, and WebKit's
+//                    clock only has whole milliseconds.
 //
 // Each scenario has two times. `done` is when the change is in the document, which is
 // React and the app. `painted` is when the browser has also done its part of it: the
@@ -82,7 +84,7 @@ async function runInPage(name) {
   try {
     const code = await (await fetch('/app.js')).text();
     await new Promise(resolve => setTimeout(resolve, 200));
-    window.gc({type: 'minor', execution: 'sync'});
+    window.gc?.({type: 'minor', execution: 'sync'});
     const script = document.createElement('script');
     script.textContent = code;
     const start = performance.now();

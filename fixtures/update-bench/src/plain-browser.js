@@ -10,6 +10,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const {chromium} = require('playwright');
+const {launchBrowser} = require('../builds');
 
 // Chromium, or with BROWSER=chrome Google's own chrome-headless-shell in CHROME. The Chrome
 // that's installed would show up in the Dock of a Mac each time that it starts.
@@ -38,6 +39,9 @@ async function waitFor(getValue) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
 }
+
+// Those two have no option for a slower processor. Playwright isn't in the way there.
+const isOtherBrowser = ['firefox', 'webkit'].includes(process.env.BROWSER);
 
 // Makes the processor of the page this many times slower, and then opens its URL.
 // Returns the version of the browser.
@@ -72,8 +76,12 @@ async function openSlowedDown(folder, url, slowdown) {
 // `files` has the content for each path. The page at `/` sends its result as JSON to
 // `/`, or `{error}`. Each call starts a new browser, and adds its version as `browser`.
 async function runInPlainBrowser(files, {slowdown = 1, flags = []} = {}) {
+  if (isOtherBrowser && slowdown !== 1) {
+    throw new Error('Only Chromium can have a slower processor.');
+  }
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-browser-'));
   let browser;
+  let otherBrowser;
   let version;
   const server = http.createServer();
   try {
@@ -103,6 +111,19 @@ async function runInPlainBrowser(files, {slowdown = 1, flags = []} = {}) {
       });
       server.listen(0, '127.0.0.1', () => {
         const url = `http://127.0.0.1:${server.address().port}`;
+        if (isOtherBrowser) {
+          version = launchBrowser().then(async launched => {
+            if (launched === null) {
+              throw new Error(`There's no ${process.env.BROWSER}.`);
+            }
+            otherBrowser = launched;
+            const page = await launched.newPage();
+            await page.goto(`${url}/`);
+            return launched.version();
+          });
+          version.catch(reject);
+          return;
+        }
         browser = spawn(
           findBrowser(),
           [
@@ -125,6 +146,7 @@ async function runInPlainBrowser(files, {slowdown = 1, flags = []} = {}) {
     });
     return {...result, browser: await version};
   } finally {
+    await otherBrowser?.close();
     server.closeAllConnections();
     server.close();
     if (browser !== undefined && browser.exitCode === null) {

@@ -34,7 +34,7 @@ function nextPaint() {
 // What was created to open the page isn't collected while something is measured. A
 // complete collection would also throw away what the browser knows about the code.
 function collectRecentGarbage() {
-  window.gc({type: 'minor', execution: 'sync'});
+  window.gc?.({type: 'minor', execution: 'sync'});
 }
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
