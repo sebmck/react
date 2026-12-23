@@ -730,7 +730,7 @@ Nothing should be slower than in React today, so this comes before everything el
 
 | Work | State |
 | --- | --- |
-| Small updates as cheap as today: one element, a menu that opens, a click | 🧪 Most [are there](#known-gaps), also the first 500 times and in apps that render the whole document. Form actions are 9% faster than today, and the first click while a page opens takes 13% longer |
+| Small updates as cheap as today: one element, a menu that opens, a click | 🧪 Most [are there](#known-gaps), also the first 500 times and in apps that render the whole document. Form actions are 8% faster than today, and the first click while a page opens takes 13% longer |
 | Need less memory on ordinary pages too, not only in long lists | 🔨 0.06 MB less since the last batch. What's left is mostly compiled code, so it gets better with less code |
 | Be as fast as today the first time something happens, not only after a warm-up | 🧪 The first keys in a page [are there](https://github.com/sebmck/react/commit/af38566ae4), and so are [the first 500 of most small updates](https://github.com/sebmck/react/commit/3e6c119b69). The very first update, the first click and going to another page are still slower |
 | Be as fast as today in Firefox and Safari too | 🔨 With what's in review, one element that updates takes 13 to 29% fewer instructions than with React today in both, and form actions and `useTransition` take less too. What's slower there than in Chrome: 40 components inside of each other take 31% more in Firefox, and 10,000 that set their own state 22%. In Safari's engine, hiding and showing an `Activity` takes 50% more. We're looking for the causes. Clicks and keys take about the same number of instructions everywhere, but [16% longer in Firefox](#known-gaps) |
@@ -751,7 +751,7 @@ Nothing should be slower than in React today, so this comes before everything el
   | The first 500 times | 🟢 4.2 µs instead of 5.2 | 🔴 6.0 µs instead of 5.6 | 🟢 8.75 µs instead of 9.2 |
   | After a warm-up | 🟢 0.35 µs instead of 0.75 | 🟢 0.45 µs instead of 0.75 | 🟢 2.05 µs instead of 2.45 |
 
-- **In Firefox, many updates take longer than with React today, some up to 1.5x as long.** These were timed on a Mac with the newest release, after a warm-up. React today differed from itself by 1% between the runs, and by 6% for the key. The reason for the first two is that we do more small steps for each component and create more objects, which costs more in Firefox than in Chrome. We're taking that out now. A first try got both close to React today in instructions, but it had a mistake, so we don't know yet how much of it stays:
+- **In Firefox, many updates take longer than with React today, some up to 1.5x as long.** These were timed on a Mac with the newest release, after a warm-up. React today differed from itself by 1% between the runs, and by 6% for the key. The reason for the first two is that we do more small steps for each component and create more objects, which costs more in Firefox than in Chrome. We're taking that out now, and nested components get close to React today with it. For `Activity`, there's no single cause: hiding or showing one renders from the root with new fibers, which is about 20% more work than in React today, spread over many small steps:
 
   | In Firefox | React today | This branch | |
   | --- | --- | --- | --- |
