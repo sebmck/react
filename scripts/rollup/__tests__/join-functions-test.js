@@ -12,20 +12,20 @@ const {joinFunctionsIn} = require('../plugins/join-functions-plugin');
 
 // Joins all functions that can be joined.
 function join(code, maxAddedCharacters = Infinity) {
-  const names = Array.from(
-    code.matchAll(/^function (\w+)/gm),
-    ([, name]) => name
-  );
-  const calls = {};
-  // Only calls that are there count, and these functions only call those after them.
-  names.forEach((name, i) => {
-    calls[name] = names.slice(i + 1);
+  const functions = code.split(/^(?=function )/m).filter(it => it !== '\n');
+  const mostUpdates = {};
+  functions.forEach(text => {
+    const [, name] = /^function (\w+)/.exec(text) ?? [];
+    mostUpdates[name] = Array.from(
+      text.replace(/^function \w+/, '').matchAll(/(\w+)\(/g),
+      ([, called]) => called
+    );
   });
   return joinFunctionsIn(
     code,
-    {mostUpdates: calls, someUpdates: {}},
+    {mostUpdates, someUpdates: {}, joined: []},
     maxAddedCharacters
-  );
+  ).code;
 }
 
 function run(code) {
@@ -39,16 +39,20 @@ function run(code) {
     };
     let state = 1;
     let other = 2;
+    // Calls and loops use this up, so that each program ends.
+    let fuel = 400;
+    const isOn = () => fuel-- > 0;
     ${code}
     const results = [];
     for (const [a, b] of [[0, 1], [3, 0], [-2, 5]]) {
       try {
+        fuel = 400;
         results.push(main(a, b));
       } catch (error) {
         results.push('threw ' + error.message);
       }
     }
-    return JSON.stringify([results, events, state, other]);
+    return JSON.stringify([results, events, state, other, fuel]);
   `)();
 }
 
@@ -180,9 +184,13 @@ function odd(n) {
 }`;
     const joined = joinFunctionsIn(
       code,
-      {mostUpdates: {even: ['odd'], odd: ['even']}, someUpdates: {}},
+      {
+        mostUpdates: {even: ['odd'], odd: ['even']},
+        someUpdates: {},
+        joined: [],
+      },
       Infinity
-    );
+    ).code;
     expect(countCalls(joined, 'even')).toBe(1);
     expect(countCalls(joined, 'odd')).toBe(1);
   });
@@ -190,17 +198,48 @@ function odd(n) {
   it('ignores names that do not exist anymore', () => {
     const joined = joinFunctionsIn(
       'function a() {\n  return b();\n}\nfunction b() {\n  return 1;\n}',
-      {mostUpdates: {a: ['gone', 'b'], gone: ['b']}, someUpdates: {old: ['a']}},
+      {
+        mostUpdates: {a: ['gone', 'b'], gone: ['b']},
+        someUpdates: {old: ['a']},
+        joined: ['gone', 'b'],
+      },
       Infinity
-    );
+    ).code;
     expect(countCalls(joined, 'b')).toBe(0);
+  });
+
+  it('stops if something that was joined before cannot be joined anymore', () => {
+    const list = {
+      mostUpdates: {a: ['b']},
+      someUpdates: {},
+      joined: ['b'],
+    };
+    const joinWith = text =>
+      joinFunctionsIn(
+        `function a() {\n  return b(1);\n}\n${text}`,
+        list,
+        Infinity
+      );
+    expect(joinWith('function b(value) {\n  return value;\n}').joined).toEqual([
+      'b',
+    ]);
+    expect(() =>
+      joinWith('function b(value) {\n  return () => value;\n}')
+    ).toThrow('there is another function in it');
+    expect(() =>
+      joinWith('function b(value) {\n  return value ? a() : 1;\n}')
+    ).not.toThrow();
+    list.mostUpdates.b = ['a'];
+    expect(() =>
+      joinWith('function b(value) {\n  return value ? a() : 1;\n}')
+    ).toThrow('it can call itself');
   });
 
   it('does not change what random functions do', () => {
     const programs = Number(process.env.PROGRAMS || 300);
     const first = Number(process.env.FIRST_PROGRAM || 1);
     for (let seed = first; seed < first + programs; seed++) {
-      expectSameResult(createProgram(seed), 1500);
+      expectSameResult(createProgram(seed), 5000);
     }
   });
 });
@@ -220,6 +259,10 @@ function createProgram(seed) {
     // Few names, so that many of them are the same.
     const names = ['a', 'b', 'c', 'd', 'e'];
     const params = index === 0 ? ['a', 'b'] : names.slice(0, next(4));
+    const isPlain = next(10) > 0;
+    const parameters = params.map(name =>
+      isPlain || next(2) === 0 ? name : `${name} = log(${next(4)})`
+    );
 
     const value = (scope, depth) => {
       const simple = () =>
@@ -229,11 +272,22 @@ function createProgram(seed) {
       }
       const inner = () => value(scope, depth + 1);
       const callee = index + 1 + next(count);
-      const call = () =>
-        callee < count
-          ? `f${callee}(${Array.from({length: next(4)}, inner).join(', ')})`
-          : `log(${inner()})`;
-      switch (next(14)) {
+      const call = () => {
+        const list = Array.from({length: next(4)}, inner).join(', ');
+        return callee < count
+          ? `f${callee}(${list})`
+          : index > 0 && next(25) === 0
+            ? // It can also call itself, or one that calls it.
+              `(isOn() ? f${1 + next(count - 1)}(${list}) : 0)`
+            : `log(${inner()})`;
+      };
+      switch (next(17)) {
+        case 14:
+          return `(${inner()}, ${inner()})`;
+        case 15:
+          return `log(...[${inner()}, ${inner()}])`;
+        case 16:
+          return scope.length > 0 ? `${pick(scope)}++` : simple();
         case 0:
         case 1:
         case 2:
@@ -268,12 +322,14 @@ function createProgram(seed) {
       const own = [];
       let visible = scope;
       const statements = [];
-      for (let i = 0, length = 1 + next(4); i < length; i++) {
+      for (let i = 0, length = 1 + next(index === 0 ? 4 : 3); i < length; i++) {
         const statement = () => {
           const v = () => value(visible, 0);
           const nested = isLoop =>
-            depth > 2 ? `{ log(${v()}); }` : block(visible, depth + 1, isLoop);
-          switch (next(13)) {
+            depth > (index === 0 ? 2 : 1)
+              ? `{ log(${v()}); }`
+              : block(visible, depth + 1, isLoop);
+          switch (next(22)) {
             case 0:
             case 1: {
               const name = pick(names);
@@ -309,8 +365,38 @@ function createProgram(seed) {
               return `if (${v()}) ${nested(inLoop)} else ${nested(inLoop)}`;
             case 7: {
               const variable = `i${labels++}`;
-              return `for (let ${variable} = 0; ${variable} < 3; ${variable}++) ${nested(true)}`;
+              return `for (let ${variable} = 0; ${variable} < 3 && isOn(); ${variable}++) ${nested(true)}`;
             }
+            case 12: {
+              if (index > 0 && next(8) > 0) {
+                return `log(${v()});`;
+              }
+              // Functions that each have their own variable of the loop.
+              const id = labels++;
+              const used = pick([...visible, 'state']);
+              return `const list${id} = []; for (let i${id} = 0; i${id} < 2; i${id}++) { const own${id} = ${v()}; list${id}.push(() => log([i${id}, own${id}, ${used}].length + i${id}) + (${used} === own${id} ? 1 : 2)); } state = list${id}.reduce((sum, it) => sum + it(), 0);`;
+            }
+            case 13:
+              return `throw new Error(typeof ${v()});`;
+            case 14:
+            case 15:
+              return `try ${nested(inLoop)} catch (error) ${nested(inLoop)}`;
+            case 16:
+              return `try ${nested(inLoop)} finally ${nested(inLoop)}`;
+            case 17: {
+              const id = labels++;
+              return `const {length: length${id}, [0]: first${id}} = [${v()}, ${v()}]; log(length${id} + (first${id} === undefined ? 0 : 1));`;
+            }
+            case 18:
+              return `for (const item${labels} of [${v()}, ${v()}]) { log(item${labels++}); ${v()}; }`;
+            case 19:
+              return `while (isOn() && ${v()}) ${nested(true)}`;
+            case 20: {
+              const label = `outer${labels++}`;
+              return `${label}: for (let j${labels} = 0; j${labels} < 2 && isOn(); j${labels}++) { if (${v()}) ${pick(['continue', 'break'])} ${label}; ${v()}; }`;
+            }
+            case 21:
+              return `${pick([...visible, 'state'])} ${pick(['-=', '|=', '&&=', '??='])} ${v()};`;
             case 8:
               return `switch (${v()}) { case 1: ${nested(inLoop)} case 2: log(${v()}); break; default: log(${v()}); }`;
             case 9:
@@ -328,7 +414,7 @@ function createProgram(seed) {
       return `{ ${statements.join('\n')} }`;
     };
     functions.push(
-      `function ${index === 0 ? 'main' : `f${index}`}(${params.join(', ')}) ${block(params, 0, false)}`
+      `function ${index === 0 ? 'main' : `f${index}`}(${parameters.join(', ')}) ${block(params, 0, false)}`
     );
   }
   return functions.join('\n');

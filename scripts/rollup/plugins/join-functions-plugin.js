@@ -14,7 +14,9 @@
 // need, then those that some need, and of both the shortest ones first.
 //
 // Which ones that are is in startFunctions.json. It only has names, and one that doesn't
-// exist anymore does nothing. So an old list only makes this less useful.
+// exist anymore does nothing. So an old list only makes this less useful. But if one of those
+// in `joined` changes in a way that this doesn't support, the build stops and says why.
+// Otherwise updates would get slower again and nobody would notice.
 //
 // It has to run before Closure, because it needs code with statements, and because Closure
 // shortens what this leaves behind.
@@ -80,31 +82,40 @@ function isStable(path) {
   );
 }
 
-// Some functions can't be a part of another one, or aren't worth the code for it.
-function canJoin(functionPath) {
+// Some functions can't be a part of another one, or aren't worth the code for it. Returns
+// why, or null.
+function getObstacle(functionPath) {
   const {node} = functionPath;
-  let result =
-    !node.async &&
-    !node.generator &&
-    !hasNoInlineComment(node) &&
-    node.params.every(({type}) => type === 'Identifier');
+  if (node.async || node.generator) {
+    return 'it is async or a generator';
+  }
+  if (hasNoInlineComment(node)) {
+    return 'it has a @noinline comment';
+  }
+  if (node.params.some(({type}) => type !== 'Identifier')) {
+    return 'a parameter has a default value or a pattern';
+  }
+  let obstacle = null;
   functionPath.traverse({
-    // A function in it could keep variables of the other one in memory.
-    'Function|Class|ThisExpression|MetaProperty'() {
-      result = false;
+    'Function|Class'() {
+      // It could keep variables of the function that calls this one in memory.
+      obstacle = 'there is another function in it';
+    },
+    'ThisExpression|MetaProperty'() {
+      obstacle = 'it uses `this` or `new.target`';
     },
     Identifier({node: {name}}) {
       if (name === 'arguments') {
-        result = false;
+        obstacle = 'it uses `arguments`';
       }
     },
     VariableDeclaration({node: {kind}}) {
       if (kind === 'var') {
-        result = false;
+        obstacle = 'it uses `var`';
       }
     },
   });
-  return result;
+  return obstacle;
 }
 
 // Whether what comes after a statement never runs.
@@ -343,7 +354,7 @@ class FunctionJoiner {
     }
   }
 
-  // Copies a function for a call. All variables get new names, so that none of them means
+  // Copies a function for a call. All variables and labels get new names, so that none of them means
   // something else there.
   copyFunction(name, call) {
     const {node} = this.functions.get(name);
@@ -352,6 +363,18 @@ class FunctionJoiner {
       FunctionDeclaration(path) {
         copy = path;
         path.stop();
+      },
+    });
+    const labels = new Map();
+    copy.traverse({
+      'LabeledStatement|BreakStatement|ContinueStatement': ({
+        node: {label},
+      }) => {
+        if (label !== null) {
+          const newName = labels.get(label.name) ?? this.createName(label.name);
+          labels.set(label.name, newName);
+          label.name = newName;
+        }
       },
     });
     // This has to come before arguments are put into the copy. They can have the same name
@@ -597,7 +620,7 @@ function isRecursive(name, calls) {
 
 function joinFunctionsIn(
   code,
-  {mostUpdates, someUpdates},
+  {mostUpdates, someUpdates, joined: joinedBefore},
   maxAddedCharacters = MAX_ADDED_CHARACTERS
 ) {
   const joiner = new FunctionJoiner(code);
@@ -617,16 +640,18 @@ function joinFunctionsIn(
   const functionsInUpdates = sortByCalls(calls);
 
   const candidates = [];
+  const obstacles = new Map();
   for (const name of functionsInUpdates) {
     const all = references.get(name);
     const inUpdates = all.filter(reference =>
       calls.get(getCaller(reference))?.includes(name)
     );
-    if (
-      inUpdates.length > 0 &&
-      !isRecursive(name, calls) &&
-      canJoin(functions.get(name))
-    ) {
+    const obstacle = isRecursive(name, calls)
+      ? 'it can call itself'
+      : getObstacle(functions.get(name));
+    if (obstacle !== null) {
+      obstacles.set(name, obstacle);
+    } else if (inUpdates.length > 0) {
       const copies =
         inUpdates.length - (inUpdates.length === all.length ? 1 : 0);
       const added = getMinifiedLength(functions.get(name)) * copies;
@@ -643,11 +668,13 @@ function joinFunctionsIn(
       a.isRare - b.isRare || a.added - b.added || (a.name < b.name ? -1 : 1)
   );
   let total = 0;
-  for (const {inUpdates, added} of candidates) {
+  const joined = new Set();
+  for (const {name, inUpdates, added} of candidates) {
     total += added;
     if (total > maxAddedCharacters) {
       break;
     }
+    joined.add(name);
     // All calls or none, because browsers still have to compile it for a single one. Copies
     // of a call have this too, so what's joined doesn't lose it.
     for (const {node} of inUpdates) {
@@ -689,11 +716,28 @@ function joinFunctionsIn(
       if (joiner.join(call)) {
         path.scope.crawl();
       } else {
-        impossible.add(call.node.callee);
+        const {callee} = call.node;
+        impossible.add(callee);
+        joined.delete(callee.name);
+        obstacles.set(
+          callee.name,
+          `${name}() calls it in the middle of something else that has to happen ` +
+            "before it, or in a loop's condition. Put the result into a variable first"
+        );
       }
     }
   }
-  return joiner.getCode();
+  for (const name of joinedBefore) {
+    if (obstacles.has(name)) {
+      throw new Error(
+        `The build made ${name}() a part of the functions that call it, so that small ` +
+          `updates are faster. That isn't possible anymore, because ${obstacles.get(name)}. ` +
+          'Change that, or run `yarn start-functions` in fixtures/update-bench if it has ' +
+          'to be like that.'
+      );
+    }
+  }
+  return {code: joiner.getCode(), joined: Array.from(joined).sort()};
 }
 
 function joinFunctions() {
@@ -702,7 +746,7 @@ function joinFunctions() {
     renderChunk(code) {
       return Object.keys(LIST.mostUpdates).length === 0
         ? null
-        : {code: joinFunctionsIn(code, LIST)};
+        : {code: joinFunctionsIn(code, LIST).code};
     },
   };
 }

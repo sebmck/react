@@ -13,8 +13,10 @@
 //   node start-functions.js --check   Exits with 1 if more than 5% of the functions that
 //                                     run aren't in it. For CI.
 //
-// It makes a build of the files as they are now. That one is without Closure, because
-// Closure puts functions into each other, and then their names are gone. Make the list again
+// `joined` has those that it did that with. The build stops if that isn't possible anymore.
+//
+// It makes builds of the files as they are now, one for each channel. They are without Closure,
+// because Closure puts functions into each other, and then their names are gone. Make the list again
 // after large changes. A name that's missing only means that a function is compiled when it's
 // called, and one that doesn't exist anymore does nothing. So this isn't worth stopping
 // a build for.
@@ -35,6 +37,9 @@ const {
   launchBrowser,
   resolveInBuild,
 } = require('./builds');
+const {
+  joinFunctionsIn,
+} = require('../../scripts/rollup/plugins/join-functions-plugin');
 
 const LIST = path.join(__dirname, '../../scripts/rollup/startFunctions.json');
 const MAX_MISSING = 0.05;
@@ -222,19 +227,43 @@ function compareNames(label, names, before) {
   return missing.length > names.length * MAX_MISSING;
 }
 
-async function main() {
+// Makes a build without Closure, and calls `callback` with it.
+async function withFastBuild(channel, callback) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'start-functions-'));
-  let list;
   try {
     const result = path.join(folder, 'build');
     execFileSync(process.execPath, [path.join(__dirname, 'build.js'), result], {
       stdio: 'inherit',
-      env: {...process.env, FAST: '1', CHANNEL: 'stable', SERVER: '1'},
+      env: {...process.env, FAST: '1', CHANNEL: channel, SERVER: '1'},
     });
-    list = await createList(findBuilds([result], {allowFastBuilds: true})[0]);
+    return await callback(findBuilds([result], {allowFastBuilds: true})[0]);
   } finally {
     fs.rmSync(folder, {recursive: true, force: true});
   }
+}
+
+// Which functions the build puts into others with a list.
+function getJoined(build, list) {
+  const file = resolveInBuild(build, 'react-dom/client', [
+    'module',
+    'production',
+    'default',
+  ]);
+  return joinFunctionsIn(fs.readFileSync(file, 'utf8'), {...list, joined: []})
+    .joined;
+}
+
+async function main() {
+  const [list, joinedInStable] = await withFastBuild('stable', async build => {
+    const created = await createList(build);
+    return [created, getJoined(build, created)];
+  });
+  const joinedInExperimental = await withFastBuild('experimental', build =>
+    getJoined(build, list)
+  );
+  list.joined = joinedInStable.filter(name =>
+    joinedInExperimental.includes(name)
+  );
   const before = JSON.parse(fs.readFileSync(LIST, 'utf8'));
   const isOutdated = [
     compareNames('start', list.start, before.start),
