@@ -90,6 +90,9 @@ function createRandomValue(random, isReply) {
     );
   }
 
+  // How many iterables contain what's made right now.
+  let iterablesAround = 0;
+
   function createNode(depth) {
     return create(
       depth,
@@ -128,7 +131,9 @@ function createRandomValue(random, isReply) {
       ['array', 'object'].includes(kind) ||
       // Server Functions don't support it.
       (kind === 'map' && !isReply);
-    if (canContainItself && !isNode) {
+    // If a Server Component sends it in an iterable, React runs out of stack and never ends.
+    const isSupported = isReply || iterablesAround === 0;
+    if (canContainItself && isSupported && !isNode) {
       existing.push(spec);
     }
     switch (kind) {
@@ -138,13 +143,17 @@ function createRandomValue(random, isReply) {
       case 'iterable':
       case 'asyncIterable':
       case 'asyncIterator':
-      case 'fragment':
+      case 'fragment': {
+        const isIterable = /iter/i.test(kind);
+        iterablesAround += isIterable ? 1 : 0;
         spec.children = createMany(depth, count, createSame);
         if (kind.startsWith('async')) {
           spec.last = createSame(depth + 1);
           spec.fails = random(8) === 0;
         }
+        iterablesAround -= isIterable ? 1 : 0;
         break;
+      }
       case 'object':
       case 'cached':
         spec.entries = createEntries(depth, count);

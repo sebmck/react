@@ -358,8 +358,12 @@ async function visitPage(browser, fixture, server, pagePath) {
   }
 }
 
-// Shows the text around the first difference.
+// Shows the text around the first difference, or everything if DIFF_LINES is there, because the
+// scorecard has to know if it's still the same one.
 function describeDifference(label, a, b) {
+  if (process.env.DIFF_LINES !== undefined) {
+    return `${label}:\n      a: ${JSON.stringify(a)}\n      b: ${JSON.stringify(b)}`;
+  }
   let start = 0;
   while (start < a.length && a[start] === b[start]) {
     start++;
@@ -466,11 +470,13 @@ async function comparePage(browser, name, servers, pagePath, resultFolder) {
 
   if (differences.length > 0) {
     console.log(`${label}: different in ${tries} of ${tries} tries`);
-    for (const difference of differences.slice(0, MAX_SHOWN_DIFFERENCES)) {
+    const maxShown =
+      process.env.DIFF_LINES === undefined ? MAX_SHOWN_DIFFERENCES : Infinity;
+    for (const difference of differences.slice(0, maxShown)) {
       console.log(`    ${difference}`);
     }
-    if (differences.length > MAX_SHOWN_DIFFERENCES) {
-      console.log(`    and ${differences.length - MAX_SHOWN_DIFFERENCES} more`);
+    if (differences.length > maxShown) {
+      console.log(`    and ${differences.length - maxShown} more`);
     }
     return false;
   }
