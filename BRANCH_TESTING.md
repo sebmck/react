@@ -80,6 +80,21 @@ These numbers are from [ce0c1b17f5](https://github.com/sebmck/react/commit/ce0c1
 - **What isn't in here:** the experimental channel, code that only development has, React Native, and real Safari.
 - **Do it again:** `yarn coverage /tmp/coverage` in `fixtures/update-bench` makes these tables.
 
+## Real apps with their own tests
+
+We built four open source apps with this branch, and ran the tests that they have for a browser. That's how they notice if something looks or works differently. These ran in Chromium with production builds, with a version from shortly before [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e), next to React today:
+
+| App | Tests | Fail with both | Only with this branch |
+| --- | --- | --- | --- |
+| Actual, with and without screenshots | 259 | Some, because the server was busy | 0 |
+| Maputnik | 242 | 1 | 0 |
+| Docusaurus, a screenshot of each page | 291 | 0 | 2, because a file was preloaded twice. [Release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) fixes it |
+| Gutenberg, the pages of its components | 86 | 9 | 0 |
+
+- **Actual:** its best round passes all 259 with release 24, and 258 with React today. What failed only with this branch passed alone in 191 of 192 runs, and that one test also failed once with React today.
+- **Gutenberg:** its tests ask for old names of the pages, so we changed those. It has no screenshots to compare with, so React today made them.
+- **Not covered:** Firefox, Safari's engine, development, and newer releases.
+
 ## Which features are used
 
 This counts in how many tests, random apps and pages each feature is used. **These have a gap somewhere,** with the largest first:
