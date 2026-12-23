@@ -2648,4 +2648,56 @@ describe('ReactDOMEarlyRender', () => {
       expect(container.textContent).toBe('new data middle 1 inner 1');
     },
   );
+
+  it('does not render a component again because it got an update while it rendered', async () => {
+    let setRow;
+    let setNext;
+    let updateApp;
+    let renders = 0;
+    let didUpdate = false;
+    const Row = React.memo(() => {
+      const [value, setValue] = React.useState(0);
+      setRow = setValue;
+      renders++;
+      return <b>{value}</b>;
+    });
+    function Next() {
+      const [value, setValue] = React.useState(0);
+      setNext = setValue;
+      if (value === 1 && !didUpdate) {
+        didUpdate = true;
+        // Like an event that comes while the transition is paused.
+        queueMicrotask(() => setRow(2));
+        React.use(Promise.resolve());
+      }
+      return <i>{value}</i>;
+    }
+    function App() {
+      const [value, setValue] = React.useState(0);
+      updateApp = setValue;
+      return (
+        <p>
+          {value} <Row /> <Next />
+        </p>
+      );
+    }
+    container = document.createElement('div');
+    root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    await act(() =>
+      React.startTransition(() => {
+        setRow(1);
+        setNext(1);
+      }),
+    );
+    expect(container.textContent).toBe('0 2 1');
+
+    renders = 0;
+    // Enough of them to use the lane of the first one again.
+    for (let i = 1; i <= 30; i++) {
+      await act(() => React.startTransition(() => updateApp(i)));
+    }
+    expect(container.textContent).toBe('30 2 1');
+    expect(renders).toBe(0);
+  });
 });

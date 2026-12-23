@@ -34,7 +34,7 @@ import {
   prepareToRenderEarly,
   renderFunctionComponent,
 } from './ReactFiberBeginWork';
-import {isUpdateQueued} from './ReactFiberConcurrentUpdates';
+import {getQueuedLanes} from './ReactFiberConcurrentUpdates';
 import {canPassThrough} from './ReactFiberDirectUpdates';
 import {forgetChildrenWithWork} from './ReactFiberPermanentFiber';
 import {
@@ -630,9 +630,10 @@ function finishLanes(
   if (finishedLanes === NoLanes) {
     return;
   }
-  if (!isUpdateQueued(permanent)) {
-    permanent.lanes = removeLanes(permanent.lanes, lanes);
-  }
+  permanent.lanes = removeLanes(
+    permanent.lanes,
+    removeLanes(finishedLanes, getQueuedLanes(permanent)),
+  );
   let parent = permanent.return;
   while (
     parent !== null &&
