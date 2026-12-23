@@ -18,6 +18,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 - [Memory and size](#memory-and-size)
 - [Real apps](#real-apps)
 - [In each browser](#in-each-browser)
+- [How far from the floor](#how-far-from-the-floor)
 - [What the extra size buys](#what-the-extra-size-buys)
 - [How to measure it yourself](#how-to-measure-it-yourself)
 - [Profiling](#profiling)
@@ -565,6 +566,86 @@ Measured on [`5242c7c`](https://github.com/sebmck/react/commit/5242c7c61f) and [
 </details>
 
 <!-- /numbers -->
+
+## How far from the floor
+
+**Everything is well above what's needed, and the first click is the largest gap that someone can notice.** Two versions of React only show which one is faster, and not how much is left. So we wrote by hand the least that has to happen: call the app's own components once, and make exactly the same changes to the page, without React. We call that the floor.
+
+This is how much longer this branch takes than that, worst first. Each cell has the times by hand → this branch, and React today in parentheses:
+
+| | Chromium | Firefox | Safari's engine |
+| --- | --- | --- | --- |
+| 40 nested components, after many updates | 🔴 **13x**: 0.90 → 11.6 µs (⚪ 10.6) | 🔴 **13x**: 1.9 → 24.3 µs (🔴 18.9) | 🔴 **6x**: 1.5 → 9.5 µs (🔴 7.5) |
+| One element, its first 500 updates | 🔴 **7x**: 3.2 → 23.6 µs (⚪ 26.8) | 🔴 **5x**: 6.2 → 28.9 µs (🟢 37.8) | 🔴 **7x**: 4 → 28 µs (⚪ 38) |
+| First click while a page opens | 🔴 **3.8x**: 16.5 → 62.8 ms (🔴 53.7) | 🔴 **3.7x**: 31 → 117 ms (🔴 95) | 🔴 **4.8x**: 19 → 90 ms (⚪ 76) |
+| One element, after many updates | 🔴 **3.4x**: 0.60 → 2.1 µs (🟢 3.5) | 🔴 **3.9x**: 0.98 → 3.8 µs (🟢 5.3) | 🔴 **2x**: 1 → 2 µs (🟢 3) |
+| Create 1,000 rows, until React is done | 🔴 **2.0x**: 2.6 → 5.1 ms (🟢 6.1) | 🔴 **2.4x**: 6.8 → 16.1 ms (🟢 22.2) | 🔴 **1.6x**: 7 → 11 ms (🟢 13) |
+| Create 1,000 rows, until the page is laid out | 🔴 **1.1x**: 26.5 → 29.8 ms (⚪ 30.7) | 🔴 **1.3x**: 37.0 → 48.2 ms (🟢 53.5) | 🔴 **1.1x**: 58 → 65 ms (⚪ 64) |
+
+The mark in front is about the floor. The one in the parentheses is about React today: 🟢 this branch is faster, 🔴 it's slower, and ⚪ is unclear. It only has a color if at least 12 of 15 rounds agree. For the first click in Chromium only 11 did, but four more runs with 21 rounds each show it too.
+
+This is what the time goes into, with the case that people notice most on top. "Slower" at the right is this branch against the floor, not against React today:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/floor-parts-dark.png">
+  <img alt="Four cases, by hand, with React today and with this branch, split into React, the app, compiling, waiting and the browser" src="branch-graphs/floor-parts-light.png">
+</picture>
+
+**What the floor is, and what it isn't**
+
+- **It does the same.** It runs in the same benchmarks as both versions of React, and they check that the page ends up the same.
+- **Nobody can reach it.** It knows in advance what will change. React has to find that out, and has to be able to stop, go on, and handle errors.
+- **40 nested components are flattering.** By hand, it's a loop that only ever calls one component, and browsers make that much faster than anything that has to work for all components. So that line looks worse than it is.
+- **For the first click, it still calls 762 components once,** because each could have read something else than on the server. It leaves out the 40 of the comments, which React also only starts after the click.
+
+### Where the first click goes
+
+From adding the script to the page until the click has changed it, in Chromium and with Vite 8's bundler. It has about 1,800 elements and comes from a server:
+
+| | By hand | This branch | React today | |
+| --- | --- | --- | --- | --- |
+| Run code, React's and the app's | 5.3 ms | 26.2 ms | 24.0 ms | 🔴 +2.2 ms |
+| Wait for the script, which another thread reads | 7.7 ms | 26.2 ms | 25.0 ms | 🔴 +1.2 ms |
+| Compile functions when they're called | 3.5 ms | 20.8 ms | 16.0 ms | 🔴 +4.8 ms |
+| Collect garbage | 0 ms | 2.0 ms | 2.2 ms | ⚪ -0.2 ms |
+| Make code faster that runs often | 0.3 ms | 1.7 ms | 1.7 ms | ⚪ The same |
+| **All of it** | **17.1 ms** | **79.6 ms** | **70.1 ms** | **🔴 +9.5 ms** |
+| Functions that are compiled | 111 | 543 | 366 | 🔴 +177 |
+
+Each line is a median of its own, so they don't add up exactly. Recording also makes everything slower, so these times are longer than in the table above.
+
+- **Half of our extra time is compiling.** We call 177 more functions. The code in them is about as long as React today's, so it's their number that costs.
+- **What we tried:** putting functions into each other saved about 1 ms for 1.8 KB. Telling browsers which functions to compile early only moved the time to loading. Neither is in here.
+- **It isn't getting better yet.** The next two versions that we're working on compile 554 and 556 functions, and the click takes as long as before.
+
+<details>
+<summary>The four cases as flame graphs, compared with React today</summary>
+
+The first row is what kind of work it is, and the second which function it was for. Red takes longer than with React today, and blue less. Striped functions only exist in this branch, and that's most of them, because they have other names. So look at the first row first.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/floor-first-click-dark.png">
+  <img alt="Flame graph: the first click while a page opens. This branch takes 1.17 times as long as React today" src="branch-graphs/floor-first-click-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/floor-40-nested-firefox-dark.png">
+  <img alt="Flame graph: updating 40 nested components in Firefox. This branch takes 1.3 times as long as React today" src="branch-graphs/floor-40-nested-firefox-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/floor-1000-rows-dark.png">
+  <img alt="Flame graph: creating 1,000 rows. About the same as with React today" src="branch-graphs/floor-1000-rows-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/floor-one-element-dark.png">
+  <img alt="Flame graph: changing one element. This branch is 1.7 times faster than React today" src="branch-graphs/floor-one-element-light.png">
+</picture>
+
+</details>
+
+**How it's measured:** with commit [`0a64071`](https://github.com/sebmck/react/commit/0a64071c31), which is older than release 19, on Linux and not on the Mac that the other graphs are from. Each time is the median of 15 runs, and of 21 where the first click is split up. In the pictures, the length is that time, and how it's split comes from a profile. "Many updates" is after 40,000. Safari itself isn't measured, only its engine, and its clock only has whole milliseconds. [The README](fixtures/update-bench/README.md#how-far-it-is-from-the-floor) says how to repeat it.
 
 ## What the extra size buys
 
