@@ -45,5 +45,8 @@
     "ReactOwnerStacks › behavior in production [f839fc69]": "captureOwnerStack is there, but undefined, because bundlers need all names",
     "ReactHooksInspectionIntegration › should support useFormStatus hook [16bde192]": "A context has another name in tools that look into hooks",
     "ReactDOMDirectUpdates › if only one component has an update › uses the object of the lane again [89d144fa]": "The test looks for a function by its name"
+  },
+  "fixtures": {
+    "view-transition /?a: different in 3 of 3 tries [25b66b77]": "An animation also has right and bottom, for pages from right to left. And after a view transition, an inline element gets back its own display and margins. In React today, it keeps display: block and a margin of 0"
   }
 }
