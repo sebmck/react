@@ -24,6 +24,10 @@ const {BROWSERS, temporaryFolder} = require('./floor-browsers');
 
 const ROUNDS = Number(process.env.ROUNDS || 5);
 const FOLDER = path.resolve(process.env.OUTPUT || temporaryFolder);
+if (process.env.BROWSER === 'firefox') {
+  // Where it writes its profile is in the environment, which all of them share.
+  process.env.JOBS = '1';
+}
 const {record, unit} = BROWSERS[process.env.BROWSER || 'chromium'];
 // Each batch has 2,000 updates.
 const BATCHES = 200;

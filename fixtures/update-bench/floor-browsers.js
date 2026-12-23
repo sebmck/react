@@ -134,7 +134,7 @@ async function recordFirefox(app, run, folder, onSample) {
         marker[markers.schema.data]?.name ?? '',
         marker[markers.schema.startTime],
       ])
-      .filter(([name]) => name.startsWith('phase:'));
+      .filter(([name]) => String(name).startsWith('phase:'));
   const [owner, thread] = threads.find(([, it]) => getMarks(it).length > 0);
   const marks = getMarks(thread);
   const strings = thread.stringTable ?? owner.stringTable;
