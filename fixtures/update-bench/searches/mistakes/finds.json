@@ -1,0 +1,274 @@
+{
+  "actions/forgets-work-next-to-it": {
+    "found": 111,
+    "of": 700
+  },
+  "added-while-paused/goes-by-the-place": {
+    "found": 226,
+    "of": 1500
+  },
+  "added-while-paused/ignores-contexts-and-stores": {
+    "found": 312,
+    "of": 1500
+  },
+  "added-while-paused/keeps-its-old-place": {
+    "found": 21,
+    "of": 1500
+  },
+  "anything/shows-what-something-else-hides": {
+    "found": 43,
+    "of": 1500
+  },
+  "changed-in-place/same-array-is-skipped": {
+    "found": 1227,
+    "of": 1500
+  },
+  "changes-next-to-data/forgets-that-it-reads-a-context": {
+    "found": 33,
+    "of": 1500
+  },
+  "changes-next-to-data/forgets-what-is-in-the-list": {
+    "found": 441,
+    "of": 1500
+  },
+  "changes-next-to-data/reads-for-the-last-component": {
+    "found": 887,
+    "of": 1500
+  },
+  "contexts/keeps-new-components": {
+    "found": 8,
+    "of": 900,
+    "alsoFoundBy": "ReactResumingContextFuzz: shows the same as a new root"
+  },
+  "deferred-values/does-not-render-behind-a-fallback": {
+    "found": 15,
+    "of": 3000,
+    "alsoFoundBy": "ReactDOMResumingHydration: retries a boundary like every other one if its HTML never came"
+  },
+  "deferred-values/forgets-the-lane-next-to-a-context": {
+    "found": 1,
+    "of": 3000,
+    "alsoFoundBy": "ReactDOMRenderBehindFallback: shows the real value of a row that was done before the others in its list"
+  },
+  "deferred-values/loses-the-second-render": {
+    "found": 453,
+    "of": 3000
+  },
+  "deferred-values/tears-one-state": {
+    "found": 330,
+    "of": 3000
+  },
+  "effects/cleanup-after-the-next-effect": {
+    "found": 525,
+    "of": 700
+  },
+  "effects/one-commit-too-late": {
+    "found": 623,
+    "of": 700
+  },
+  "effects/siblings-in-the-other-order": {
+    "found": 94,
+    "of": 700
+  },
+  "first-fallbacks/forgets-a-deferred-value-behind-two-fallbacks": {
+    "found": 40,
+    "of": 600
+  },
+  "first-fallbacks/forgets-context-of-hidden-content": {
+    "found": 218,
+    "of": 600
+  },
+  "first-fallbacks/keeps-refs-of-hidden-content": {
+    "found": 439,
+    "of": 600
+  },
+  "first-fallbacks/outer-boundary-shows-its-fallback": {
+    "found": 61,
+    "of": 600
+  },
+  "first-fallbacks/stays-for-good-with-deferred-values": {
+    "found": 61,
+    "of": 600
+  },
+  "first-fallbacks/takes-a-row-with-a-retry-as-complete": {
+    "found": 2,
+    "of": 600,
+    "alsoFoundBy": "ReactDOMRenderBehindFallback: only renders once more behind a fallback next to something that reads a context"
+  },
+  "hidden-next-to-updates/skips-one-that-reads-a-context": {
+    "found": 131,
+    "of": 1500
+  },
+  "hidden-next-to-updates/skips-one-that-waits": {
+    "found": 78,
+    "of": 1500
+  },
+  "hidden-next-to-updates/skips-one-with-an-update": {
+    "found": 22,
+    "of": 1500
+  },
+  "hide-and-show/forgets-a-new-ref": {
+    "found": 32,
+    "of": 450
+  },
+  "hide-and-show/keeps-refs": {
+    "found": 288,
+    "of": 450
+  },
+  "kept-rows/forms-reset-again": {
+    "found": 60,
+    "of": 600
+  },
+  "kept-rows/index-from-before-a-move": {
+    "found": 225,
+    "of": 600
+  },
+  "late-requests/deferred-values-unblock-all": {
+    "found": 54,
+    "of": 1500
+  },
+  "late-requests/does-not-prewarm": {
+    "found": 1179,
+    "of": 1500
+  },
+  "late-requests/forgets-what-was-skipped": {
+    "found": 9,
+    "of": 1500
+  },
+  "late-requests/never-comes-to-rest": {
+    "found": 54,
+    "of": 1500
+  },
+  "late-requests/stops-listening": {
+    "found": 44,
+    "of": 1500
+  },
+  "moves-while-paused/index-from-before": {
+    "found": 69,
+    "of": 1500
+  },
+  "moves-while-paused/index-from-early-render": {
+    "found": 28,
+    "of": 1500
+  },
+  "moves/inserted-before-one-that-moves": {
+    "found": 730,
+    "of": 900
+  },
+  "objects-changed-in-place/all-components-are-memo": {
+    "found": 1036,
+    "of": 1500
+  },
+  "older-apps-that-take-nodes/fails-if-a-node-is-gone": {
+    "found": 217,
+    "of": 1000
+  },
+  "older-apps/force-update-asks-first": {
+    "found": 262,
+    "of": 1000
+  },
+  "one-component/context-looks-unchanged": {
+    "found": 234,
+    "of": 600
+  },
+  "pairs-hydrated/handlers-run-twice": {
+    "found": 1,
+    "of": 19369,
+    "alsoFoundBy": "ReactDOMFormFields: calls the handlers of a checkbox once"
+  },
+  "pairs-hydrated/looks-at-hidden-content-before-it-rendered": {
+    "found": 219,
+    "of": 19369,
+    "alsoFoundBy": "ReactDOMActivity: updates a page from a server before what is hidden in it has rendered"
+  },
+  "pairs/forgets-that-it-reads-a-context": {
+    "found": 8,
+    "of": 12937,
+    "alsoFoundBy": "the search changes-next-to-data"
+  },
+  "pairs/forgets-the-lane-next-to-a-context": {
+    "found": 1,
+    "of": 12937,
+    "alsoFoundBy": "ReactDOMRenderBehindFallback: shows the real value of a row that was done before the others in its list"
+  },
+  "pairs/forgets-what-is-in-the-list": {
+    "found": 10,
+    "of": 12937,
+    "alsoFoundBy": "the search changes-next-to-data"
+  },
+  "pairs/reads-for-the-last-component": {
+    "found": 233,
+    "of": 12937
+  },
+  "paused-renders/ignores-new-changes": {
+    "found": 367,
+    "of": 700
+  },
+  "portals-changed-outside/not-repaired-in-portals": {
+    "found": 233,
+    "of": 1500
+  },
+  "portals/container-of-the-root": {
+    "found": 56,
+    "of": 1500
+  },
+  "removals/forgets-a-new-ref": {
+    "found": 367,
+    "of": 1500
+  },
+  "removals/removed-as-compared": {
+    "found": 99,
+    "of": 1500
+  },
+  "translated-portals/counts-hidden-texts": {
+    "found": 13,
+    "of": 600
+  },
+  "translated-portals/empty-is-hidden": {
+    "found": 25,
+    "of": 600
+  },
+  "translated-portals/only-one-portal": {
+    "found": 323,
+    "of": 600
+  },
+  "updates-before-hydration/forgets-to-wait-for-hydration": {
+    "found": 78,
+    "of": 2592
+  },
+  "updates-from-anywhere/other-roots-wait": {
+    "found": 7,
+    "of": 500
+  },
+  "updates-from-anywhere/settles-during-effects": {
+    "found": 1,
+    "of": 500,
+    "alsoFoundBy": "ReactResumingRegressions: still cleans up what was deleted"
+  },
+  "urgent-next-to-transitions/state-takes-its-transition": {
+    "found": 602,
+    "of": 900
+  },
+  "urgent-next-to-transitions/urgent-render-takes-transitions": {
+    "found": 195,
+    "of": 900
+  },
+  "view-transitions/not-noticed-in-portals": {
+    "found": 396,
+    "of": 500
+  },
+  "waiting/keeps-the-initial-value-behind-a-fallback": {
+    "found": 13,
+    "of": 4000,
+    "alsoFoundBy": "ReactResumingFallback: shows a deferred value that waited behind two fallbacks"
+  },
+  "waiting/leaves-an-action-pending": {
+    "found": 59,
+    "of": 4000
+  },
+  "waiting/looks-at-hidden-content-before-it-rendered": {
+    "found": 7,
+    "of": 4000,
+    "alsoFoundBy": "ReactDOMActivity: updates a page from a server before what is hidden in it has rendered"
+  }
+}

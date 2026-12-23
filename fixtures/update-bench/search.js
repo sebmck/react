@@ -70,6 +70,9 @@ const {checkChannels} = require('./builds');
 const {checkLoadedFiles} = require('./src/loaded-files');
 const {getMistakes, getSearchNames} = require('./src/planted-mistakes');
 const knownDifferences = require('./searches/known-differences.json');
+// How many apps found each planted mistake the last time, and which test of React or
+// other search finds it for sure, if only a few did.
+const finds = require('./searches/mistakes/finds.json');
 
 const FOLDER = path.join(__dirname, 'searches');
 const MISTAKES = path.join(FOLDER, 'mistakes');
@@ -455,10 +458,18 @@ async function checkMistakes(items) {
           `${name}: ${found === 0 ? "didn't find" : 'found'} ${mistake} ` +
             `(${found} of ${count} apps)`
         );
-        if (found > 0 && found < count * FEW_APPS) {
+        const last = finds[`${name}/${mistake}`];
+        if (last === undefined) {
+          console.log(`  Add it to searches/mistakes/finds.json.`);
+        } else if (found / count < last.found / last.of / 2) {
           console.log(
-            '  WARNING: only a few apps find it, so a small change to the search can lose it.' +
-              ' Add a kind of app that does what it needs.'
+            `  WARNING: it was ${last.found} of ${last.of} before, more than twice as many.`
+          );
+        }
+        if (found > 0 && found < count * FEW_APPS && !last?.alsoFoundBy) {
+          console.log(
+            '  WARNING: only a few apps find it, and nothing else. A small change to the search' +
+              ' can lose it, so write a test that fails with it, and add that to finds.json.'
           );
         }
       }
