@@ -32,8 +32,8 @@
 //                      each time. A slow test passes until it reaches its time limit, so
 //                      nothing else notices it. Neither build can be made with FAST=1.
 //                      It doesn't report a test that takes less than 500 ms more. If most tests
-//                      of a suite take longer, it prints how many times as long. Not with
-//                      --production.
+//                      of a suite take longer, in two runs, it prints how many times as long.
+//                      Not with --production.
 //   CORES=32           How many cores it can use. Without this, all of them.
 //
 // If a test fails, its file runs two more times, and it only counts if it fails each
@@ -290,6 +290,15 @@ function getFailed(tests) {
   return [...tests].filter(([, test]) => test.status === 'failed');
 }
 
+// Only what takes long enough to compare. If a test ran out of time, it's in here too.
+function getDurations(tests) {
+  return Object.fromEntries(
+    [...tests]
+      .filter(([, {duration}]) => duration > 50)
+      .map(([id, {duration}]) => [id, Math.round(duration)])
+  );
+}
+
 // These are patterns, and the suite can start in another folder than the names do. So it's only
 // the end of each name, but with the folder: all of Ariakit's are test.ts.
 function getPatterns(tests) {
@@ -395,12 +404,7 @@ async function runSuite(
       all = tests;
       failures = new Map(failed);
       failedFirst = [...failures.keys()];
-      // Only what takes long enough to compare. If a test ran out of time, it's in here too.
-      durations = Object.fromEntries(
-        [...tests]
-          .filter(([, {duration}]) => duration > 50)
-          .map(([id, {duration}]) => [id, Math.round(duration)])
-      );
+      durations = getDurations(tests);
     } else {
       // If a file didn't load the first time, its tests only show up now.
       const loaded = new Set();
@@ -433,8 +437,23 @@ async function runSuite(
     }
     files = getPatterns([...failures.values()]);
   }
-  const suiteTimes =
-    before === null ? null : compareSuite(before.times, durations);
+  let slowerSuite = null;
+  if (before !== null && isSlowerSuite(compareSuite(before.times, durations))) {
+    // The computer may only have been busy for a moment.
+    const run = `${logName}-slower-suite`;
+    await runInSandbox(library, run, command, {
+      REACT: build,
+      COPIES: copies,
+      FILES: '',
+      suiteCores: suite.cores,
+    });
+    const again = compareSuite(
+      before.times,
+      getDurations(readReport(run, reactVersion))
+    );
+    removeFolder(getRunFolder(run));
+    slowerSuite = isSlowerSuite(again) ? again : null;
+  }
   let slower = before === null ? [] : findSlowerTests(before.times, durations);
   for (let i = 1; i <= ATTEMPTS && slower.length > 0; i++) {
     const testPatterns = getPatterns(slower.map(({id}) => all.get(id)));
@@ -469,7 +488,7 @@ async function runSuite(
     known,
     durations,
     slower,
-    suiteTimes,
+    slowerSuite,
     seconds: Math.round((Date.now() - start) / 1000),
     attempts: Math.min(attempt, ATTEMPTS),
   };
@@ -639,8 +658,8 @@ async function main() {
         JSON.stringify(result.durations)
       );
       slower.push(...result.slower.map(test => ({suite: name, ...test})));
-      if (result.suiteTimes !== null && isSlowerSuite(result.suiteTimes)) {
-        slowerSuites.push({name, ...result.suiteTimes});
+      if (result.slowerSuite !== null) {
+        slowerSuites.push({name, ...result.slowerSuite});
       }
       const log = path.join(logs, `${getLogName(name)}-failures.txt`);
       fs.writeFileSync(
@@ -687,7 +706,7 @@ async function main() {
     for (const {name, count, factor} of slowerSuites) {
       console.log(
         `\nSLOWER SUITE: ${name} takes ${factor.toFixed(2)} times as long as with the` +
-          ` build of ${process.env.BEFORE} (median of ${count} tests). If the` +
+          ` build of ${process.env.BEFORE} (median of ${count} tests), twice. If the` +
           ' computer was as busy as before, look at React.'
       );
     }
