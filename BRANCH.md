@@ -892,6 +892,11 @@ We found these while working on this branch. Each one happens in React today, wi
 - If a page is thousands of elements deep, most of it [can be missing](https://github.com/sebmck/react/commit/50bf62c94c) in the HTML from the server, without an error.
 - If a Server Component's result is read so deep in a page that the stack overflows, the server [keeps that error](https://github.com/sebmck/react/commit/3249ecba17) instead of trying again.
 - If a promise gives a `Map`, `Set` or `FormData` that's also somewhere else in the props of a Client Component, a Server Component sends it twice, and the client gets two of them.
+- If a file with `"use client"` has `export * from './button'`, it also exports the default export of `button`. If the file has one itself, or a name that `button` has too, the server can't load it. This one and the next four are about the loader of Server Components for Node.
+- If two files with `"use client"` have `export *` from each other, the server doesn't start: it reads them until Node runs out of memory.
+- If a file with `"use client"` exports something under a name that a variable can't have, such as `export {a as 'b-c'}` or `export {a as delete}`, the server can't find it, or can't load the file.
+- If a file with `"use server"` does the same, the function is registered without its name.
+- If a file with `"use server"` has a function `save` and `export {save as other} from './other'`, its own `save` is registered as `other`.
 - In Safari's engine, if the element under the mouse is removed, `onMouseEnter` [is called again](https://github.com/sebmck/react/commit/e1b0fd73fb) for elements that the mouse never left.
 - If a context is used as a child in several places next to each other, only the first [gets the new value](https://github.com/sebmck/react/commit/bcc3003260) when it changes.
 - If a store changes while content appears again, the page [can show the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment.
