@@ -9,11 +9,11 @@ Impact is how many people it affects and how badly, from 1 to 5. Effort goes fro
 | | Issues |
 | --- | --- |
 | [Should be fixed](#should-be-fixed) | 110 |
-| [Probably fixed already](#probably-fixed-already) | 25 |
+| [Probably fixed already](#probably-fixed-already) | 24 |
 | [Needs a test to know](#needs-a-test-to-know) | 32 |
 | [Needs a decision](#needs-a-decision) | 147 |
 | [Somewhere else](#somewhere-else) | 38 |
-| [Nothing to fix](#nothing-to-fix) | 144 |
+| [Nothing to fix](#nothing-to-fix) | 145 |
 
 ## Should be fixed
 
@@ -137,7 +137,6 @@ By this branch, or by a newer version of React. Each still needs a test that pro
 | Issue | Problem | Impact | Effort | State |
 | --- | --- | --- | --- | --- |
 | [#38232](https://github.com/react/react/issues/38232) | Adding many siblings to a list in one commit takes time quadratic to its length. | 4 | 1 | Fixed in [`16a0f24`](https://github.com/sebmck/react/commit/16a0f24dd6) |
-| [#37967](https://github.com/react/react/issues/37967) | An update made during render is lost if an earlier update with the same value is still queued at another priority. | 4 | 1 | Open |
 | [#37556](https://github.com/react/react/issues/37556) | Three sibling boundaries that throw promises render in an endless loop until their data arrives, also in production. | 4 | 1 | Fixed by [the new design](BRANCH.md#-how-it-works) |
 | [#11566](https://github.com/react/react/issues/11566) | The umbrella for continuing interrupted renders instead of starting over. | 4 | 1 | Fixed by [the new design](BRANCH.md#-how-it-works) |
 | [#16087](https://github.com/react/react/issues/16087) | An umbrella for memory leaks: old props and state stay in memory, and a leaked DOM node keeps its React tree. | 4 | 3 | Fixed by [the new design](BRANCH.md#-how-it-works) |
@@ -166,7 +165,7 @@ By this branch, or by a newer version of React. Each still needs a test that pro
 
 | Issue | Problem | Impact | Effort | State |
 | --- | --- | --- | --- | --- |
-| [#1159](https://github.com/react/react/issues/1159) | [most reports from Chrome, also on iPhones] Autofilled values don't reach the state if the browser fills them in without events, or before React is there. | 4 | 3 | What the browser fills in before React is there reaches the state, also with React today. The rest needs a real browser profile and a phone: tests can't make a browser fill in a form |
+| [#1159](https://github.com/react/react/issues/1159) | [most reports from Chrome, also on iPhones] Autofilled values don't reach the state if the browser fills them in without events, or before React is there. | 4 | 3 | Fixed in [`d3435a8`](https://github.com/sebmck/react/commit/d3435a8ce6) |
 | [#36229](https://github.com/react/react/issues/36229) | Every input is written to again when its parent renders, also if none of its props changed. | 3 | 2 | Fixed in [`c333b66`](https://github.com/sebmck/react/commit/c333b66a57) |
 | [#24232](https://github.com/react/react/issues/24232) | renderToPipeableStream had less throughput than renderToString. | 3 | 2 | Open |
 | [#22692](https://github.com/react/react/issues/22692) | A context change in a layout effect right after hydration threw away the HTML of a boundary. | 3 | 2 | Real. If the code of a boundary isn't there yet, an urgent context change replaces its HTML with the fallback, also if nothing in it reads the context. We leave it like that: the old HTML could be wrong, and with `startTransition` it stays |
@@ -217,8 +216,8 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#8938](https://github.com/react/react/issues/8938) | [iOS only] Clear on a date input sets it back to the old value. | 4 | 3 | Open |
 | [#6436](https://github.com/react/react/issues/6436) | Asks for a way to choose passive or active listeners. | 4 | 3 | Open |
 | [#37091](https://github.com/react/react/issues/37091) | Asks for a build with only ES modules. | 4 | 4 | Open |
-| [#22702](https://github.com/react/react/issues/22702) | Updating text that Chrome translated throws, because the translation replaced the text nodes. | 4 | 4 | Open |
-| [#17256](https://github.com/react/react/issues/17256) | The app crashes with a removeChild error after an extension or a translator changed the page. | 4 | 4 | Open |
+| [#22702](https://github.com/react/react/issues/22702) | Updating text that Chrome translated throws, because the translation replaced the text nodes. | 4 | 4 | Fixed in [`c2628c7`](https://github.com/sebmck/react/commit/c2628c7641) |
+| [#17256](https://github.com/react/react/issues/17256) | The app crashes with a removeChild error after an extension or a translator changed the page. | 4 | 4 | Fixed in [`c2628c7`](https://github.com/sebmck/react/commit/c2628c7641) |
 | [#15446](https://github.com/react/react/issues/15446) | Events that happen before hydration are lost, such as the error of an image. | 4 | 4 | Open |
 | [#11503](https://github.com/react/react/issues/11503) | React only ships CommonJS, so bundlers can't leave out unused exports. | 4 | 4 | Open |
 | [#11211](https://github.com/react/react/issues/11211) | onBeforeInput is made from textInput and keypress, not from the browser's beforeinput event. | 4 | 4 | Open |
@@ -251,7 +250,7 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#14694](https://github.com/react/react/issues/14694) | [Chrome only] Autofill overwrites what someone typed in controlled fields. | 3 | 3 | Open |
 | [#12615](https://github.com/react/react/issues/12615) | A portal in the first render causes a hydration mismatch. | 3 | 3 | Open |
 | [#11826](https://github.com/react/react/issues/11826) | onBlur isn't called when a focused input becomes disabled. | 3 | 3 | Open |
-| [#10657](https://github.com/react/react/issues/10657) | If the browser restores the values of a form, React does not know about them after hydration. | 3 | 3 | Open |
+| [#10657](https://github.com/react/react/issues/10657) | If the browser restores the values of a form, React does not know about them after hydration. | 3 | 3 | Fixed in [`d3435a8`](https://github.com/sebmck/react/commit/d3435a8ce6) |
 | [#10382](https://github.com/react/react/issues/10382) | Moving the last row to the front moves all other rows instead. | 3 | 3 | Open |
 | [#9023](https://github.com/react/react/issues/9023) | preventDefault in onClick of a checkbox doesn't stop onChange. | 3 | 3 | Fixed in [`ec13b33`](https://github.com/sebmck/react/commit/ec13b33b77) |
 | [#3926](https://github.com/react/react/issues/3926) | [input methods for Chinese, Japanese and Korean] onChange fires for every step while composing. | 3 | 3 | Open |
@@ -404,6 +403,7 @@ It works as intended, the app has to change something, React has fixed it since,
 
 | Issue | Problem | Why |
 | --- | --- | --- |
+| [#37967](https://github.com/react/react/issues/37967) | An update made during render is lost if an earlier update with the same value is still queued at another priority. | React fixed it with #36981, after 19.3.1. The page from the issue is wrong with 19.3.1, and right with React today and with this branch. |
 | [#38035](https://github.com/react/react/issues/38035) | A transition waits for the final deferred value instead of showing the initial one first. | Fixed on main by e358bedd83 (#38265), which the branch has, with two tests in ReactDeferredValue-test.js. The issue can be closed. |
 | [#37830](https://github.com/react/react/issues/37830) | A navigation in Next.js sometimes never appeared until something else updated. | Fixed by #36134: the branch records a ping during render. The report is about 19.2. |
 | [#37805](https://github.com/react/react/issues/37805) | Same as #37830, with another version of Next.js. | Fixed by #36134, which is on the branch. |

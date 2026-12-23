@@ -32,8 +32,8 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 | --- | --- | --- |
 | **Is it faster?** | In Chrome, more things are faster than slower: [everything we time](#whats-slower) | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.5x as long](BRANCH.md#known-gaps) |
 | **Does the larger bundle matter?** | [Yes, a little, on each first visit](#does-the-larger-bundle-matter). A page can be used 6 to 25 ms later than with React today on a fast connection, and 50 to 80 ms later on a slow one | In our small app and in tldraw, faster updates never make up for it. In react-admin and antd they may, after 50 to 80 clicks or keys, but we can't say that for sure |
-| **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 57% of the functions for the edge. Most of it is only measured in Chrome so far. Real Safari and phones aren't measured at all |
-| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the [graphs for each browser](#in-each-browser) still only have those | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, there's no clear difference overall, and apps with react-redux are slower. js-framework-benchmark and JetStream come next |
+| **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 57% of the functions for the edge. The small cases are measured in [three browsers](#in-each-browser), but long lists and the app only in Chrome so far. Real Safari and phones aren't measured at all |
+| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 52 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, there's no clear difference overall, and apps with react-redux are slower. js-framework-benchmark and JetStream come next |
 
 ## How the numbers stay honest
 
@@ -48,7 +48,7 @@ We've had graphs that left out what's slower, and numbers from old versions next
 7. **Someone else looks for what's missing.** For each release, an agent that didn't write the code searches random apps for slower cases, and reads the claims against the data.
 8. **Text gets its numbers from the data** where it can. A number that's written by hand names its version.
 
-**Where we are:** not there yet. Of the 150 numbers in our graphs, 71 are older than the newest release. The graphs for each browser have 9 cases. About 350 numbers in this guide are written by hand. Everything is being measured again now, and in Firefox and Safari's engine for the first time.
+**Where we are:** not there yet. Of the 150 numbers in our graphs, 71 are older than the newest release. The graphs for each browser have all 52 small cases, but no long lists and no app yet, and they're from the release before the newest. About 350 numbers in this guide are written by hand. Everything is being measured again now, and in Firefox and Safari's engine for the first time.
 
 ## Speedometer 3
 
@@ -190,7 +190,7 @@ This counts in how many tests, random apps and pages each feature is used. **The
 - **Until this table, no random app had** `forwardRef`, `Profiler`, a ref on a fragment, a custom element, `style`, `preload` or an IME. Now about 1,000 of 2,000 more use each of them, and they did the same as with React today.
 - **`useDebugValue` does nothing in production,** and random apps only run that here.
 - **The random apps with an IME didn't test it.** We counted 1,057, but they never focused the field, so React's code for it never ran. A review found that, and the next version does it.
-- **Code that breaks React's rules** isn't in the table either, and it was our largest gap. No random app changed an array in place, so we didn't notice that [all of our releases get it wrong](BRANCH.md#known-gaps). We're adding searches for that now.
+- **Code that breaks React's rules** isn't in the table either, and it was our largest gap. No random app changed an array in place, so we didn't notice that all of our releases before e3aeae89e4 got it wrong. Now, searches for that and for apps written like older ones run for each release.
 - **What isn't in the table:** the server and Server Components, see the files above. DevTools and the experimental channel have checks of their own, which aren't counted here. View transitions have 13 more pages for that channel.
 - **Safari:** nothing. WebKit from Playwright is close to it, but it isn't Safari.
 
@@ -324,14 +324,22 @@ Most of what's slower above takes microseconds, so we also measured four apps: r
 
 ## In each browser
 
-**These graphs leave out what's slower.** They only have 9 cases, all with long lists or thousands of components, which is what this branch is best at. The small updates, clicks and keys that [take up to 1.5x as long in Firefox](BRANCH.md#known-gaps) aren't in them, and the numbers are from an older version. We're measuring everything from the graphs above in all three browsers, and this gets replaced.
+This has all 52 of our small cases in three browsers, the slowest first: updates, clicks, keys, dialogs, rows, `Suspense` and `Activity`. They ran on a Mac with [release a225940c1c](https://github.com/sebmck/react/releases/tag/one-update-path-a225940c1c), which isn't the newest one. For most of them, the runs overlap too much to be sure:
+
+| | Slower | Faster | Similar or unclear |
+| --- | --- | --- | --- |
+| Google Chrome 159 | 🔴 2 | 🟢 24 | 26 |
+| WebKit 27.2, Safari's engine | 🔴 3 | 🟢 19 | 30 |
+| Firefox 159 | 🔴 4 | 🟢 19 | 29 |
+
+**Firefox has the largest losses.** 4,000 rows with their own comparison take 1.5x as long there, and hiding and showing an `Activity` 1.4x. Updating 40 nested components takes longer in all three, although in Firefox the runs overlap.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/browsers-dark.png">
   <img alt="This branch compared to React today in Google Chrome, Safari’s engine and Firefox" src="branch-graphs/browsers-light.png">
 </picture>
 
-In Firefox, updating all rows and 10,000 components probably takes longer than with React today, although the runs overlap. [Known gaps](BRANCH.md#known-gaps) has more about that. Safari itself isn't measured, only its engine.
+**What's missing:** long lists and the ordinary app in Firefox and WebKit, which are being measured now, and Safari itself. We only measure its engine.
 
 <details>
 <summary>Each browser alone, with how far its runs are apart</summary>
@@ -557,13 +565,13 @@ Measured on [`7364769`](https://github.com/sebmck/react/commit/736476934b) and [
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 84.2 KB | 🔴 22% larger |
-| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 78.4 KB | 🔴 14% larger |
+| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 84.6 KB | 🔴 23% larger |
+| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 78.8 KB | 🔴 15% larger |
 | Memory of an ordinary page. After 200 updates | 2.55 MB | 2.69 MB | 🔴 6% more |
 | Memory after 10 interruptions. 10,000 rows | 21.4 MB | 15.7 MB | 🟢 27% less |
 | Memory after an update. 10,000 rows | 21.1 MB | 9.2 MB | 🟢 2.3x less |
 
-Measured on [`5242c7c`](https://github.com/sebmck/react/commit/5242c7c61f) and [`3e6c119`](https://github.com/sebmck/react/commit/3e6c119b69).
+Measured on [`e3aeae8`](https://github.com/sebmck/react/commit/e3aeae89e4) and [`3e6c119`](https://github.com/sebmck/react/commit/3e6c119b69).
 
 </details>
 

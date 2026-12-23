@@ -1354,17 +1354,29 @@ describe('ReactLazyContextPropagation', () => {
             <Level depth={depth - 1} />
           </>
         );
-      const App = () => (
-        <Context.Provider value={{isValueOfProvider: true}}>
+      const App = ({value}) => (
+        <Context.Provider value={value}>
           <Level depth={DEPTH} />
         </Context.Provider>
       );
       const root = ReactNoop.createRoot();
-      await act(() => root.render(<App />));
+      const value = {isValueOfProvider: true};
+      await act(() => root.render(<App value={value} />));
+
+      // Only the provider itself compares its value.
       comparisons = 0;
-      await act(() => root.render(<App />));
+      await act(() => root.render(<App value={value} />));
       expect(comparisons).toBeGreaterThan(0);
       expect(comparisons).toBeLessThan(DEPTH);
+
+      comparisons = 0;
+      await act(() => root.render(<App value={{isValueOfProvider: true}} />));
+      expect(comparisons).toBeGreaterThan(0);
+      if (!gate(flags => flags.persistent)) {
+        // With persistent updates, each component that bails out still looks
+        // for the provider if one changed.
+        expect(comparisons).toBeLessThan(DEPTH);
+      }
     } finally {
       Object.is = originalIs;
     }
