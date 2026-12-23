@@ -640,4 +640,150 @@ describe('ReactSiblingPrerendering', () => {
     assertLog(['A2', '-', 'B2', '!']);
     expect(root).toMatchRenderedOutput('A2-B2!');
   });
+
+  // What's in a boundary can load while something else in there waits. React holds back what
+  // it shows for a moment after a fallback appeared, so these don't let time pass unless
+  // they say so.
+  describe('when content behind a fallback is kept', () => {
+    let SuspenseList;
+    let requests;
+    beforeEach(() => {
+      SuspenseList = React.SuspenseList;
+      requests = new Map();
+    });
+
+    function request(text) {
+      if (!requests.has(text)) {
+        let resolve;
+        const promise = new Promise(r => (resolve = r));
+        requests.set(text, {promise, resolve});
+      }
+      return requests.get(text).promise;
+    }
+
+    async function finish() {
+      for (let i = 0; i < 4; i++) {
+        await waitForMicrotasks();
+        Scheduler.unstable_flushAllWithoutAsserting();
+        Scheduler.unstable_clearLog();
+      }
+    }
+
+    async function letTimePass() {
+      Scheduler.unstable_advanceTime(1000);
+      jest.advanceTimersByTime(1000);
+      await finish();
+    }
+
+    async function load(text) {
+      requests.get(text).resolve();
+      await finish();
+    }
+
+    const getRequests = () => Array.from(requests.keys()).sort();
+
+    // Requests one after the other.
+    function Data({texts}) {
+      for (let i = 0; i < texts.length; i++) {
+        React.use(request(texts[i]));
+      }
+      return texts;
+    }
+
+    it('listens to an inner boundary after a transition', async () => {
+      function App({isNew}) {
+        return (
+          <Suspense fallback="Loading outer">
+            <Suspense fallback="Loading inner">
+              <Data texts="A" />
+              {isNew ? (
+                <Suspense fallback="Loading new">
+                  <Data texts="N" />
+                </Suspense>
+              ) : null}
+            </Suspense>
+            <Data texts="B" />
+          </Suspense>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      root.render(<App isNew={false} />);
+      await finish();
+      startTransition(() => root.render(<App isNew={true} />));
+      await finish();
+      await load('B');
+      expect(root).toMatchRenderedOutput('Loading outer');
+      await load('A');
+      expect(getRequests()).toEqual(['A', 'B', 'N']);
+      await load('N');
+      // It never showed the fallback of the inner boundary.
+      expect(root).toMatchRenderedOutput('Loading outer');
+      await letTimePass();
+      expect(root).toMatchRenderedOutput('ANB');
+    });
+
+    it('requests what an inner boundary needs next', async () => {
+      const root = ReactNoop.createRoot();
+      root.render(
+        <Suspense fallback="Loading outer">
+          <Suspense fallback="Loading middle">
+            <Suspense fallback="Loading inner">
+              <Data texts="AB" />
+            </Suspense>
+            <Data texts="C" />
+          </Suspense>
+          <Data texts="D" />
+        </Suspense>,
+      );
+      await finish();
+      await letTimePass();
+      await load('A');
+      await load('D');
+      expect(getRequests()).toEqual(['A', 'B', 'C', 'D']);
+    });
+
+    // @gate enableSuspenseList
+    it('requests the next row of a list', async () => {
+      const root = ReactNoop.createRoot();
+      root.render(
+        <Suspense fallback="Loading">
+          <SuspenseList revealOrder="forwards">
+            <Data key="A" texts="A" />
+            <Data key="B" texts="B" />
+          </SuspenseList>
+          <Data texts="C" />
+        </Suspense>,
+      );
+      await finish();
+      await load('A');
+      expect(getRequests()).toEqual(['A', 'B', 'C']);
+      await load('C');
+      await letTimePass();
+      expect(root).toMatchRenderedOutput('AC');
+      await load('B');
+      await letTimePass();
+      expect(root).toMatchRenderedOutput('ABC');
+    });
+
+    // @gate enableSuspenseList
+    it('prerenders what a boundary in a list left out', async () => {
+      const root = ReactNoop.createRoot();
+      root.render(
+        <Suspense fallback="Loading outer">
+          <Suspense fallback="Loading">
+            <SuspenseList revealOrder="forwards">
+              <Suspense key="row" fallback="Loading row">
+                <Data texts="A" />
+                <Data texts="B" />
+              </Suspense>
+              <Data key="C" texts="C" />
+            </SuspenseList>
+          </Suspense>
+          <Data texts="D" />
+        </Suspense>,
+      );
+      await finish();
+      expect(getRequests()).toEqual(['A', 'B', 'D']);
+    });
+  });
 });
