@@ -19,6 +19,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 - [Real apps](#real-apps)
 - [In each browser](#in-each-browser)
 - [How far from the floor](#how-far-from-the-floor)
+- [Does the larger bundle matter?](#does-the-larger-bundle-matter)
 - [What the extra size buys](#what-the-extra-size-buys)
 - [How to measure it yourself](#how-to-measure-it-yourself)
 - [Profiling](#profiling)
@@ -30,7 +31,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 | Question | Where we are | What speaks against it |
 | --- | --- | --- |
 | **Is it faster?** | In Chrome, more things are faster than slower: [everything we time](#whats-slower) | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.5x as long](BRANCH.md#known-gaps) |
-| **Does the larger bundle matter?** | We don't know yet. React is 14 to 22% larger, which is 2 to 3% of [a real app](#real-apps). We're measuring from which click on someone is better off, on fast and slow connections | On a slow connection, [a small page shows a bit later](BRANCH.md#known-gaps) |
+| **Does the larger bundle matter?** | [Yes, a little, on each first visit](#does-the-larger-bundle-matter). A page can be used 6 to 25 ms later than with React today on a fast connection, and 50 to 80 ms later on a slow one | In our small app and in tldraw, faster updates never make up for it. In react-admin and antd they may, after 50 to 80 clicks or keys, but we can't say that for sure |
 | **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 57% of the functions for the edge. Most of it is only measured in Chrome so far. Real Safari and phones aren't measured at all |
 | **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the [graphs for each browser](#in-each-browser) still only have those | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, there's no clear difference overall, and apps with react-redux are slower. js-framework-benchmark and JetStream come next |
 
@@ -646,6 +647,26 @@ The first row is what kind of work it is, and the second which function it was f
 </details>
 
 **How it's measured:** with commit [`0a64071`](https://github.com/sebmck/react/commit/0a64071c31), which is older than release 19, on Linux and not on the Mac that the other graphs are from. Each time is the median of 15 runs, and of 21 where the first click is split up. In the pictures, the length is that time, and how it's split comes from a profile. "Many updates" is after 40,000. Safari itself isn't measured, only its engine, and its clock only has whole milliseconds. [The README](fixtures/update-bench/README.md#how-far-it-is-from-the-floor) says how to repeat it.
+
+## Does the larger bundle matter?
+
+**Yes, a little, each time someone opens an app for the first time. In most apps, faster updates don't make up for it.** This is how much later a page can be used than with React today, bundled with Vite 8's bundler, in Chrome's engine on a server, with 95% ranges:
+
+| App | 100 Mbit/s | 1.6 Mbit/s, like slow 4G | After 100 clicks and keys, on slow 4G |
+| --- | --- | --- | --- |
+| Our app, a small page | 🔴 6 ms (5 to 12) | 🔴 77 ms (69 to 86) | 🔴 97 ms behind (59 to 119) |
+| Our app, an ordinary page | 🔴 20 ms (8 to 31) | 🔴 76 ms (64 to 108) | 🔴 106 ms behind (77 to 170) |
+| The same page, from a server | ⚪ 7 ms | 🔴 78 ms (70 to 90) | 🔴 129 ms behind (71 to 229) |
+| tldraw | 🔴 79 ms (17 to 93) | 🔴 73 ms (51 to 93) | 🔴 75 ms behind (47 to 97) |
+| react-admin | ⚪ 25 ms | 🔴 62 ms (44 to 93) | ⚪ Between 459 ms ahead and 122 behind |
+| antd | 🔴 23 ms (8 to 38) | 🔴 51 ms (32 to 78) | ⚪ Between 466 ms ahead and 106 behind |
+
+- **Can someone notice it?** On a fast connection it's about one frame, so mostly not. On a slow one it's 3 to 5 frames, for pages that take 0.7 to 3.4 seconds to open.
+- **Pages from a server show just as early.** Only the moment when they react to clicks comes later.
+- **Why larger apps may catch up:** 100 clicks and keys take 5% less processor time in react-admin and 6% less in antd, and that's certain. The time that someone waits varies too much from run to run to show it. In tldraw and our own app, both versions need about the same.
+- **So size decides, not speed.** Each KB that we take off helps every first visit.
+- **How it was measured:** release a225940c1c, 15 runs of each. A second copy of React today shows the noise. For tldraw on the fast connection, that copy was 34 ms off, so don't trust that number much.
+- **What's still missing:** later visits, when the browser has the script already. The download is gone then, so most of this should be too. Slower processors, Firefox and Safari's engine are also missing.
 
 ## What the extra size buys
 
