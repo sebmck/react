@@ -110,6 +110,7 @@ async function main() {
 
   const differences = [];
   let steps = 0;
+  let count = 0;
   let nextSeed = Number(first);
   const runNext = async () => {
     while (nextSeed <= Number(last)) {
@@ -119,6 +120,7 @@ async function main() {
         await runAppInPage(browser, script, versions[1], seed, options),
       ];
       steps += runA.steps.length;
+      count++;
       const difference = findDifference(runA, runB);
       if (difference !== null) {
         differences.push({seed, ...difference});
@@ -131,7 +133,7 @@ async function main() {
   differences.sort((a, b) => a.seed - b.seed);
   console.log(
     `${browser.browserType().name()} ${browser.version()}: ` +
-      `${Number(last) - Number(first) + 1} apps with ${steps} steps, ` +
+      `${count} apps with ${steps} steps, ` +
       `${differences.length} different`
   );
   if (differences.length > 0) {

@@ -540,6 +540,7 @@ async function main() {
   const only = process.env.ONLY ? process.env.ONLY.split(',') : [''];
 
   for (const name of (process.env.BROWSER || 'chromium').split(',')) {
+    let repeatedCount = 0;
     const browser = await launchBrowser(name);
     if (browser === null) {
       console.log(`${name} isn't installed.`);
@@ -557,18 +558,21 @@ async function main() {
       // On a busy machine, a scroll or an animation can take longer than usual. So a
       // difference only counts if it's there every time.
       const results = [];
+      let isRepeated = false;
       for (let i = 0; i < builds.length; i++) {
         for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
           results[i] = await runCheck(browser, builds[i], i, server, check);
           if (results[i] === results[0]) {
             break;
           }
+          isRepeated = true;
           if (attempt % 2 === 1) {
             results[0] = await runCheck(browser, builds[0], 0, server, check);
           }
         }
       }
       const different = results.filter(it => it !== results[0]);
+      repeatedCount += isRepeated && different.length === 0 ? 1 : 0;
       console.log(
         title.padEnd(24) + (different.length === 0 ? 'same' : 'different')
       );
@@ -582,6 +586,9 @@ async function main() {
       if (different.length > 0) {
         process.exitCode = 1;
       }
+    }
+    if (repeatedCount > 0) {
+      console.log(`${repeatedCount} needed more than one try`);
     }
     await browser.close();
   }

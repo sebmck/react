@@ -9,17 +9,18 @@
 //   what       What happens in it, for someone who doesn't know our scripts.
 //   file       Which file of React it runs, see FILES.
 //   against    What it's compared with, or null if it knows by itself what's right.
+//   showsToday   Whether it also says what React today fails, although it knows what's right.
 //   unit       What is counted.
 //   blind      What it can't see.
 //   browsers   Runs once in each of these.
-//   getJobs    The commands, from the builds: {args, env, cores, expected}. They can run at
+//   getJobs    The commands, from the builds and the browser: {args, env, cores, expected}. They can run at
 //              the same time, and `expected` is how many cases each has. Without it, it only
 //              has to have one, or `atLeast` this many.
 //   read       Gets the output of a command and the command, and returns {cases, onPurpose, alsoToday, failures},
 //              or null if it didn't finish. Each failure has a fingerprint of everything that
 //              was wrong, see describeFailure. Also `alsoToday`, how many React today fails as
-//              well, `skipped`, `repeated`, how many needed more than one try, and
-//              `notCovered`, a list of what this machine can't run, with the reason.
+//              well, `skipped`, and `notCovered`, a list of what this machine can't run,
+//              with the reason. Any script can print "2 needed more than one try".
 //   needsPackages   Whether it needs all packages in the build folder of the repository.
 //   missing    Why there's no check yet. It has no getJobs then.
 
@@ -153,6 +154,24 @@ function readSearches(output) {
       };
 }
 
+// Only the full Chromium has a page cache, which is one more way to go back.
+const countRestoredFields = browser => {
+  const {pages, navigations} = require('./check-restored-fields');
+  const ways =
+    Object.keys(navigations).length * (browser === 'chromium' ? 2 : 1);
+  return pages.length * ways;
+};
+
+const countMistakes = () => {
+  const folder = path.join(__dirname, 'searches/mistakes');
+  return fs
+    .readdirSync(folder)
+    .reduce(
+      (sum, name) => sum + fs.readdirSync(path.join(folder, name)).length,
+      0
+    );
+};
+
 // Each search says how many apps it has.
 const countSearchedApps = () =>
   fs
@@ -165,7 +184,7 @@ const countSearchedApps = () =>
     );
 
 // compare-server.js and compare-flight.js print how many seeds had a problem in each build.
-function readServer(output, {expected}) {
+function readServer(output) {
   if (!/^(No problems\.|Problems, with)/m.test(output)) {
     return null;
   }
@@ -174,7 +193,7 @@ function readServer(output, {expected}) {
     ([, a, b, problem]) => [Number(a), Number(b), problem]
   );
   return {
-    cases: expected,
+    cases: Number(output.match(/^in b: .*\bseeds (\d+)/m)?.[1] ?? 0),
     onPurpose: 0,
     alsoToday: problems.reduce((sum, [a, b]) => sum + Math.min(a, b), 0),
     failures: problems.flatMap(([a, b, problem]) =>
@@ -240,7 +259,11 @@ function readJest(output) {
     ].map(([, title, details]) => describeFailure(title, details))
   );
   return {
-    cases: get('passed') + get('failed'),
+    // If Jest stops before all files ran, it says "3 of 20 total". Then nobody knows how many
+    // tests are missing.
+    cases: /^Test Suites: .* of \d+ total$/m.test(output)
+      ? 0
+      : get('passed') + get('failed'),
     skipped: get('skipped'),
     onPurpose: 0,
     failures: [
@@ -266,6 +289,8 @@ function runJest(name, options, env = {}) {
     ],
     env: {npm_lifecycle_event: 'test', NODE_NO_WARNINGS: '1', ...env},
     cores: 3,
+    // The quarters aren't equal. The smallest one of release 23 had 1,771 tests.
+    atLeast: 1500,
   }));
 }
 
@@ -437,7 +462,7 @@ const CHECKS = [
       {
         script: 'search.js',
         args: [last.stable, build.stableESM],
-        env: {JOBS: 8, SHOW: 1000},
+        env: {JOBS: 8, SHOW: 1000, SERVER: build.stable},
         cores: 8,
         expected: countSearchedApps(),
       },
@@ -463,7 +488,7 @@ const CHECKS = [
       {
         script: 'search.js',
         args: [builds.stable, builds[build]],
-        env: {JOBS: 8, SHOW: 1000},
+        env: {JOBS: 8, SHOW: 1000, SERVER: build.stable},
         cores: 8,
         expected: countSearchedApps(),
       },
@@ -500,7 +525,13 @@ const CHECKS = [
     unit: 'bugs',
     blind: 'Kinds of bugs that nobody thought of',
     getJobs: () => [
-      {script: 'search.js', args: ['--mistakes'], env: {JOBS: 16}, cores: 16},
+      {
+        script: 'search.js',
+        args: ['--mistakes'],
+        env: {JOBS: 16},
+        cores: 16,
+        expected: countMistakes(),
+      },
     ],
     read: readRows(
       /^[\w-]+: (?:(?:didn't find|found) .*|.* doesn't apply or build anymore|has no mistake to find)$/gm,
@@ -536,6 +567,7 @@ const CHECKS = [
     what: 'Typing, composing text, clicking, resetting and submitting in form fields',
     file: 'esm',
     against: null,
+    showsToday: true,
     unit: 'cases',
     blind: 'Real keyboards for languages like Japanese',
     browsers: BROWSERS,
@@ -545,6 +577,7 @@ const CHECKS = [
         args: [today.stable, build.stable],
         env: {SERVER: today.stable},
         cores: 2,
+        expected: require('./check-forms').checks.length,
       },
     ],
     read: output => {
@@ -569,15 +602,17 @@ const CHECKS = [
     what: 'Going back, forward and reloading, when the browser fills in form fields again',
     file: 'esm',
     against: null,
+    showsToday: true,
     unit: 'cases',
     blind: 'Duplicated tabs',
     browsers: BROWSERS,
-    getJobs: ({today, build}) => [
+    getJobs: ({today, build}, browser) => [
       {
         script: 'check-restored-fields.js',
         args: [today.stable, build.stable],
         env: {SERVER: today.stable},
         cores: 2,
+        expected: countRestoredFields(browser),
       },
     ],
     read: readRows(/^(?:client|server)\/.*$/gm, it =>
@@ -641,9 +676,6 @@ const CHECKS = [
               Number(pages[1]) -
               Number(output.match(/(\d+) skipped/)?.[1] ?? 0),
             onPurpose: 0,
-            repeated: Number(
-              output.match(/(\d+) needed more than one try/)?.[1] ?? 0
-            ),
             ...readMistakesOfBoth(output),
           };
     },
@@ -752,6 +784,10 @@ const CHECKS = [
         args: [today.experimental, build.experimental],
         env: {},
         cores: 4,
+        expected: Object.values(require('./check-fixtures').FIXTURES).reduce(
+          (sum, {pages}) => sum + (pages?.() ?? ['/']).length,
+          0
+        ),
       },
     ],
     read: output => {
@@ -770,6 +806,8 @@ const CHECKS = [
               Number(result[2]),
               'Another page'
             ),
+            // The same error in both isn't more than that.
+            alsoToday: (output.match(/^ {4}but in both: /gm) ?? []).length,
             notCovered: (
               output.match(/^Couldn't run:\n((?: .*\n?)*)/m)?.[1] ?? ''
             )
@@ -841,6 +879,8 @@ const CHECKS = [
         args: [build.complete, ...(bundlers ? [bundlers] : [])],
         env: {},
         cores: 2,
+        // With everything but vite-plugin-node-polyfills, which counts as not run.
+        atLeast: 24,
       },
     ],
     read: output => {
@@ -923,6 +963,8 @@ const CHECKS = [
         args: [today.stable, build.complete],
         env: {},
         cores: 1,
+        // Release 26 has 83. It can become fewer.
+        atLeast: 70,
       },
     ],
     read: readRows(/^.*: (?:right|WRONG)$/gm, it => /: right$/.test(it)),

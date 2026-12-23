@@ -332,6 +332,7 @@ async function main() {
     countKinds(kinds, testCase);
     const resultsA = a === null ? null : await runCase(a, testCase);
     const resultsB = await runCase(b, testCase);
+    totals.seeds = (totals.seeds || 0) + 1;
     for (const [version, results] of [
       [a, resultsA],
       [b, resultsB],

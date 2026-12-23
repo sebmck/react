@@ -60,25 +60,81 @@ const getApps = (same, different, body = '', lost = 0) =>
   `apps where something was not cleaned up exactly once: 0 in a, ${lost} in b\n`;
 const FIFTY = {expected: 50};
 
+// 0. If only one case is skipped, a check isn't done. This is what each of them prints if `n`
+// cases ran and all were right.
 {
-  const early = (pages, more = '') =>
-    getResult(
-      'early-use',
-      `webkit, cut: ${pages} pages, 9 the same${more}\n`,
-      0,
-      {
-        expected: 10,
-      }
-    );
-  check('early use: all pages', early(10), 'passed');
-  check(
-    'early use: a page that was skipped',
-    early(10, ', 1 skipped because of a slow browser'),
-    'unfinished'
+  const row = text => n => `${text}\n`.repeat(n);
+  const jest = n => `Tests:       ${n} passed, ${n} total\n`;
+  const search = n =>
+    `moves: ${n} apps, 0 different, 0 wrong. x\nTook 1 seconds.\n`;
+  const server = n => `in b: bytes 1, seeds ${n}, errors 0\n\nNo problems.\n`;
+  const outputs = {
+    'tests-source': jest,
+    'tests-built': jest,
+    'tests-esm': jest,
+    'tests-esm-minified': jest,
+    'apps-today': n => getApps(n, 0),
+    'hydration-today': n => getApps(n, 0),
+    'apps-development-today': n => getApps(n, 0),
+    'props-today': n => `elements: ${n}\nelements that were different: 0\n`,
+    'searches-last': search,
+    'searches-esm': search,
+    'searches-esm-minified': search,
+    mistakes: row('moves: found a-mistake (3 of 9 apps)'),
+    browsers: row('mouse                   same'),
+    forms: row('typed text   yes         yes         '),
+    'restored-fields': row(
+      'client/early/plain back   right, 1 restored   right, 1 restored'
+    ),
+    loading: n => `  build: 0 of ${n} pages were wrong, x\n`,
+    'early-use': n =>
+      `webkit, cut: 10 pages, ${n} the same` +
+      (n < 10 ? `, ${10 - n} skipped because of a slow browser\n` : '\n'),
+    'view-transitions': row('    two apps: right after 9 ms'),
+    'changed-outside': n => `    random apps             0 of ${n} failed\n`,
+    'apps-in-browser': n => `webkit 1: ${n} apps with 9 steps, 0 different\n`,
+    fixtures: n => `\n${n} the same, 0 different\n`,
+    server,
+    'server-components': server,
+    bundlers: row('ok   esbuild production'),
+    'production-errors': row('error 31: right'),
+    'long-session': n => `steps: ${n}\nproblems: 0\n`,
+  };
+  const build = new Proxy({}, {get: (_, name) => name});
+  const builds = {today: build, build, last: build, bundlers: null};
+  for (const {id, getJobs, browsers} of CHECKS) {
+    if (getJobs === undefined) {
+      continue;
+    }
+    const [job] = getJobs(builds, browsers?.[0] ?? null);
+    const count = job.expected ?? job.atLeast;
+    assert(count > 1, `${id} doesn't say how many cases it has`);
+    const get = (n, code = 0) => getResult(id, outputs[id](n), code, job);
+    check(`${id}: all of it`, get(count), 'passed');
+    check(`${id}: one was skipped`, get(count - 1), 'unfinished');
+    assert(get(count - 1).whyUnfinished.length > 0, `${id} doesn't say why`);
+    check(`${id}: it was stopped in the end`, get(count, 143), 'failed');
+    check(`${id}: it printed nothing`, getResult(id, '', 0, job), 'unfinished');
+  }
+}
+{
+  const repeated = getResult(
+    'browsers',
+    'mouse   same\n1 needed more than one try, 1 of them only with our build\n',
+    0
   );
-  const repeated = early(10, ', 1 needed more than one try');
-  check('early use: a page that needed more than one try', repeated, 'passed');
-  assert.strictEqual(repeated.repeated, 1);
+  check('one needed more than one try', repeated, 'passed');
+  assert.strictEqual(repeated.repeatedInBuild, 1);
+  const {text} = createTable(
+    [findCheck('browsers')],
+    new Map([['browsers', [repeated]]])
+  );
+  assert(
+    text.includes(
+      '1 needed more than one try, **1 of them only with our build**'
+    )
+  );
+  assert(/\| React today \([0-9a-f]{10}\) \|/.test(text), text);
 }
 
 // 1. An explained difference has to be exactly the same one. This is one of them, with what

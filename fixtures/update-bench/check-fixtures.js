@@ -479,7 +479,7 @@ async function comparePage(browser, name, servers, pagePath, resultFolder) {
     if (differences.length > maxShown) {
       console.log(`    and ${differences.length - maxShown} more`);
     }
-    return false;
+    return {isSame: false, tries};
   }
   const count = visits[0].snapshots.length;
   console.log(`${label}: same in ${count} snapshots`);
@@ -493,7 +493,7 @@ async function comparePage(browser, name, servers, pagePath, resultFolder) {
   if (problem !== undefined) {
     console.log(`    but in both: ${problem.slice(0, 200)}`);
   }
-  return true;
+  return {isSame: true, tries};
 }
 
 function getMode(fixture, builds) {
@@ -527,7 +527,7 @@ async function main() {
   const bundleFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'fixtures-'));
   const resultFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'screenshots-'));
   const browser = await chromium.launch();
-  const counts = {same: 0, different: 0};
+  const counts = {same: 0, different: 0, repeated: 0};
   const notRun = onlyNames.length > 0 ? [] : Object.entries(NOT_COVERED);
   try {
     for (const name of onlyNames.length > 0
@@ -543,7 +543,7 @@ async function main() {
         }
         console.log(`\n${name}, ${mode}`);
         for (const pagePath of fixture.pages?.() || ['/']) {
-          const isSame = await comparePage(
+          const {isSame, tries} = await comparePage(
             browser,
             name,
             servers,
@@ -551,6 +551,7 @@ async function main() {
             resultFolder
           );
           counts[isSame ? 'same' : 'different']++;
+          counts.repeated += isSame && tries > 1 ? 1 : 0;
         }
       } catch (error) {
         if (!(error instanceof CannotRunError)) {
@@ -570,6 +571,9 @@ async function main() {
   }
 
   console.log(`\n${counts.same} the same, ${counts.different} different`);
+  if (counts.repeated > 0) {
+    console.log(`${counts.repeated} needed more than one try`);
+  }
   if (notRun.length > 0) {
     console.log("\nCouldn't run:");
     for (const [name, reason] of notRun) {
@@ -579,4 +583,9 @@ async function main() {
   process.exitCode = counts.different > 0 ? 1 : 0;
 }
 
-main();
+module.exports = {FIXTURES};
+
+// scorecard-checks.js only wants to know how many there are.
+if (require.main === module) {
+  main();
+}
