@@ -6,6 +6,9 @@
 //   node scenarios.js <build> [more builds] [--only open dialog]
 //
 //   CPU=6        Make the processor that many times slower, like a slow phone's.
+//   BUNDLER=webpack  Or esbuild. It's rolldown otherwise, like in a new app with Vite.
+//   INLINE=1     Put the script into the page as text. Then the browser compiles all of
+//                it while the page waits. With a URL it does most of that on another thread.
 //   ROUNDS=9     How often to run each scenario with each build. Always in a new
 //                browser.
 //   JSON=<file>  Also write down every run, and the version of the browser.
@@ -26,9 +29,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const {findBuilds, bundleWithBuild, getMedian, saveRuns} = require('./builds');
+const {bundleApp} = require('./bundle-app');
 const {runInPlainBrowser} = require('./src/plain-browser');
 
 const CPU = Number(process.env.CPU || 1);
+const IS_INLINE = process.env.INLINE === '1';
 const ROUNDS = Number(process.env.ROUNDS || 7);
 
 const PAGE_SCENARIOS = [
@@ -80,15 +85,31 @@ const STYLES = `
 
 // Runs in the page. The script of the app is there, but the browser hasn't seen it
 // yet, like for someone who opens the app for the first time.
-async function runInPage(name) {
+async function runInPage(name, isInline, isModule) {
   try {
     const code = await (await fetch('/app.js')).text();
     await new Promise(resolve => setTimeout(resolve, 200));
     window.gc?.({type: 'minor', execution: 'sync'});
     const script = document.createElement('script');
-    script.textContent = code;
+    if (isModule) {
+      script.type = 'module';
+    }
+    // There's no event for the end of a script that isn't from a URL, and a module
+    // doesn't run right away.
+    const hasLoaded = new Promise((resolve, reject) => {
+      window.finishScript = resolve;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error("The script didn't load."));
+    });
+    if (isInline) {
+      script.textContent = `${code}\n;window.finishScript();`;
+    } else {
+      // The browser has it already, so this doesn't wait for the network.
+      script.src = '/app.js';
+    }
     const start = performance.now();
     document.head.append(script);
+    await hasLoaded;
     const loaded = performance.now() - start;
     let result;
     if (name === 'load') {
@@ -116,12 +137,13 @@ async function runInPage(name) {
 
 async function runPageScenario(name, scripts, serverHTML) {
   const content = NEEDS_HTML.includes(name) ? serverHTML : '';
+  const script = name === 'load' ? scripts.react : scripts.app;
   return runInPlainBrowser(
     {
       '/': `<!doctype html><html><head><style>${STYLES}</style></head><body>
         <div id="root">${content}</div>
-        <script>(${runInPage})(${JSON.stringify(name)})</script></body></html>`,
-      '/app.js': name === 'load' ? scripts.react : scripts.app,
+        <script>(${runInPage})(${JSON.stringify(name)}, ${IS_INLINE}, ${script.isModule})</script></body></html>`,
+      '/app.js': script.text,
     },
     {slowdown: CPU, flags: BROWSER_FLAGS}
   );
@@ -149,20 +171,18 @@ function hasFile(build, pattern) {
 }
 
 async function bundleScripts(build, isDevelopment) {
-  const bundle = async (file, options) =>
-    (await bundleWithBuild(build, file, options)).text;
   if (isDevelopment) {
-    return {
-      app: await bundle('src/scenarios-development-app.js', {
-        define: {'process.env.NODE_ENV': '"development"'},
-        jsxDev: true,
-      }),
-    };
+    const {text} = await bundleWithBuild(
+      build,
+      'src/scenarios-development-app.js',
+      {define: {'process.env.NODE_ENV': '"development"'}, jsxDev: true}
+    );
+    return {app: {text, isModule: false}};
   }
   return {
-    app: await bundle('src/scenarios-app.js', {minify: true}),
+    app: await bundleApp(build, 'src/scenarios-app.js'),
     // What an app gets that only uses createRoot, like in size.js.
-    react: await bundle('src/size-app.js', {minify: true}),
+    react: await bundleApp(build, 'src/size-app.js'),
   };
 }
 

@@ -107,6 +107,8 @@ async function runInPlainBrowser(files, {slowdown = 1, flags = []} = {}) {
         // With these, the clock of the page has steps of 0.005 ms and not 0.1 ms.
         response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
         response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+        // A script can be used after it was fetched, without another request.
+        response.setHeader('Cache-Control', 'max-age=3600');
         response.end(files[request.url] ?? '');
       });
       server.listen(0, '127.0.0.1', () => {
