@@ -17,26 +17,35 @@
 const fs = require('fs');
 const path = require('path');
 const {findBuilds, bundleWithBuild} = require('./builds');
+const {bundleApp} = require('./bundle-app');
 const {getParts} = require('./profile-apps/names');
-const {readSamples} = require('./profile-apps/samples');
-const {recordSamples, inParallel} = require('./profile-apps/run');
+const {inParallel} = require('./profile-apps/run');
+const {BROWSERS, temporaryFolder} = require('./floor-browsers');
 
 const ROUNDS = Number(process.env.ROUNDS || 5);
-// The kernel leaves some out if there are more than it allows in a second, which is in
-// kernel.perf_event_max_sample_rate.
-const PERIOD = Number(process.env.PERIOD || 2000003);
-const FOLDER = path.resolve(process.env.OUTPUT || '/tmp/floor');
+const FOLDER = path.resolve(process.env.OUTPUT || temporaryFolder);
+const {record, unit} = BROWSERS[process.env.BROWSER || 'chromium'];
 // Each batch has 2,000 updates.
 const BATCHES = 200;
 
 const updateElement = name => ({
   file: 'src/small-app.js',
   times: BATCHES * 2000,
-  run: page =>
-    page.evaluate(
-      args => window.measureCase(...args).then(() => {}),
+  async run(page, onStart) {
+    await page.evaluate(
+      args => {
+        window.finished = window.measureCase(...args);
+      },
       [name, BATCHES]
-    ),
+    );
+    if (onStart) {
+      await page.waitForFunction(
+        () => performance.getEntriesByName('phase:measured').length > 0
+      );
+      await onStart();
+    }
+    await page.evaluate(() => window.finished.then(() => {}));
+  },
 });
 
 const LISTS = 30;
@@ -49,18 +58,24 @@ const CASES = {
   'create 1,000 rows': {
     file: 'src/list-operations-app.js',
     times: LISTS,
-    async run(page) {
+    async run(page, onStart) {
       await page.evaluate(() => window.mountList());
+      await onStart?.();
       // The first three are different, like in list-operations.js.
       for (let i = -3; i < LISTS; i++) {
         await page.evaluate(() => {
           window.prepareOperation('create 1,000 rows');
-          window.gc({type: 'minor', execution: 'sync'});
+          window.gc?.({type: 'minor', execution: 'sync'});
         });
-        await page.evaluate(i => {
-          performance.mark(`phase:${i < 0 ? 'warm' : 'measured'}-${i}`);
-          window.measureOperation('create 1,000 rows');
-          performance.mark(`phase:after-${i}`);
+        await page.evaluate(number => {
+          const floorMeasured = () =>
+            window.measureOperation('create 1,000 rows');
+          const isWarm = number < 0;
+          performance.mark(`phase:${isWarm ? 'warm' : 'measured'}-${number}`);
+          isWarm
+            ? window.measureOperation('create 1,000 rows')
+            : floorMeasured();
+          performance.mark(`phase:after-${number}`);
         }, i);
       }
     },
@@ -69,16 +84,20 @@ const CASES = {
     file: 'src/scenarios-app.js',
     times: 1,
     needsHTML: true,
-    async run(page) {
+    async run(page, onStart) {
+      await onStart?.();
       const {done} = await page.evaluate(async () => {
-        const code = await (await fetch('/app.js')).text();
+        await (await fetch('/app.js')).text();
         await new Promise(resolve => setTimeout(resolve, 200));
-        window.gc({type: 'minor', execution: 'sync'});
+        window.gc?.({type: 'minor', execution: 'sync'});
         const script = document.createElement('script');
-        script.textContent = code;
+        script.type = 'module';
+        script.src = '/app.js';
+        const hasLoaded = new Promise(resolve => (script.onload = resolve));
         performance.mark('phase:measured');
         const start = performance.now();
         document.head.append(script);
+        await hasLoaded;
         const {results} = await window.runScenario('first-click', start);
         return results['First click while a page opens'];
       });
@@ -100,7 +119,7 @@ const PHASES = {
   commit: 'Committing',
   other: "React's other functions",
   DOM: 'The browser: calls of the DOM',
-  engine: 'V8, for what is not compiled yet',
+  engine: 'The engine, for what it has no fast code for',
   compiling: 'Compiling',
   'garbage collection': 'Collecting garbage',
   layout: 'The browser: styles, layout and paint',
@@ -128,26 +147,33 @@ const OF_FUNCTIONS = {
   getSelectionInformation: 'commit',
 };
 
+// Like scenarios.js does it, but the names have to stay. Rolldown has another comment above
+// each file, and React isn't one of the packages of the app here.
+async function bundleForClick(build) {
+  const {text} = await bundleApp(build, CASES['first click'].file, {
+    minify: false,
+  });
+  return text
+    .replace(/^\/\/#region (?:\\0)?(.*)$/gm, '// $1')
+    .replace(
+      /^\/\/ .*node_modules\/(react|react-dom|scheduler)\//gm,
+      '// ../$1/'
+    );
+}
+
 const cleanName = name => name.replace(/^exports?[._]|\$\d+$/g, '');
 
 // Which of the phases a sample belongs to.
-function getPhase({what, frames, isNative}, parts) {
+function getPhase({what, frames}, parts) {
   const owner = frames.find(({kind}) => kind !== 'builtin');
-  if (what === 'compiling' || what === 'optimizing') {
+  if (what === 'optimizing') {
     return 'compiling';
   }
-  if (what === 'garbage collection') {
-    return what;
-  }
   if (what !== 'script' && what !== 'nothing') {
-    return 'layout';
+    return PHASES[what] === undefined ? 'layout' : what;
   }
   if (owner === undefined) {
     return 'around script';
-  }
-  if (isNative) {
-    // The innermost function that isn't native is what called it.
-    return /Api/.test(frames[0].name) ? 'DOM' : 'engine';
   }
   if (/by-hand/.test(owner.file)) {
     return 'by hand';
@@ -162,37 +188,17 @@ function getPhase({what, frames, isNative}, parts) {
   return OF_FUNCTIONS[name] ?? OF_PARTS[parts.get(name)] ?? 'other';
 }
 
-async function readRun(folder, processId, done, scriptName, parts, result) {
-  let start = null;
-  await readSamples(
-    folder,
-    processId,
-    sample => {
-      const {phase, thread, counter, time} = sample;
-      if (
-        thread !== undefined ||
-        counter !== 'cycles' ||
-        !phase?.startsWith('measured')
-      ) {
-        return;
-      }
-      start ??= time;
-      if (done !== undefined && time > start + done * 1000) {
-        return;
-      }
-      const name = getPhase(sample, parts);
-      result.phases[name] = (result.phases[name] ?? 0) + 1;
-      const stack = [
-        ...sample.frames
-          .filter(({kind}) => kind !== 'builtin')
-          .map(frame => cleanName(frame.name))
-          .reverse(),
-        `[${PHASES[name]}]`,
-      ].join(';');
-      result.stacks[stack] = (result.stacks[stack] ?? 0) + 1;
-    },
-    scriptName
-  );
+function addSample(sample, parts, {phases, stacks}) {
+  const name = getPhase(sample, parts);
+  phases[name] = (phases[name] ?? 0) + sample.amount;
+  const stack = [
+    ...sample.frames
+      .filter(({kind}) => kind !== 'builtin')
+      .map(frame => cleanName(frame.name))
+      .reverse(),
+    `[${PHASES[name]}]`,
+  ].join(';');
+  stacks[stack] = (stacks[stack] ?? 0) + sample.amount;
 }
 
 async function main() {
@@ -233,7 +239,9 @@ async function main() {
   for (const name of names) {
     results[name] = builds.map(() => ({phases: {}, stacks: {}}));
     for (const [i, build] of builds.entries()) {
-      const {text} = await bundleWithBuild(build, CASES[name].file);
+      const text = CASES[name].needsHTML
+        ? await bundleForClick(build)
+        : (await bundleWithBuild(build, CASES[name].file)).text;
       for (let round = 0; round < ROUNDS; round++) {
         jobs.push([name, i, round, text]);
       }
@@ -245,26 +253,11 @@ async function main() {
       FOLDER,
       `${name}-${i}-${round}`.replace(/\W/g, '-')
     );
-    let done;
-    const processId = await recordSamples(
-      {script, css: '', html: needsHTML ? html : ''},
-      null,
+    await record(
+      {script, html: needsHTML ? html : '', loadsItself: needsHTML},
+      run,
       folder,
-      async page => {
-        if (!needsHTML) {
-          await page.addScriptTag({url: 'http://app.test/app.js'});
-        }
-        done = await run(page);
-      },
-      PERIOD
-    );
-    await readRun(
-      folder,
-      processId,
-      done,
-      needsHTML ? '' : 'app.js',
-      parts[i],
-      results[name][i]
+      sample => addSample(sample, parts[i], results[name][i])
     );
     if (process.env.KEEP !== '1') {
       fs.rmSync(folder, {recursive: true, force: true});
@@ -273,7 +266,9 @@ async function main() {
 
   for (const name of names) {
     const {times} = CASES[name];
-    const each = PERIOD / times / ROUNDS / 1000;
+    const each = 1 / times / ROUNDS;
+    const format = value =>
+      value.toFixed(value < 10 ? 2 : value < 1000 ? 1 : 0);
     const print = (label, getCount) => {
       const counts = results[name].map(getCount);
       const totals = results[name].map(getTotal);
@@ -282,7 +277,7 @@ async function main() {
           counts
             .map(
               (count, i) =>
-                (count * each).toFixed(1).padStart(11) +
+                format(count * each).padStart(11) +
                 `${((count / totals[i]) * 100).toFixed(0)}%`.padStart(5)
             )
             .join('')
@@ -291,7 +286,7 @@ async function main() {
     const getTotal = ({phases}) =>
       Object.values(phases).reduce((sum, count) => sum + count, 0);
     console.log(
-      `\n${`${name}, thousand cycles`.padEnd(46)}` +
+      `\n${`${name}, ${unit}`.padEnd(46)}` +
         builds.map(build => build.name.padStart(16)).join('')
     );
     for (const [phase, label] of Object.entries(PHASES)) {
@@ -303,12 +298,12 @@ async function main() {
   }
   if (process.env.JSON !== undefined) {
     const each = Object.fromEntries(
-      names.map(name => [name, PERIOD / CASES[name].times / ROUNDS / 1000])
+      names.map(name => [name, 1 / CASES[name].times / ROUNDS])
     );
     const versions = builds.map(build => build.name);
     fs.writeFileSync(
       process.env.JSON,
-      JSON.stringify({versions, each, results}, null, 2)
+      JSON.stringify({versions, unit, each, results}, null, 2)
     );
   }
 }

@@ -216,8 +216,26 @@ const TIERS = {
   '~': 'Ignition',
 };
 
+// Whose a function is, from the line where it starts in the bundle.
+function describeFunction(name, isInApp, line, modules) {
+  const file = modules[line] ?? '';
+  return {
+    // Playwright has its own functions in the page.
+    kind: !isInApp
+      ? 'harness'
+      : isReact(file)
+        ? 'React'
+        : /define-app|realistic-app\.js/.test(file)
+          ? 'harness'
+          : 'app',
+    name: name || '(anonymous)',
+    file,
+    line,
+  };
+}
+
 // JS:*name file:line:column, or only :line:column.
-function describeCode(entry, modules, scriptName) {
+function describeCode(entry, modules) {
   if (entry.description !== undefined) {
     return entry.description;
   }
@@ -229,20 +247,14 @@ function describeCode(entry, modules, scriptName) {
   if (match === null) {
     result = {kind: 'builtin', name: entry.name.replace(/^Builtin:/, '')};
   } else {
-    const file = modules[Number(match[4])] ?? '';
     result = {
-      // Playwright has its own functions in the page.
-      kind: !match[3].endsWith(scriptName)
-        ? 'harness'
-        : isReact(file)
-          ? 'React'
-          : /define-app|realistic-app\.js/.test(file)
-            ? 'harness'
-            : 'app',
-      name: match[2] || '(anonymous)',
+      ...describeFunction(
+        match[2],
+        match[3].endsWith('app.js'),
+        Number(match[4]),
+        modules
+      ),
       tier: TIERS[match[1]] ?? 'other',
-      file,
-      line: Number(match[4]),
     };
   }
   entry.description = result;
@@ -250,9 +262,8 @@ function describeCode(entry, modules, scriptName) {
 }
 
 // Calls back with {phase, what, frames, time} for each sample of the main thread, and
-// with only a thread for the others. `frames` start at the innermost. V8 has no name for a
-// script that another one put into the page.
-async function readSamples(folder, processId, callback, scriptName = 'app.js') {
+// with only a thread for the others. `frames` start at the innermost.
+async function readSamples(folder, processId, callback) {
   const {main, marks, events} = readTrace(`${folder}/trace.json`, processId);
   const find = createFinder(readCode(folder, processId));
   const modules = readModules(fs.readFileSync(`${folder}/app.js`, 'utf8'));
@@ -305,7 +316,7 @@ async function readSamples(folder, processId, callback, scriptName = 'app.js') {
       if (entry === null) {
         isNative ||= i === 0;
       } else {
-        frames.push(describeCode(entry, modules, scriptName));
+        frames.push(describeCode(entry, modules));
       }
     }
     const isHandled = events.length > 0 && event !== undefined;
@@ -338,4 +349,10 @@ async function readSamples(folder, processId, callback, scriptName = 'app.js') {
   return {marks, modules, events};
 }
 
-module.exports = {readSamples, readModules, isReact, createOwnerFinder};
+module.exports = {
+  readSamples,
+  readModules,
+  describeFunction,
+  isReact,
+  createOwnerFinder,
+};

@@ -17,7 +17,7 @@ const DEFINE = {'process.env.NODE_ENV': '"production"'};
 // Each returns the script, and whether it's a module.
 const BUNDLERS = {
   // What Vite 8 uses. It makes modules.
-  async rolldown(folder, input) {
+  async rolldown(folder, input, minify) {
     const {rolldown} = await import('rolldown');
     const bundle = await rolldown({
       input,
@@ -25,7 +25,7 @@ const BUNDLERS = {
       transform: {define: DEFINE},
       resolve: {symlinks: false},
     });
-    const {output} = await bundle.generate({format: 'esm', minify: true});
+    const {output} = await bundle.generate({format: 'esm', minify});
     await bundle.close();
     if (output.length !== 1) {
       throw new Error(`Expected one file, but there are ${output.length}.`);
@@ -33,12 +33,13 @@ const BUNDLERS = {
     return {text: output[0].code, isModule: true};
   },
   // Only for this, so it isn't a dependency. The repository has it through others.
-  async webpack(folder, input) {
+  async webpack(folder, input, minify) {
     const webpack = require('webpack');
     await new Promise((resolve, reject) =>
       webpack(
         {
           mode: 'production',
+          optimization: {minimize: minify},
           context: folder,
           entry: input,
           output: {path: folder, filename: 'bundle.js'},
@@ -57,9 +58,10 @@ const BUNDLERS = {
 };
 
 // Bundles a file of this fixture with the React of one build, in BUNDLER or Rolldown.
-async function bundleApp(build, file, bundler = process.env.BUNDLER) {
+async function bundleApp(build, file, {minify = true} = {}) {
+  const bundler = process.env.BUNDLER;
   if (bundler === 'esbuild') {
-    const {text} = await bundleWithBuild(build, file, {minify: true});
+    const {text} = await bundleWithBuild(build, file, {minify});
     return {text, isModule: false};
   }
   const bundle = BUNDLERS[bundler ?? 'rolldown'];
@@ -90,7 +92,7 @@ async function bundleApp(build, file, bundler = process.env.BUNDLER) {
       loader: {'.js': 'jsx'},
       define: DEFINE,
     });
-    return await bundle(folder, input);
+    return await bundle(folder, input, minify);
   } finally {
     fs.rmSync(folder, {recursive: true, force: true});
   }
