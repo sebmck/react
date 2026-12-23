@@ -36,6 +36,7 @@ import {
   createRequest as createFizzRequest,
   startWork as startFizzWork,
   startFlowing as startFizzFlowing,
+  sendWholePageIfReady as sendWholeFizzPageIfReady,
   abort as abortFizz,
   attachAbortSignal as attachFizzAbortSignal,
 } from 'react-server/src/ReactFizzServer';
@@ -199,6 +200,12 @@ export function experimental_renderToHTML(
       undefined,
     );
     const root = getFlightRoot<ReactNodeList>(flightResponse);
+    function onAllReady() {
+      // There are no scripts in this HTML that could move something into place later, so it
+      // can only be written once all of it is there.
+      sendWholeFizzPageIfReady(fizzRequest);
+      startFizzFlowing(fizzRequest, fizzDestination);
+    }
     const fizzRequest = createFizzRequest(
       // $FlowFixMe[incompatible-type]: Thenables as children are supported.
       root,
@@ -215,10 +222,10 @@ export function experimental_renderToHTML(
       Infinity,
       handleError,
       undefined,
+      onAllReady,
       undefined,
       undefined,
-      undefined,
-      undefined,
+      error => fizzDestination.destroy(error),
       undefined,
     );
     const signal = options ? options.signal : undefined;
@@ -229,7 +236,6 @@ export function experimental_renderToHTML(
     startFlightWork(flightRequest);
     startFlightFlowing(flightRequest, flightDestination);
     startFizzWork(fizzRequest);
-    startFizzFlowing(fizzRequest, fizzDestination);
   });
 }
 
