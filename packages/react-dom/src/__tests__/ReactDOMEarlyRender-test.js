@@ -2579,4 +2579,73 @@ describe('ReactDOMEarlyRender', () => {
     await act(() => resolveData('new data '));
     expect(container.textContent).toBe('new data outer 1 inner 1fine ');
   });
+
+  // Outer has updates in two transitions, so they finish together. Its children have to
+  // render with both, also if its data arrives while it renders.
+  it.each([1, 2, 3, 4])(
+    'does not lose an update inside of a component whose data arrives in try %s',
+    async tryWithData => {
+      const setters = {};
+      function useValue(name) {
+        const [value, setValue] = React.useState(0);
+        setters[name] = setValue;
+        return value;
+      }
+      let resolveData;
+      const data = new Promise(resolve => {
+        resolveData = resolve;
+      });
+      let tries = 0;
+      function Inner() {
+        return <b>inner {useValue('inner')}</b>;
+      }
+      function Middle() {
+        return (
+          <p>
+            middle {useValue('middle')} <Inner />
+          </p>
+        );
+      }
+      function Outer() {
+        const value = useValue('outer');
+        if (value === 2 && ++tries === tryWithData) {
+          resolveData('new data');
+        }
+        return (
+          <div>
+            {value === 2 ? React.use(data) : 'old data'} <Middle />
+          </div>
+        );
+      }
+      container = document.createElement('div');
+      root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <React.Suspense fallback="loading">
+            <Outer />
+          </React.Suspense>,
+        ),
+      );
+
+      const updates = [
+        () => setters.outer(1),
+        () => setters.inner(1),
+        () => {
+          setters.middle(1);
+          setters.outer(2);
+        },
+      ];
+      await act(async () => {
+        for (let i = 0; i < updates.length; i++) {
+          React.startTransition(updates[i]);
+          // Like in different events, so each one is a transition of its own.
+          await null;
+          await null;
+        }
+      });
+      // If it wasn't tried that often.
+      await act(() => resolveData('new data'));
+      expect(container.textContent).toBe('new data middle 1 inner 1');
+    },
+  );
 });
