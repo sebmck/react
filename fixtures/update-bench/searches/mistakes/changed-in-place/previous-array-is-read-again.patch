@@ -1,0 +1,15 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPlainElements.js b/packages/react-reconciler/src/ReactFiberPlainElements.js
+index d05a925ad6..2644c7e3fd 100644
+--- a/packages/react-reconciler/src/ReactFiberPlainElements.js
++++ b/packages/react-reconciler/src/ReactFiberPlainElements.js
+@@ -678,7 +678,9 @@ export function comparePlainChildren(
+   }
+   const {nodes} = content;
+   nextPlainContent = content;
+-  prevItems = content.items;
++  prevItems = isArray(fiber.memoizedProps.children)
++    ? fiber.memoizedProps.children
++    : content.items;
+   prevItem = 0;
+   listedItems = [];
+   plainNodeCount = nodes.length;
