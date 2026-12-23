@@ -2464,4 +2464,119 @@ describe('ReactDOMEarlyRender', () => {
       await act(() => root.render(null));
     }
   });
+
+  // React tries everything that waits at once if something throws. What rendered in that try
+  // can be used in a commit that finishes less, and then the rest still has to follow.
+  it('does not lose an update inside of a component that was kept from a larger render', async () => {
+    const setters = {};
+    function useValue(name, initial) {
+      const [value, setValue] = React.useState(initial);
+      setters[name] = setValue;
+      return value;
+    }
+    class ErrorBoundary extends React.Component {
+      state = {didFail: false};
+      static getDerivedStateFromError() {
+        return {didFail: true};
+      }
+      render() {
+        return this.state.didFail ? 'failed ' : this.props.children;
+      }
+    }
+    function Fails() {
+      if (useValue('shouldFail', false)) {
+        throw new Error('on purpose');
+      }
+      return 'fine ';
+    }
+    function Section() {
+      return (
+        <section key={useValue('section', 0)}>
+          <ErrorBoundary>
+            <Fails />
+          </ErrorBoundary>
+        </section>
+      );
+    }
+    let resolveData;
+    const data = new Promise(resolve => {
+      resolveData = resolve;
+    });
+    function Data({isNew}) {
+      return isNew ? React.use(data) : 'old data ';
+    }
+    function Waits() {
+      const isNew = useValue('isNew', false);
+      return (
+        <React.Suspense fallback="loading ">
+          <Data isNew={isNew} />
+        </React.Suspense>
+      );
+    }
+    function Inner() {
+      return <b>inner {useValue('inner', 0)}</b>;
+    }
+    function Outer() {
+      return (
+        <p>
+          outer {useValue('outer', 0)} <Inner />
+        </p>
+      );
+    }
+    // What's between the list and the component has to know that something waits in it.
+    function Row() {
+      return (
+        <article>
+          <Outer />
+        </article>
+      );
+    }
+    const rows = {
+      section: () => <Section key="section" />,
+      waits: () => <Waits key="waits" />,
+      outer: () => (
+        <div key="outer">
+          <Row />
+        </div>
+      ),
+    };
+    function App() {
+      const order = useValue('order', ['section', 'waits', 'outer']);
+      return <main>{order.map(name => rows[name]())}</main>;
+    }
+    container = document.createElement('div');
+    root = ReactDOMClient.createRoot(container, {
+      onCaughtError() {},
+      onRecoverableError() {},
+    });
+    await act(() => root.render(<App />));
+
+    const updates = [
+      () => {
+        setters.shouldFail(true);
+        setters.order(['outer', 'section', 'waits']);
+      },
+      () => {
+        setters.order(['waits', 'outer', 'section']);
+        setters.outer(1);
+      },
+      () => setters.section(1),
+      () => {
+        setters.inner(1);
+        setters.isNew(true);
+      },
+    ];
+    await act(async () => {
+      for (let i = 0; i < updates.length; i++) {
+        React.startTransition(updates[i]);
+        // Like in different events, so each one is a transition of its own.
+        await null;
+        await null;
+      }
+    });
+    expect(container.textContent).toBe('old data outer 1 inner 0fine ');
+
+    await act(() => resolveData('new data '));
+    expect(container.textContent).toBe('new data outer 1 inner 1fine ');
+  });
 });

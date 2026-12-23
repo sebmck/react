@@ -12,7 +12,12 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {ReactElement} from 'shared/ReactElementType';
 import type {TypeOfMode} from './ReactTypeOfMode';
-import {NoLanes, includesSomeLane, removeLanes} from './ReactFiberLane';
+import {
+  NoLanes,
+  includesSomeLane,
+  intersectLanes,
+  removeLanes,
+} from './ReactFiberLane';
 
 import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 
@@ -619,7 +624,10 @@ function finishLanes(
   lanes: Lanes,
   parentWithFiber: Fiber | null,
 ): void {
-  if (!includesSomeLane(permanent.lanes, lanes)) {
+  // It can be a render that was kept from a try with more lanes. The parents still need those
+  // for what else is in them, so only the ones that this had are finished.
+  const finishedLanes = intersectLanes(permanent.lanes, lanes);
+  if (finishedLanes === NoLanes) {
     return;
   }
   if (!isUpdateQueued(permanent)) {
@@ -630,10 +638,10 @@ function finishLanes(
     parent !== null &&
     parent !== parentWithFiber &&
     // Otherwise something else in it did this already.
-    includesSomeLane(parent.childLanes, lanes)
+    includesSomeLane(parent.childLanes, finishedLanes)
   ) {
     forgetChildrenWithWork(parent);
-    parent.childLanes = removeLanes(parent.childLanes, lanes);
+    parent.childLanes = removeLanes(parent.childLanes, finishedLanes);
     parent = parent.return;
   }
 }
