@@ -413,6 +413,18 @@ function compareUnchanged(fiber: Fiber): DirectUpdateStatus {
   return needFiber(fiber, props, fiber.ref);
 }
 
+// Finds the next sibling that there may be something to do for. Often only a few of thousands
+// have an update.
+function skipUnchanged(firstChild: Fiber | null): Fiber | null {
+  let child = firstChild;
+  if (!didContextChange) {
+    while (child !== null && child.alternate === null && !hasWork(child)) {
+      child = child.sibling;
+    }
+  }
+  return child;
+}
+
 // If something has the same props as before, there's nothing to do for it. But something
 // in it can have an update of its own, or read a context that changed. This goes there
 // directly. What's in between doesn't change, so it only gets a fiber if something in it
@@ -431,7 +443,7 @@ function updateInside(
   let parentWork: Fiber | null = null;
   let node: Fiber = parent;
   let rows = didContextChange ? null : getChildrenWithWork(node);
-  let child: Fiber | null = rows === null ? node.child : rows[0];
+  let child: Fiber | null = rows === null ? skipUnchanged(node.child) : rows[0];
   while (child !== null || node !== parent) {
     let previous: Fiber = child as any;
     let work = null;
@@ -454,7 +466,7 @@ function updateInside(
         enterUnchanged(child);
         node = child;
         rows = didContextChange ? null : getChildrenWithWork(node);
-        child = rows === null ? node.child : rows[0];
+        child = rows === null ? skipUnchanged(node.child) : rows[0];
         continue;
       }
       if (childStatus === HasFiber) {
@@ -477,7 +489,7 @@ function updateInside(
     }
     child =
       rows === null
-        ? previous.sibling
+        ? skipUnchanged(previous.sibling)
         : rows[rows.indexOf(previous) + 1] || null;
   }
   if (parentWork === null) {
