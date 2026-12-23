@@ -307,7 +307,7 @@ function createRandomTree(random, kinds) {
       children: [],
       row: null,
     };
-    if (kind === 'inputs') {
+    if (kind === 'inputs' || kind === 'rare') {
       node.pick = random(1e9);
     }
     const childCount = getRandomChildCount(random, kind, depth);

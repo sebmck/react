@@ -136,7 +136,7 @@ function createRandomTree(random, features = []) {
       children: [],
       row: null,
     };
-    if (kind === 'inputs') {
+    if (kind === 'inputs' || kind === 'rare') {
       node.pick = random(1e9);
     }
     if (kind === 'controls') {

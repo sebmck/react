@@ -82,11 +82,15 @@ function createRareComponents(React, ReactDOM, tools) {
         // React today forgets elements that hydrate later (#38253).
         if (instance !== null && !tools.isHydrated) {
           instance.addEventListener('click', () => log(`in fragment ${id}`));
+          instance.addEventListener('ping', () => log(`ping ${id}`));
         }
       },
       [id]
     );
+    const first = React.useRef(null);
     React.useLayoutEffect(() => {
+      // The fragment has to know about what just came into it.
+      first.current?.dispatchEvent(new globalThis.window.Event('ping'));
       const instance = fragment.current;
       if (instance !== null) {
         const {body} = globalThis.document;
@@ -97,7 +101,9 @@ function createRareComponents(React, ReactDOM, tools) {
     return createElement(
       React.Fragment,
       {ref: state % 4 === 3 ? null : callback, key: state % 6 === 5 ? 1 : 0},
-      state % 3 === 1 ? createElement('q', {key: 'first'}, state) : null,
+      state % 3 === 1
+        ? createElement('q', {key: 'first', ref: first}, state)
+        : null,
       createElement('q', {key: 'own', ...getPathProps(id)}, state),
       renderChildren(node, id, value)
     );
@@ -210,7 +216,7 @@ function createRareComponents(React, ReactDOM, tools) {
       }
       const {head} = globalThis.document;
       const links = [...head.querySelectorAll('link, script, title, meta')];
-      log(`head ${links.map(it => it.href || it.src || it.outerHTML)}`);
+      log(`head ${links.map(it => it.outerHTML)}`);
     }, [node, state]);
     return createElement(
       'div',
@@ -280,7 +286,7 @@ function createRareComponents(React, ReactDOM, tools) {
   ];
 
   return function Rare(props) {
-    return createElement(kinds[props.node.id % kinds.length], props);
+    return createElement(kinds[props.node.pick % kinds.length], props);
   };
 }
 
@@ -292,9 +298,12 @@ function pickCompositionStep({random, window}) {
   }
   const index = random(fields.length);
   const field = fields[index];
-  const isStopped = random(4) === 0;
+  const texts = ['k', 'か', 'かn', '感'];
+  // Some stop in the middle. Then nobody may have changed the field.
+  const count = random(2) === 0 ? 1 + random(texts.length) : texts.length;
+  const isStopped = count < texts.length;
   return {
-    description: `compose a text in field ${index}${isStopped ? ', stop' : ''}`,
+    description: `compose ${texts[count - 1]} in field ${index}`,
     run() {
       const dispatch = (type, data) =>
         field.dispatchEvent(
@@ -302,6 +311,8 @@ function pickCompositionStep({random, window}) {
         );
       const prototype = Object.getPrototypeOf(field);
       const {set} = Object.getOwnPropertyDescriptor(prototype, 'value');
+      // React only waits for the text in the field that has the focus.
+      field.focus();
       const before = field.value;
       const write = text => {
         // Like the browser, so that React doesn't notice who did it.
@@ -315,7 +326,7 @@ function pickCompositionStep({random, window}) {
         );
       };
       dispatch('compositionstart', '');
-      for (const text of ['k', 'か', 'かn', '感']) {
+      for (const text of texts.slice(0, count)) {
         dispatch('compositionupdate', text);
         write(text);
       }
