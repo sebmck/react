@@ -8,24 +8,29 @@
 
 /* eslint-disable no-new-func */
 
-const {joinFunctionsIn} = require('../plugins/join-functions-plugin');
+const {
+  joinFunctions,
+  joinFunctionsIn,
+  getAddedCharacters,
+} = require('../plugins/join-functions-plugin');
 
-// Joins all functions that can be joined.
+// Joins all functions that can be joined, or only the shortest ones.
 function join(code, maxAddedCharacters = Infinity) {
   const functions = code.split(/^(?=function )/m).filter(it => it !== '\n');
-  const mostUpdates = {};
+  const updates = {};
   functions.forEach(text => {
     const [, name] = /^function (\w+)/.exec(text) ?? [];
-    mostUpdates[name] = Array.from(
+    updates[name] = Array.from(
       text.replace(/^function \w+/, '').matchAll(/(\w+)\(/g),
       ([, called]) => called
     );
   });
-  return joinFunctionsIn(
-    code,
-    {mostUpdates, someUpdates: {}, joined: []},
-    maxAddedCharacters
-  ).code;
+  let total = 0;
+  const joined = Array.from(getAddedCharacters(code, updates))
+    .sort((a, b) => a[1] - b[1])
+    .filter(([, added]) => (total += added) <= maxAddedCharacters)
+    .map(([name]) => name);
+  return joinFunctionsIn(code, {updates, joined}).code;
 }
 
 function run(code) {
@@ -271,15 +276,10 @@ function even(n) {
 function odd(n) {
   return n === 0 ? false : even(n - 1);
 }`;
-    const joined = joinFunctionsIn(
-      code,
-      {
-        mostUpdates: {even: ['odd'], odd: ['even']},
-        someUpdates: {},
-        joined: [],
-      },
-      Infinity
-    ).code;
+    const joined = joinFunctionsIn(code, {
+      updates: {even: ['odd'], odd: ['even']},
+      joined: ['even', 'odd'],
+    }).code;
     expect(countCalls(joined, 'even')).toBe(1);
     expect(countCalls(joined, 'odd')).toBe(1);
   });
@@ -288,37 +288,31 @@ function odd(n) {
     const joined = joinFunctionsIn(
       'function a() {\n  return b();\n}\nfunction b() {\n  return 1;\n}',
       {
-        mostUpdates: {a: ['gone', 'b'], gone: ['b']},
-        someUpdates: {old: ['a']},
+        updates: {a: ['gone', 'b'], gone: ['b'], old: ['a']},
         joined: ['gone', 'b'],
-      },
-      Infinity
+      }
     ).code;
     expect(countCalls(joined, 'b')).toBe(0);
   });
 
   it('stops if something that was joined before cannot be joined anymore', () => {
     const list = {
-      mostUpdates: {a: ['b']},
-      someUpdates: {},
+      updates: {a: ['b']},
       joined: ['b'],
     };
     const joinWith = text =>
-      joinFunctionsIn(
-        `function a() {\n  return b(1);\n}\n${text}`,
-        list,
-        Infinity
-      );
-    expect(joinWith('function b(value) {\n  return value;\n}').joined).toEqual([
-      'b',
-    ]);
+      joinFunctions(list).renderChunk(
+        `function a() {\n  return b(1);\n}\n${text}`
+      ).code;
+    const joined = joinWith('function b(value) {\n  return value;\n}');
+    expect(countCalls(joined, 'b')).toBe(0);
     expect(() =>
       joinWith('function b(value) {\n  return () => value;\n}')
     ).toThrow('there is another function in it');
     expect(() =>
       joinWith('function b(value) {\n  return value ? a() : 1;\n}')
     ).not.toThrow();
-    list.mostUpdates.b = ['a'];
+    list.updates.b = ['a'];
     expect(() =>
       joinWith('function b(value) {\n  return value ? a() : 1;\n}')
     ).toThrow('it can call itself');

@@ -3,29 +3,29 @@
 // Finds the functions of React that run when a page opens and in its first updates, and
 // writes their names to scripts/rollup/startFunctions.json:
 //
-// - `start` has all of those. Browsers compile them before they're called, see
+// - `updates` has which functions call which others in the small updates of src/update-app.js.
+// - `joined` has those that the build puts into the ones that call them there, see
+//   scripts/rollup/plugins/join-functions-plugin.js. The build stops if that isn't possible
+//   anymore.
+// - `start` has those that are worth compiling before they're called, see
 //   scripts/rollup/plugins/start-functions-plugin.js.
-// - `mostUpdates` has which functions call which others in at least half of the small updates
-//   in src/update-app.js, and `someUpdates` those that fewer of them need. The build puts
-//   functions into each other with that, see scripts/rollup/plugins/join-functions-plugin.js.
 //
 //   node start-functions.js           Writes the list.
-//   node start-functions.js --start   Also fills `start` if it's empty. Without this it
-//                                     stays empty, and then browsers compile nothing early.
 //   node start-functions.js --check   Exits with 1 if more than 5% of the functions that
-//                                     run aren't in it. For CI.
+//                                     belong in it aren't. For CI.
 //
-// `joined` has those that it did that with. The build stops if that isn't possible anymore.
+// A function that isn't there anymore saves about the same in the first updates, however long
+// it is and however often it's called. So `joined` has those that make the file longer by the
+// least. Closure already joins many, which saves nothing here, so this looks at what's left
+// in a build with Closure and nothing joined. But joining one can keep Closure from joining
+// another. So this builds again with the ones it chose, and adds those. `start` comes last,
+// because a function that's joined can't be compiled early.
 //
-// It makes builds of the files as they are now, one for each channel. They are without Closure,
-// because Closure puts functions into each other, and then their names are gone. Make the list again
-// after large changes. A name that's missing only means that a function is compiled when it's
-// called, and one that doesn't exist anymore does nothing. So this isn't worth stopping
+// It makes builds of the files as they are now. Those that say which functions call which are
+// without Closure, because after it, many names are gone. Make the list again after large
+// changes. A name that's missing only means that a function isn't joined or is compiled when
+// it's called, and one that doesn't exist anymore does nothing. So this isn't worth stopping
 // a build for.
-//
-// A function that's compiled but never runs costs memory, and time on another thread. So
-// this only does what nearly everyone does first: open a page, also one from the server,
-// click, and go to another page and back.
 
 const {execFileSync} = require('child_process');
 const fs = require('fs');
@@ -42,10 +42,29 @@ const {
 } = require('./builds');
 const {
   joinFunctionsIn,
+  getAddedCharacters,
 } = require('../../scripts/rollup/plugins/join-functions-plugin');
 
 const LIST = path.join(__dirname, '../../scripts/rollup/startFunctions.json');
 const MAX_MISSING = 0.05;
+// How much longer the joined functions can make the file, before Closure makes them shorter.
+// With 5,000, joining costs half as much again with gzip, and saves only a sixth more.
+const MAX_ADDED_CHARACTERS = 3500;
+const UPDATES = [
+  'attribute',
+  'text',
+  'remove',
+  'add',
+  'parent',
+  'passiveEffect',
+  'effects',
+  'rows',
+  'context',
+  'swap',
+  'rotate',
+  'transition',
+  'click',
+];
 
 async function renderRealisticPage(build) {
   const {text} = await bundleWithBuild(build, 'src/realistic-server.js', {
@@ -84,6 +103,14 @@ function getFunctionsOfReact(build) {
     }
   }
   return names;
+}
+
+function getNameInReact({functionName}, functionsOfReact) {
+  return [
+    functionName,
+    // esbuild adds a number if a name is there twice.
+    functionName.replace(/\d+$/, ''),
+  ].find(name => functionsOfReact.has(name));
 }
 
 // Runs the steps in a new page, and returns which functions ran, with the parts of each
@@ -139,12 +166,6 @@ const START_SCENARIOS = [
 // it puts functions into each other, and those don't exist anymore then.
 async function rankStartFunctions(build) {
   const functionsOfReact = getFunctionsOfReact(build);
-  const getName = ({functionName}) =>
-    [
-      functionName,
-      // esbuild adds a number if a name is there twice.
-      functionName.replace(/\d+$/, ''),
-    ].find(name => functionsOfReact.has(name));
   const {text} = await bundleWithBuild(build, 'src/start-app.js');
   const html = await renderRealisticPage(build);
   const browser = await launchBrowser();
@@ -161,7 +182,7 @@ async function rankStartFunctions(build) {
       Object.values(steps).forEach((weight, i) => {
         const times = new Map();
         for (const called of coverage[i]) {
-          const name = getName(called);
+          const name = getNameInReact(called, functionsOfReact);
           const [{startOffset, endOffset}] = called.ranges;
           if (name !== undefined && !compiled.has(startOffset)) {
             compiled.add(startOffset);
@@ -190,14 +211,13 @@ async function rankStartFunctions(build) {
     .sort();
 }
 
-// Finds which functions called which others, and in how many of the steps. V8 only tells
-// which parts of a function ran.
-function countCalls(script, coverage, functionsOfReact) {
+// Finds which functions called which others. V8 only tells which parts of a function ran.
+function findCalls(script, coverage, functionsOfReact) {
   const rangesOfSteps = coverage.map(
     functions =>
       new Map(functions.map(({ranges}) => [ranges[0].startOffset, ranges]))
   );
-  const counts = new Map();
+  const calls = new Map();
   traverse(parse(script), {
     CallExpression(call) {
       const {callee, start} = call.node;
@@ -209,7 +229,7 @@ function countCalls(script, coverage, functionsOfReact) {
       ) {
         return;
       }
-      const steps = rangesOfSteps.flatMap((rangesOfFunctions, step) => {
+      const isCalled = rangesOfSteps.some(rangesOfFunctions => {
         // The last range around it is the smallest one.
         const range = rangesOfFunctions
           .get(caller.start)
@@ -217,88 +237,31 @@ function countCalls(script, coverage, functionsOfReact) {
             ({startOffset, endOffset}) =>
               startOffset <= start && start < endOffset
           );
-        return range === undefined || range.count === 0 ? [] : [step];
+        return range !== undefined && range.count > 0;
       });
-      if (steps.length > 0) {
+      if (isCalled) {
         const {name} = caller.id;
-        const calls = counts.get(name) ?? new Map();
-        counts.set(name, calls);
-        calls.set(
-          callee.name,
-          new Set([...(calls.get(callee.name) ?? []), ...steps])
-        );
+        calls.set(name, (calls.get(name) ?? new Set()).add(callee.name));
       }
     },
   });
-  return counts;
-}
-
-// The calls with a number of steps that `isIncluded` wants, by the name of the caller.
-function selectCalls(counts, isIncluded) {
-  const selected = {};
-  for (const [name, calls] of [...counts].sort()) {
-    const names = [...calls]
-      .filter(([, steps]) => isIncluded(steps.size))
-      .map(([called]) => called)
-      .sort();
-    if (names.length > 0) {
-      selected[name] = names;
-    }
-  }
-  return selected;
-}
-
-async function createList(build) {
-  const functionsOfReact = getFunctionsOfReact(build);
-  const {text} = await bundleWithBuild(build, 'src/start-app.js');
-  const {text: updateScript} = await bundleWithBuild(
-    build,
-    'src/update-app.js'
+  return Object.fromEntries(
+    [...calls].sort().map(([name, called]) => [name, [...called].sort()])
   );
-  const html = await renderRealisticPage(build);
+}
+
+// Runs each kind of update, and returns their coverage with the script it belongs to.
+async function runUpdates(build) {
+  const {text} = await bundleWithBuild(build, 'src/update-app.js');
   const browser = await launchBrowser();
   try {
-    const run = (page, ...steps) => getCoverage(browser, text, page, steps);
-    const called = new Set(
-      [
-        ...(await run('', 'openSmall', 'clickSmall')),
-        ...(await run('', 'open', 'click', 'navigate', 'goBack')),
-        ...(await run(html, 'hydrate', 'click')),
-      ]
-        .flat()
-        .map(({functionName}) => functionName)
-    );
-    const updates = [
-      'attribute',
-      'text',
-      'remove',
-      'add',
-      'parent',
-      'passiveEffect',
-      'effects',
-      'rows',
-      'context',
-      'swap',
-      'rotate',
-      'transition',
-      'click',
-    ];
-    const coverage = await getCoverage(browser, updateScript, '', [
+    const coverage = await getCoverage(browser, text, '', [
       'mount',
-      ...updates,
-      ...updates,
+      ...UPDATES,
+      ...UPDATES,
     ]);
-    const counts = countCalls(
-      updateScript,
-      // The second time, nothing is there that's only for the first one.
-      coverage.slice(-updates.length),
-      functionsOfReact
-    );
-    return {
-      start: [...functionsOfReact].filter(name => called.has(name)).sort(),
-      mostUpdates: selectCalls(counts, count => count >= updates.length / 2),
-      someUpdates: selectCalls(counts, count => count < updates.length / 2),
-    };
+    // The second time, nothing is there that's only for the first one.
+    return {script: text, coverage: coverage.slice(-UPDATES.length)};
   } finally {
     await browser.close();
   }
@@ -316,14 +279,14 @@ function compareNames(label, names, before) {
   return missing.length > names.length * MAX_MISSING;
 }
 
-// Makes a build without Closure, and calls `callback` with it.
-async function withFastBuild(channel, callback) {
+// Makes a build with the settings of build.js, and calls `callback` with it.
+async function withBuild(settings, callback) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'start-functions-'));
   try {
     const result = path.join(folder, 'build');
     execFileSync(process.execPath, [path.join(__dirname, 'build.js'), result], {
       stdio: 'inherit',
-      env: {...process.env, FAST: '1', CHANNEL: channel, SERVER: '1'},
+      env: {...process.env, ...settings},
     });
     return await callback(findBuilds([result], {allowFastBuilds: true})[0]);
   } finally {
@@ -331,36 +294,103 @@ async function withFastBuild(channel, callback) {
   }
 }
 
-// Which functions the build puts into others with a list.
-function getJoined(build, list) {
+function writeList(list) {
+  fs.writeFileSync(LIST, JSON.stringify(list, null, 2) + '\n');
+}
+
+function getAddedCharactersIn(build, updates) {
   const code = readESModule(build, 'react-dom/client');
-  return joinFunctionsIn(code, {...list, joined: []}).joined;
+  const added = getAddedCharacters(code, updates);
+  // Whether a call is in a place where that's possible only turns out by doing it.
+  const {obstacles} = joinFunctionsIn(code, {
+    updates,
+    joined: [...added.keys()].filter(
+      name => added.get(name) <= MAX_ADDED_CHARACTERS
+    ),
+  });
+  return new Map([...added].filter(([name]) => !obstacles.has(name)));
+}
+
+// Which functions at least half of the kinds of updates need, with the share that does.
+async function getFunctionsInMostUpdates(build) {
+  const functionsOfReact = getFunctionsOfReact(build);
+  const {coverage} = await runUpdates(build);
+  const shares = new Map();
+  for (const functions of coverage) {
+    for (const name of new Set(
+      functions.map(called => getNameInReact(called, functionsOfReact))
+    )) {
+      shares.set(name, (shares.get(name) ?? 0) + 1 / UPDATES.length);
+    }
+  }
+  return new Map([...shares].filter(([, share]) => share >= 0.5));
+}
+
+// Calls `callback` with a build that has this list.
+function withList(updates, joined, callback) {
+  writeList({start: [], updates, joined});
+  // Only what starts needs react-dom/server.
+  const SERVER = joined.length > 0 ? '1' : '';
+  return withBuild({CHANNEL: 'stable', SERVER}, callback);
+}
+
+async function createList() {
+  const [updates, addedInStable] = await withBuild(
+    {CHANNEL: 'stable', FAST: '1'},
+    async build => {
+      const {script, coverage} = await runUpdates(build);
+      const calls = findCalls(script, coverage, getFunctionsOfReact(build));
+      return [calls, getAddedCharactersIn(build, calls)];
+    }
+  );
+  const addedInExperimental = await withBuild(
+    {CHANNEL: 'experimental', FAST: '1'},
+    build => getAddedCharactersIn(build, updates)
+  );
+  const before = await withList(updates, [], getFunctionsInMostUpdates);
+  const joinable = [...addedInStable.keys()].filter(name =>
+    addedInExperimental.has(name)
+  );
+  const getPrice = name => addedInStable.get(name) / before.get(name);
+  let total = 0;
+  const joined = joinable
+    .filter(name => before.has(name))
+    .sort((a, b) => getPrice(a) - getPrice(b) || (a < b ? -1 : 1))
+    .filter(name => (total += addedInStable.get(name)) <= MAX_ADDED_CHARACTERS);
+  let start = null;
+  while (start === null) {
+    start = await withList(updates, joined, async build => {
+      const after = await getFunctionsInMostUpdates(build);
+      const separateAgain = joinable.filter(
+        name => after.has(name) && !before.has(name) && !joined.includes(name)
+      );
+      joined.push(...separateAgain);
+      return separateAgain.length > 0 ? null : rankStartFunctions(build);
+    });
+  }
+  return {start, updates, joined: joined.sort()};
 }
 
 async function main() {
-  const [list, joinedInStable] = await withFastBuild('stable', async build => {
-    const created = await createList(build);
-    return [created, getJoined(build, created)];
-  });
-  const joinedInExperimental = await withFastBuild('experimental', build =>
-    getJoined(build, list)
-  );
-  list.joined = joinedInStable.filter(name =>
-    joinedInExperimental.includes(name)
-  );
-  const before = JSON.parse(fs.readFileSync(LIST, 'utf8'));
-  if (before.start.length === 0 && !process.argv.includes('--start')) {
+  const textBefore = fs.readFileSync(LIST, 'utf8');
+  const before = JSON.parse(textBefore);
+  let list;
+  try {
+    list = await createList();
+  } finally {
+    // The builds needed other lists.
+    fs.writeFileSync(LIST, textBefore);
+  }
+  if (before.start.length === 0) {
     // Whether browsers compile those early is a decision of its own.
     list.start = [];
   }
   const isOutdated = [
     compareNames('start', list.start, before.start),
-    ...['mostUpdates', 'someUpdates'].map(key =>
-      compareNames(key, Object.keys(list[key]), Object.keys(before[key]))
-    ),
+    compareNames('joined', list.joined, before.joined),
   ].includes(true);
   if (!process.argv.includes('--check')) {
-    fs.writeFileSync(LIST, JSON.stringify(list, null, 2) + '\n');
+    writeList(list);
   } else if (isOutdated) {
     console.error('The list is outdated. Run this without --check.');
     process.exit(1);
