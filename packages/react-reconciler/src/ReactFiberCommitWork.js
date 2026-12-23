@@ -1475,6 +1475,14 @@ function getRetryCache(finishedWork: Fiber) {
   }
 }
 
+function listenForRetries(finishedWork: Fiber): void {
+  const retryQueue: RetryQueue | null = finishedWork.updateQueue as any;
+  if (retryQueue !== null) {
+    finishedWork.updateQueue = null;
+    attachSuspenseRetryListeners(finishedWork, retryQueue);
+  }
+}
+
 function attachSuspenseRetryListeners(
   finishedWork: Fiber,
   wakeables: RetryQueue,
@@ -1878,14 +1886,67 @@ function commitMutationEffectsOnRareFiber(
       recursivelyTraverseMutationEffects(root, finishedWork, lanes);
       commitReconciliationEffects(finishedWork, lanes);
       if (flags & Update) {
-        const retryQueue: RetryQueue | null = finishedWork.updateQueue as any;
-        if (retryQueue !== null) {
-          finishedWork.updateQueue = null;
-          attachSuspenseRetryListeners(finishedWork, retryQueue);
-        }
+        listenForRetries(finishedWork);
       }
       break;
     }
+    case SuspenseListComponent: {
+      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+      commitReconciliationEffects(finishedWork, lanes);
+
+      if (flags & Update) {
+        listenForRetries(finishedWork);
+      }
+      break;
+    }
+    case ViewTransitionComponent: {
+      if (flags & Ref) {
+        if (!offscreenSubtreeWasHidden && current !== null) {
+          if (__DEV__) {
+            // It also has this flag if its name changed. If it still has one, the
+            // layout phase tracks it again.
+            untrackNamedViewTransition(current);
+          }
+          safelyDetachRef(current, current.return);
+        }
+      }
+      const prevMutationContext = pushMutationContext();
+      const prevUpdate = inUpdateViewTransition;
+      const props = finishedWork.memoizedProps;
+      inUpdateViewTransition =
+        canAnimateCommit &&
+        getViewTransitionClassName(props.default, props.update) !== 'none';
+      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+      commitReconciliationEffects(finishedWork, lanes);
+      if (canAnimateCommit) {
+        if (current === null) {
+          // This is a new mount. We should have handled this as part of the
+          // Placement effect or it is deeper inside a entering transition.
+        } else if (viewTransitionMutationContext) {
+          // Something mutated in this tree so we need to animate this regardless
+          // what the measurements say. We use the Update flag to track this.
+          // If diffing was done in the render phase, like we used, this could have
+          // been done in the render already.
+          finishedWork.flags |= Update;
+        }
+      }
+      inUpdateViewTransition = prevUpdate;
+      popMutationContext(prevMutationContext);
+      break;
+    }
+  }
+}
+
+// The same for boundaries, which many pages have.
+/** @noinline */
+function commitMutationEffectsOnBoundary(
+  finishedWork: Fiber,
+  root: FiberRoot,
+  lanes: Lanes,
+): void {
+  const current = finishedWork.alternate;
+  const flags = finishedWork.flags;
+  switch (finishedWork.tag) {
     case SuspenseComponent: {
       recursivelyTraverseMutationEffects(root, finishedWork, lanes);
       commitReconciliationEffects(finishedWork, lanes);
@@ -1935,11 +1996,7 @@ function commitMutationEffectsOnRareFiber(
       }
 
       if (flags & Update) {
-        const retryQueue: RetryQueue | null = finishedWork.updateQueue as any;
-        if (retryQueue !== null) {
-          finishedWork.updateQueue = null;
-          attachSuspenseRetryListeners(finishedWork, retryQueue);
-        }
+        listenForRetries(finishedWork);
       }
       if (flags & Callback) {
         // The rest of its HTML is on the way, so it tries again once that's there. This isn't
@@ -2027,16 +2084,8 @@ function commitMutationEffectsOnRareFiber(
             } else {
               layoutEffectTraversalFlags = NoLayoutEffectTraversalFlags;
             }
-            const newOffscreenSubtreeIsHidden =
-              // $FlowFixMe[constant-condition]
-              isHidden || offscreenSubtreeIsHidden;
-            const newOffscreenSubtreeWasHidden =
-              // $FlowFixMe[constant-condition]
-              wasHidden || offscreenSubtreeWasHidden;
-            const prevSubtreeIsHidden = offscreenSubtreeIsHidden;
-            const prevSubtreeWasHidden = offscreenSubtreeWasHidden;
-            offscreenSubtreeIsHidden = newOffscreenSubtreeIsHidden;
-            offscreenSubtreeWasHidden = newOffscreenSubtreeWasHidden;
+            // Neither this nor what's around it was hidden, see above.
+            offscreenSubtreeIsHidden = true;
             recursivelyTraverseDisappearLayoutEffects(
               finishedWork,
               layoutEffectTraversalFlags,
@@ -2057,14 +2106,17 @@ function commitMutationEffectsOnRareFiber(
                 componentEffectEndTime,
               );
             }
-            offscreenSubtreeIsHidden = prevSubtreeIsHidden;
-            offscreenSubtreeWasHidden = prevSubtreeWasHidden;
+            offscreenSubtreeIsHidden = false;
           }
         }
 
         if (supportsMutation) {
           // If it's trying to unhide but the parent is still hidden, then we should not unhide.
-          if (isHidden || !offscreenDirectParentIsHidden) {
+          if (
+            (isHidden || !offscreenDirectParentIsHidden) &&
+            // What suspends when it mounts has nothing to hide yet.
+            getFirstChildInFinishedTree(finishedWork) !== null
+          ) {
             hideOrUnhideAllChildren(finishedWork, isHidden, false);
           }
         }
@@ -2082,55 +2134,6 @@ function commitMutationEffectsOnRareFiber(
           }
         }
       }
-      break;
-    }
-    case SuspenseListComponent: {
-      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-      commitReconciliationEffects(finishedWork, lanes);
-
-      if (flags & Update) {
-        const retryQueue: Set<Wakeable> | null =
-          finishedWork.updateQueue as any;
-        if (retryQueue !== null) {
-          finishedWork.updateQueue = null;
-          attachSuspenseRetryListeners(finishedWork, retryQueue);
-        }
-      }
-      break;
-    }
-    case ViewTransitionComponent: {
-      if (flags & Ref) {
-        if (!offscreenSubtreeWasHidden && current !== null) {
-          if (__DEV__) {
-            // It also has this flag if its name changed. If it still has one, the
-            // layout phase tracks it again.
-            untrackNamedViewTransition(current);
-          }
-          safelyDetachRef(current, current.return);
-        }
-      }
-      const prevMutationContext = pushMutationContext();
-      const prevUpdate = inUpdateViewTransition;
-      const props = finishedWork.memoizedProps;
-      inUpdateViewTransition =
-        canAnimateCommit &&
-        getViewTransitionClassName(props.default, props.update) !== 'none';
-      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-      commitReconciliationEffects(finishedWork, lanes);
-      if (canAnimateCommit) {
-        if (current === null) {
-          // This is a new mount. We should have handled this as part of the
-          // Placement effect or it is deeper inside a entering transition.
-        } else if (viewTransitionMutationContext) {
-          // Something mutated in this tree so we need to animate this regardless
-          // what the measurements say. We use the Update flag to track this.
-          // If diffing was done in the render phase, like we used, this could have
-          // been done in the render already.
-          finishedWork.flags |= Update;
-        }
-      }
-      inUpdateViewTransition = prevUpdate;
-      popMutationContext(prevMutationContext);
       break;
     }
   }
@@ -2367,11 +2370,13 @@ function commitMutationEffectsOnFiber(
     case HostPortal:
     case Profiler:
     case ActivityComponent:
-    case SuspenseComponent:
-    case OffscreenComponent:
     case SuspenseListComponent:
     case ViewTransitionComponent:
       commitMutationEffectsOnRareFiber(finishedWork, root, lanes);
+      break;
+    case SuspenseComponent:
+    case OffscreenComponent:
+      commitMutationEffectsOnBoundary(finishedWork, root, lanes);
       break;
     case Fragment:
       if (flags & Ref) {

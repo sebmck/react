@@ -167,7 +167,6 @@ import {
   PlacementDEV,
   Visibility,
   DidDefer,
-  ShouldSuspendCommit,
   MaySuspendCommit,
   ScheduleRetry,
   ShouldCapture,
@@ -1707,10 +1706,12 @@ function completeRootWhenReady(
   const isViewTransitionEligible =
     includesOnlyViewTransitionEligibleLanes(lanes); // TODO: Use a subtreeFlag to optimize.
   const isGestureTransition = enableGestureTransition && isGestureRender(lanes);
+  // Everything that can suspend has MaySuspendCommit, also if it has ShouldSuspendCommit,
+  // which is the same as Visibility. So if a boundary only shows its fallback, there's
+  // nothing to look for.
   const maySuspendCommit =
-    subtreeFlags & ShouldSuspendCommit ||
     (subtreeFlags & BothVisibilityAndMaySuspendCommit) ===
-      BothVisibilityAndMaySuspendCommit;
+    BothVisibilityAndMaySuspendCommit;
   let suspendedState: null | SuspendedState = null;
   let mayHaveToWait = maySuspendCommit || isGestureTransition;
   if (isViewTransitionEligible || mayHaveToWait) {
