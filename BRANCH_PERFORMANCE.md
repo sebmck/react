@@ -31,7 +31,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 | Question | Where we are | What speaks against it |
 | --- | --- | --- |
 | **Is it faster?** | In Chrome, more things are faster than slower: [everything we time](#whats-slower) | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.4x as long](BRANCH.md#known-gaps) |
-| **Does the larger bundle matter?** | [Yes, a little, on each first visit](#does-the-larger-bundle-matter). A page can be used 6 to 25 ms later than with React today on a fast connection, and 50 to 80 ms later on a slow one | In our small app and in tldraw, faster updates never make up for it. In react-admin and antd they may, after 50 to 80 clicks or keys, but we can't say that for sure |
+| **Does the larger bundle matter?** | [Yes, a little, on each first visit](#does-the-larger-bundle-matter). A page can be used 6 to 25 ms later than with React today on a fast connection, and 50 to 80 ms later on a slow one | In our small app and in tldraw, faster updates never make up for it. In react-admin and antd they may, after 50 to 80 clicks or keys, but we can't say that for sure. For people who come back with the script in their cache, we couldn't measure a difference |
 | **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 57% of the functions for the edge. The small cases are measured in [three browsers](#in-each-browser), but long lists and the app only in Chrome so far. Real Safari and phones aren't measured at all |
 | **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 53 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, there's no clear difference overall, and apps with react-redux are slower. js-framework-benchmark and JetStream come next |
 
@@ -679,7 +679,27 @@ The first row is what kind of work it is, and the second which function it was f
 - **Why larger apps may catch up:** 100 clicks and keys take 5% less processor time in react-admin and 6% less in antd, and that's certain. The time that someone waits varies too much from run to run to show it. In tldraw and our own app, both versions need about the same.
 - **So size decides, not speed.** Each KB that we take off helps every first visit.
 - **How it was measured:** release a225940c1c, 15 runs of each. A second copy of React today shows the noise. For tldraw on the fast connection, that copy was 34 ms off, so don't trust that number much.
-- **What's still missing:** later visits, when the browser has the script already. The download is gone then, so most of this should be too. Slower processors, Firefox and Safari's engine are also missing.
+- **What's still missing:** slower processors, Firefox and Safari's engine.
+
+**For people who come back, it makes no difference that we could measure.** If the browser has the script in its cache, content showed between 1 ms sooner and 5 ms later in the same four apps, and a second copy of React today was up to 6 ms off. In react-admin, the runs vary so much that up to 43 ms are possible. That was release a225940c1c, 12 runs of each, in Chromium on a fast processor.
+
+### Does pausing help when someone doesn't wait?
+
+**Once in seven situations, and two others got slower.** The code for pausing a render and going on later is 3.9 KB, so we looked for situations where someone acts while React still works. In our trial, a render was really interrupted in 6 of 22 of them. These are the seven that we timed, with [release e3aeae89e4](https://github.com/sebmck/react/releases/tag/one-update-path-e3aeae89e4), 15 runs of each in Chromium. "Slow" is a processor that's slowed down 4 times:
+
+| Situation | React today | This branch |
+| --- | --- | --- |
+| Type over a list of 1,000 products, the slowest letter, slow | 191 ms | 🟢 52 ms sooner (14 to 83) |
+| Check a box 50 ms after a page from a server shows, slow | 68 ms | 🔴 30 ms later (16 to 45) |
+| Click a link 60 ms after a letter over 1,000 products, until the new page shows, slow | 639 ms | 🔴 44 ms later (7 to 57) |
+| Check a box 400 ms after a page from a server shows, slow | 40 ms | ⚪ 6 ms later, and a second copy of React today was too |
+| Type on an ordinary page, the slowest letter | 21 ms | ⚪ About the same |
+| Switch the theme while another page opens, until that page shows | 200 ms | ⚪ About the same |
+| The same, until the theme changes | 40 ms | ⚪ Unclear |
+
+- **Who gains from it:** people who type over a long list on a slow device. If nobody interrupts a render, pausing never runs: not once in 100 calm clicks and keys in our app, react-admin, antd and tldraw.
+- **What we do about the two losses:** we're looking for their causes. The box is probably the first click while a page still starts, and [a fix for that](BRANCH.md#slower-than-today-and-what-we-do-about-it) comes with the next batch.
+- **What this can't say:** we compared whole versions, so other changes can be behind each of these numbers.
 
 ## What the extra size buys
 
