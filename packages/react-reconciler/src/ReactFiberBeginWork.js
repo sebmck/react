@@ -139,6 +139,7 @@ import {
   includesOnlyRetries,
   includesOnlyRetriesOrOffscreen,
   laneToLanes,
+  higherPriorityLane,
   removeLanes,
   mergeLanes,
   intersectLanes,
@@ -2652,7 +2653,19 @@ export function updateDehydratedBoundary(
         if (!isCurrentTreeHidden()) {
           const root: FiberRoot = getWorkInProgressRoot() as any;
           const lane = getBumpedLaneForHydration(root, renderLanes);
-          if (lane !== NoLane && lane !== prevState.retryLane) {
+          // If a more urgent attempt didn't work, for example because it waits for data, this
+          // one can't either. And two updates would start each other again and again, because
+          // each attempt makes what waits render again.
+          const isMoreUrgent =
+            lane !== prevState.retryLane &&
+            higherPriorityLane(lane, prevState.retryLane) === lane;
+          if (
+            lane !== NoLane &&
+            // Some of its data arrived, so another attempt waits already. It has to go first,
+            // or this would replace the content that it can keep. Sync updates render before
+            // that lane, although it's more urgent.
+            (isMoreUrgent || includesSomeLane(current.lanes, lane))
+          ) {
             // This is one of the very rare times where we mutate the current tree during
             // the render phase. That's fine, because this interrupts the render.
             prevState.retryLane = lane;
