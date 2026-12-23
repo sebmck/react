@@ -1779,6 +1779,35 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  it('renders what is in new elements after components before them', async () => {
+    const log = [];
+    const Row = ({name}) => {
+      log.push(name);
+      return <b>{name}</b>;
+    };
+    const App = ({ids}) => (
+      <main>
+        <React.Profiler id="needs a fiber" onRender={() => {}}>
+          <Row name={'before ' + ids.join()} />
+        </React.Profiler>
+        <ul>
+          {ids.map(id => (
+            <li key={id}>
+              <Row name={id} />
+            </li>
+          ))}
+        </ul>
+      </main>
+    );
+    await render(<App ids={['a', 'b']} />);
+    log.length = 0;
+    await act(() =>
+      ReactDOM.flushSync(() => root.render(<App ids={['c', 'b', 'a']} />)),
+    );
+    expect(log).toEqual(['before c,b,a', 'c', 'b', 'a']);
+    expect(container.textContent).toBe('before c,b,acba');
+  });
+
   it('updates elements in the same order as components next to them', async () => {
     // A custom element runs code as soon as an attribute changes, and can look at
     // what's next to it.
