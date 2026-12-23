@@ -1381,4 +1381,122 @@ describe('ReactLazyContextPropagation', () => {
       Object.is = originalIs;
     }
   });
+  // A provider marks what reads its context. If that had rendered already and then something
+  // waited for data, the mark was still there after the commit, so it rendered and committed
+  // again.
+  it.each(['next to', 'around'])(
+    'renders and runs effects once if a transition changes a context %s what waits for data',
+    async place => {
+      const Theme = React.createContext('light');
+      let resolve;
+      const data = new Promise(r => (resolve = r));
+
+      function Child({theme}) {
+        React.useEffect(() => {
+          Scheduler.log('effect ' + theme);
+        });
+        return theme;
+      }
+      function Content({isLoading}) {
+        return isLoading ? use(data) : 'old';
+      }
+      function Reader({children}) {
+        const theme = useContext(Theme);
+        Scheduler.log('render ' + theme);
+        return children;
+      }
+
+      let setPage;
+      function Page() {
+        const [page, _setPage] = useState({theme: 'light', isLoading: false});
+        setPage = _setPage;
+        const content = <Content isLoading={page.isLoading} />;
+        const isAround = place === 'around';
+        return (
+          <Theme.Provider value={page.theme}>
+            <Suspense fallback="loading">
+              {isAround ? null : content}
+              <Theme.Consumer>
+                {theme => (
+                  <>
+                    <Child theme={theme} />
+                    <Reader>{isAround ? content : null}</Reader>
+                  </>
+                )}
+              </Theme.Consumer>
+            </Suspense>
+          </Theme.Provider>
+        );
+      }
+
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<Page />));
+      assertLog(['render light', 'effect light']);
+
+      await act(() =>
+        React.startTransition(() => setPage({theme: 'dark', isLoading: true})),
+      );
+      assertLog(['render dark']);
+
+      await act(() => resolve('new'));
+      assertLog(['effect dark']);
+      expect(root).toMatchRenderedOutput(
+        place === 'around' ? 'darknew' : 'newdark',
+      );
+    },
+  );
+
+  // What waits forgets which contexts it had read. So its work must not look as if it had read
+  // all of them.
+  it.each(['the same transition', 'another transition', 'an urgent update'])(
+    'updates a context that is read after what waits for data, in %s',
+    async when => {
+      const First = React.createContext('first');
+      const Second = React.createContext('old');
+      let resolve;
+      const data = new Promise(r => (resolve = r));
+
+      function Reader({isLoading}) {
+        const first = useContext(First);
+        const text = isLoading ? use(data) : 'nothing';
+        const second = useContext(Second);
+        return `${first} ${text} ${second}`;
+      }
+
+      let setIsLoading;
+      let setSecond;
+      function Page() {
+        const [isLoading, _setIsLoading] = useState(false);
+        const [second, _setSecond] = useState('old');
+        setIsLoading = _setIsLoading;
+        setSecond = _setSecond;
+        return (
+          <Second.Provider value={second}>
+            <Suspense fallback="loading">
+              <Reader isLoading={isLoading} />
+            </Suspense>
+          </Second.Provider>
+        );
+      }
+
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<Page />));
+      await act(() =>
+        React.startTransition(() => {
+          setIsLoading(true);
+          if (when === 'the same transition') {
+            setSecond('new');
+          }
+        }),
+      );
+      if (when === 'another transition') {
+        await act(() => React.startTransition(() => setSecond('new')));
+      } else if (when === 'an urgent update') {
+        await act(() => setSecond('new'));
+        expect(root).toMatchRenderedOutput('first nothing new');
+      }
+      await act(() => resolve('data'));
+      expect(root).toMatchRenderedOutput('first data new');
+    },
+  );
 });

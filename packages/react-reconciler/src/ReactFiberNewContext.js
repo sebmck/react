@@ -29,6 +29,7 @@ import {
   addChildLanesToNode,
   addLanesToNode,
   includesSomeLane,
+  mergeLanes,
 } from './ReactFiberLane';
 import {
   PermanentFiberId,
@@ -267,6 +268,31 @@ export function scheduleContextWorkOnFiber(
   scheduleContextWorkOnParentPath(fiber.return, renderLanes, propagationRoot);
 }
 
+// Whether work on a node read these contexts after they changed. That's so if a transition
+// waits for data, and what's around the work begins again. It must not get lanes for them
+// then: it isn't rendered again, so it would keep them, and render and commit once more for
+// nothing. They can't be taken away later, because the same lanes can also be there for an
+// update or a deferred value. The work can be from another render, also from one that was given
+// up: a new one takes its lanes from the permanent fiber, which always gets them.
+function hasReadNewValues(work: Fiber, contexts: Array<any>): boolean {
+  let dependency =
+    work.dependencies !== null ? work.dependencies.firstContext : null;
+  if (dependency === null) {
+    return false;
+  }
+  while (dependency !== null) {
+    const context: any = dependency.context;
+    if (
+      contexts.includes(context) &&
+      !is(readCurrentValue(context), dependency.memoizedValue)
+    ) {
+      return false;
+    }
+    dependency = dependency.next;
+  }
+  return true;
+}
+
 function propagateContextChanges<T>(
   workInProgress: Fiber,
   contexts: Array<any>,
@@ -309,7 +335,19 @@ function propagateContextChanges<T>(
             // could add back a dirty flag as an optimization to avoid double
             // checking, but until we have selectors it's not really worth
             // the trouble.
-            scheduleContextWorkOnFiber(consumer, renderLanes, parent);
+            const permanent = getPermanentFiber(consumer);
+            const work = permanent.alternate;
+            if (work !== null && hasReadNewValues(work, contexts)) {
+              // Only the permanent one, in case that this work is given up.
+              permanent.lanes = mergeLanes(permanent.lanes, renderLanes);
+              scheduleContextWorkOnParentPath(
+                consumer.return,
+                renderLanes,
+                parent,
+              );
+            } else {
+              scheduleContextWorkOnFiber(consumer, renderLanes, parent);
+            }
 
             if (!forcePropagateEntireTree) {
               // During lazy propagation, when we find a match, we can defer
