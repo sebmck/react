@@ -108,7 +108,18 @@ async function summarize(folder, processId, parts) {
       }
     }
   });
-  return {phases, marks: result.marks};
+  // How much the browser had to do, which can change although React does the same.
+  const work = {};
+  const marks = Object.entries(result.marks);
+  for (const {start, name, amount} of result.events) {
+    if (/^(UpdateLayoutTree|Layout|Paint|MinorGC|MajorGC)$/.test(name)) {
+      const [phase] = marks.filter(([, time]) => time <= start).at(-1) ?? [];
+      const all = (work[phase] ??= {});
+      add(all, name);
+      add(all, `${name}: elements`, amount);
+    }
+  }
+  return {phases, work};
 }
 
 module.exports = {summarize};

@@ -123,6 +123,35 @@ describe('ReactDOMReleasesMemory', () => {
     expect(rows.map(value => isReachable(value))).toEqual([true, false, false]);
   });
 
+  it('releases rows that a component further down removed', async () => {
+    let setRows;
+    function Row({row}) {
+      return <li>{row.id}</li>;
+    }
+    const rows = [{id: 1}, {id: 2}, {id: 3}];
+    function List() {
+      const [current, _setRows] = React.useState(rows);
+      setRows = _setRows;
+      return (
+        <ul>
+          {current.map(row => (
+            <Row key={row.id} row={row} />
+          ))}
+        </ul>
+      );
+    }
+    const App = () => (
+      <main>
+        <List />
+      </main>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    await act(() => setRows([rows[0]]));
+    expect(container.textContent).toBe('1');
+    expect(rows.map(value => isReachable(value))).toEqual([true, false, false]);
+  });
+
   it('releases what an unmounted component had created (#30727)', async () => {
     let setShown;
     let created;

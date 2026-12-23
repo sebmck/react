@@ -48,6 +48,7 @@ import {findFirstSuspended} from './ReactFiberSuspenseComponent';
 import {getIsHydrating} from './ReactFiberHydrationContext';
 import {
   checkIfContextChanged,
+  readCurrentValue,
   hasChangedProvider,
   providesChangedContext,
 } from './ReactFiberNewContext';
@@ -1047,7 +1048,8 @@ export function isRenderOutdated(
   since: number,
 ): boolean {
   const root = currentRoot;
-  if (root === null || since === lastChange) {
+  if (root === null || (since === lastChange && resumedRender === null)) {
+    // Nothing was kept.
     return false;
   }
   return (
@@ -1055,8 +1057,12 @@ export function isRenderOutdated(
   );
 }
 
-// The same for a component that mounts, which can't have changed otherwise. The same element
-// can also be in another place, where it reads another value.
+// The same for a component that mounts, which can't have changed otherwise.
+//
+// Everything that uses finished work again has to ask one of these two, and content that
+// was kept behind a fallback asks hasDifferentContextInTree. The contexts are always
+// compared, because it can be in another place now, or what marked it as changed was a
+// render that didn't get to it and was thrown away.
 export function isMountOutdated(work: Fiber, since: number): boolean {
   return (
     hasDifferentContext(work) ||
@@ -1162,6 +1168,37 @@ function hasDifferentContext(fiber: Fiber): boolean {
   );
 }
 
+// The same for something inside of a tree that was kept, before the providers in there
+// begin. `top` is what's around the tree.
+function hasDifferentContextInTree(fiber: Fiber, top: Fiber | null): boolean {
+  let dependency =
+    fiber.dependencies !== null ? fiber.dependencies.firstContext : null;
+  while (dependency !== null) {
+    const context: any = dependency.context;
+    let parent = fiber.return;
+    while (
+      parent !== null &&
+      parent !== top &&
+      (parent.tag !== ContextProvider || parent.type !== context)
+    ) {
+      if (context === HostTransitionContext && isTransitionAwareForm(parent)) {
+        // The form only knows its state once it renders.
+        return true;
+      }
+      parent = parent.return;
+    }
+    const value =
+      parent !== null && parent !== top
+        ? parent.pendingProps.value
+        : readCurrentValue(context);
+    if (!is(value, dependency.memoizedValue)) {
+      return true;
+    }
+    dependency = dependency.next;
+  }
+  return false;
+}
+
 function isShowingFallback(fiber: Fiber): boolean {
   return fiber.tag === SuspenseComponent && fiber.memoizedState !== null;
 }
@@ -1197,7 +1234,8 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
   const mounts: Map<string | number, Fiber> = new Map();
   const nodes: Array<Fiber> = [];
   // Up to the boundary.
-  const visited: Set<Fiber | null> = new Set([kept.firstChild.return]);
+  const top = kept.firstChild.return;
+  const visited: Set<Fiber | null> = new Set([top]);
   let child: Fiber | null = kept.firstChild;
   while (child !== null) {
     if ((child.mode & NotStartedMode) === NoMode) {
@@ -1228,7 +1266,7 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
     if (
       hasNewData ||
       (node.mode & NotStartedMode) !== NoMode ||
-      hasDifferentContext(node) ||
+      hasDifferentContextInTree(node, top) ||
       readsChangedStore(node) ||
       // It handled an error, which may be gone now.
       (node.tag === ClassComponent && (node.flags & DidCapture) !== NoFlags) ||
@@ -1719,7 +1757,11 @@ export function getResumedWorkStatus(
     renderedAt.set(workInProgress, lastChange);
     return RenderFromCurrent;
   }
-  if (isNotStarted || changes.self > since) {
+  if (
+    isNotStarted ||
+    changes.self > since ||
+    isMountOutdated(workInProgress, since)
+  ) {
     if (!isNotStarted) {
       collectChildrenToReuse(workInProgress);
     }
