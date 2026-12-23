@@ -4134,7 +4134,19 @@ export function getFirstHydratableChildWithinActivityInstance(
 export function getFirstHydratableChildWithinSuspenseInstance(
   parentInstance: SuspenseInstance,
 ): null | HydratableInstance {
-  return getNextHydratable(parentInstance.nextSibling);
+  return getNextHydratable(
+    (getServerErrorTemplate(parentInstance) || parentInstance).nextSibling,
+  );
+}
+
+// Before a fallback that stays, the server puts an element with what went wrong.
+function getServerErrorTemplate(instance: SuspenseInstance): null | Element {
+  const node: any = instance.nextSibling;
+  return isSuspenseInstanceFallback(instance) &&
+    node !== null &&
+    node.nodeName === 'TEMPLATE'
+    ? node
+    : null;
 }
 
 // If it were possible to have more than one scope singleton in a DOM tree
@@ -4363,6 +4375,10 @@ export function commitHydratedActivityInstance(
 export function commitHydratedSuspenseInstance(
   suspenseInstance: SuspenseInstance,
 ): void {
+  const template = getServerErrorTemplate(suspenseInstance);
+  if (template !== null) {
+    template.remove();
+  }
   // The comment stays in the page, but isn't a dehydrated boundary anymore. If it
   // still looked like one, events after it would wait for it.
   detachDeletedInstance(suspenseInstance as any);

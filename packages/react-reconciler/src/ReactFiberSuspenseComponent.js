@@ -71,6 +71,19 @@ export type SuspenseListRenderState = {
 
 export type RetryQueue = Set<Wakeable>;
 
+// Whether a boundary is about to hydrate the fallback of the server, because its content
+// has to wait on the client too. It has both children then, like when it shows a fallback.
+export function isHydratingFallback(boundary: Fiber): boolean {
+  const state: SuspenseState | null = boundary.memoizedState;
+  const child = boundary.child;
+  return (
+    state !== null &&
+    state.dehydrated !== null &&
+    child !== null &&
+    child.sibling !== null
+  );
+}
+
 export function findFirstSuspended(row: Fiber): null | Fiber {
   let node = row;
   // $FlowFixMe[invalid-compare]

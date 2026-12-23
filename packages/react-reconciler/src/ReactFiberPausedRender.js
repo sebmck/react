@@ -15,6 +15,7 @@ import type {Lane, Lanes} from './ReactFiberLane';
 import type {RetryQueue} from './ReactFiberSuspenseComponent';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 
+import {forgetRecoverableErrors} from './ReactFiberWorkLoop';
 import {
   enableOptimisticKey,
   enableProfilerTimer,
@@ -702,13 +703,21 @@ export function pauseRender(
   );
   boundariesToRestart.forEach(boundary => {
     const permanent = boundary.alternate;
-    if (
-      permanent !== null &&
-      isDehydrated(permanent) &&
-      boundary.memoizedState === null
-    ) {
-      paused.hydratedBoundaries.add(permanent);
-      return;
+    if (permanent !== null && isDehydrated(permanent)) {
+      const state = boundary.memoizedState;
+      // Whether it hydrated its fallback, and didn't give up on the HTML.
+      const didHydrateFallback =
+        state !== null &&
+        state.dehydrated === null &&
+        boundary.deletions === null;
+      if (didHydrateFallback) {
+        // When its content suspended, it still wanted to replace the HTML.
+        deletions.delete(boundary);
+      }
+      if (state === null || didHydrateFallback) {
+        paused.hydratedBoundaries.add(permanent);
+        return;
+      }
     }
     boundary.mode |= NotStartedMode;
     markParentsIncomplete(boundary, visited);
@@ -974,7 +983,11 @@ export function markDehydratedBoundary(
   boundariesToRestart.add(workInProgress);
   hydratedBoundaries.delete(current);
   // It may not go wrong again.
-  current.memoizedState.hydrationErrors = null;
+  const {hydrationErrors} = current.memoizedState;
+  if (hydrationErrors) {
+    forgetRecoverableErrors(hydrationErrors);
+    current.memoizedState.hydrationErrors = null;
+  }
 }
 
 function didHydrateBefore(resumed: PausedRender, boundary: Fiber): boolean {

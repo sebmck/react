@@ -1,0 +1,443 @@
+diff --git a/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js b/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
+index 7b4da44..cd5fe7f 100644
+--- a/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
++++ b/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
+@@ -4492,7 +4492,18 @@ export function getFirstHydratableChildWithinActivityInstance(
+ export function getFirstHydratableChildWithinSuspenseInstance(
+   parentInstance: SuspenseInstance,
+ ): null | HydratableInstance {
+-  return getNextHydratable(parentInstance.nextSibling);
++  return getNextHydratable(
++    (getServerErrorTemplate(parentInstance) || parentInstance).nextSibling,
++  );
++}
++
++function getServerErrorTemplate(instance: SuspenseInstance): null | Element {
++  const node: any = instance.nextSibling;
++  return isSuspenseInstanceFallback(instance) &&
++    node !== null &&
++    node.nodeName === 'TEMPLATE'
++    ? node
++    : null;
+ }
+ 
+ // If it were possible to have more than one scope singleton in a DOM tree
+@@ -4746,6 +4757,10 @@ export function commitHydratedActivityInstance(
+ export function commitHydratedSuspenseInstance(
+   suspenseInstance: SuspenseInstance,
+ ): void {
++  const template = getServerErrorTemplate(suspenseInstance);
++  if (template !== null) {
++    template.remove();
++  }
+   // Retry if any event replaying was blocked on this.
+   retryIfBlockedOn(suspenseInstance);
+ }
+diff --git a/packages/react-reconciler/src/ReactFiberBeginWork.js b/packages/react-reconciler/src/ReactFiberBeginWork.js
+index 190d80d..6e29118 100644
+--- a/packages/react-reconciler/src/ReactFiberBeginWork.js
++++ b/packages/react-reconciler/src/ReactFiberBeginWork.js
+@@ -204,7 +204,10 @@ import {
+   reuseHiddenContextOnStack,
+   isCurrentTreeHidden,
+ } from './ReactFiberHiddenContext';
+-import {findFirstSuspended} from './ReactFiberSuspenseComponent';
++import {
++  findFirstSuspended,
++  isHydratingFallback,
++} from './ReactFiberSuspenseComponent';
+ import {
+   pushProvider,
+   lazilyPropagateParentContextChanges,
+@@ -243,6 +246,7 @@ import {
+   claimNextHydratableActivityInstance,
+   claimNextHydratableSuspenseInstance,
+   warnIfHydrating,
++  forgetHydrationErrors,
+   queueHydrationError,
+ } from './ReactFiberHydrationContext';
+ import {
+@@ -261,6 +265,7 @@ import {
+   isFunctionClassComponent,
+ } from './ReactFiber';
+ import {
++  forgetRecoverableErrors,
+   scheduleUpdateOnFiber,
+   renderDidSuspendDelayIfPossible,
+   markSkippedUpdateLanes,
+@@ -1084,6 +1089,7 @@ function updateDehydratedActivityComponent(
+   activityState: ActivityState,
+   renderLanes: Lanes,
+ ): null | Fiber {
++  forgetRecoverableErrors(current);
+   // We'll handle suspending since if something suspends we can just leave
+   // it dehydrated. We push early and then pop if we enter non-dehydrated attempts.
+   pushDehydratedActivitySuspenseHandler(workInProgress);
+@@ -2849,6 +2855,44 @@ function mountDehydratedSuspenseComponent(
+   return null;
+ }
+ 
++function queueServerError(suspenseInstance: SuspenseInstance): void {
++  forgetHydrationErrors();
++  let digest: ?string;
++  let message;
++  let stack = null;
++  let componentStack = null;
++  if (__DEV__) {
++    ({digest, message, stack, componentStack} =
++      getSuspenseInstanceFallbackErrorDetails(suspenseInstance));
++  } else {
++    ({digest} = getSuspenseInstanceFallbackErrorDetails(suspenseInstance));
++  }
++
++  // This is unreachable in renderers that do not support hydration.
++  // $FlowFixMe[invalid-compare]
++  if (digest !== REACT_RECOVERABLE_DIGEST) {
++    let error: Error;
++    if (__DEV__ && message) {
++      // eslint-disable-next-line react-internal/prod-error-codes
++      error = new Error(message);
++    } else {
++      error = new Error(
++        'The server could not finish this Suspense boundary, likely ' +
++          'due to an error during server rendering. ' +
++          'Switched to client rendering.',
++      );
++    }
++    // Replace the stack with the server stack
++    error.stack = (__DEV__ && stack) || '';
++    (error as any).digest = digest;
++    const capturedValue = createCapturedValueFromError(
++      error,
++      componentStack === undefined ? null : componentStack,
++    );
++    queueHydrationError(capturedValue);
++  }
++}
++
+ function updateDehydratedSuspenseComponent(
+   current: Fiber,
+   workInProgress: Fiber,
+@@ -2859,6 +2903,7 @@ function updateDehydratedSuspenseComponent(
+   suspenseState: SuspenseState,
+   renderLanes: Lanes,
+ ): null | Fiber {
++  forgetRecoverableErrors(current);
+   if (!didSuspend) {
+     // This is the first render pass. Attempt to hydrate.
+     pushPrimaryTreeSuspenseHandler(workInProgress);
+@@ -2878,39 +2923,13 @@ function updateDehydratedSuspenseComponent(
+       // This boundary is in a permanent fallback state. In this case, we'll never
+       // get an update and we'll never be able to hydrate the final content. Let's just try the
+       // client side render instead.
+-      let digest: ?string;
+-      let message;
+-      let stack = null;
+-      let componentStack = null;
+-      if (__DEV__) {
+-        ({digest, message, stack, componentStack} =
+-          getSuspenseInstanceFallbackErrorDetails(suspenseInstance));
+-      } else {
+-        ({digest} = getSuspenseInstanceFallbackErrorDetails(suspenseInstance));
+-      }
+-
+-      // This is unreachable in renderers that do not support hydration.
+-      // $FlowFixMe[invalid-compare]
+-      if (digest !== REACT_RECOVERABLE_DIGEST) {
+-        let error: Error;
+-        if (__DEV__ && message) {
+-          // eslint-disable-next-line react-internal/prod-error-codes
+-          error = new Error(message);
+-        } else {
+-          error = new Error(
+-            'The server could not finish this Suspense boundary, likely ' +
+-              'due to an error during server rendering. ' +
+-              'Switched to client rendering.',
+-          );
+-        }
+-        // Replace the stack with the server stack
+-        error.stack = (__DEV__ && stack) || '';
+-        (error as any).digest = digest;
+-        const capturedValue = createCapturedValueFromError(
+-          error,
+-          componentStack === undefined ? null : componentStack,
++      queueServerError(suspenseInstance);
++      if (!didReceiveUpdate) {
++        lazilyPropagateParentContextChanges(
++          current,
++          workInProgress,
++          renderLanes,
+         );
+-        queueHydrationError(capturedValue);
+       }
+       return retrySuspenseComponentWithoutHydrating(
+         current,
+@@ -3044,17 +3063,23 @@ function updateDehydratedSuspenseComponent(
+     // This is the second render pass. We already attempted to hydrated, but
+     // something either suspended or errored.
+ 
+-    if (workInProgress.flags & ForceClientRender) {
++    const didError = (workInProgress.flags & ForceClientRender) !== NoFlags;
++    const didTryFallback = isHydratingFallback(workInProgress);
++    workInProgress.flags &= ~ForceClientRender;
++    if (didTryFallback) {
++      forgetHydrationErrors();
++    }
++    if (didError && !didTryFallback) {
+       // Something errored during hydration. Try again without hydrating.
+       // The error should've already been logged in throwException.
+       pushPrimaryTreeSuspenseHandler(workInProgress);
+-      workInProgress.flags &= ~ForceClientRender;
+       return retrySuspenseComponentWithoutHydrating(
+         current,
+         workInProgress,
+         renderLanes,
+       );
+     } else if (
++      !didError &&
+       (workInProgress.memoizedState as null | SuspenseState) !== null
+     ) {
+       // Something suspended and we should still be in dehydrated mode.
+@@ -3071,26 +3096,61 @@ function updateDehydratedSuspenseComponent(
+     } else {
+       // Suspended but we should no longer be in dehydrated mode.
+       // Therefore we now have to render the fallback.
+-      pushFallbackTreeSuspenseHandler(workInProgress);
+-
+       const nextPrimaryChildren = nextProps.children;
+       const nextFallbackChildren = nextProps.fallback;
+-      mountSuspenseFallbackAfterRetryWithoutHydrating(
+-        current,
+-        workInProgress,
+-        nextPrimaryChildren,
+-        nextFallbackChildren,
+-        renderLanes,
+-      );
++      const remainingLanes = didTryFallback
++        ? (workInProgress.child as any).childLanes
++        : getRemainingWorkInPrimaryTree(
++            current,
++            didPrimaryChildrenDefer,
++            renderLanes,
++          );
++      if (
++        !didTryFallback &&
++        isSuspenseInstanceFallback(suspenseInstance) &&
++        !isSuspenseInstancePending(suspenseInstance) &&
++        nextProps === current.memoizedProps &&
++        !includesSomeLane(renderLanes, current.childLanes)
++      ) {
++        // The server's fallback is on the page already. Creating it again would start its
++        // animations over, so it hydrates like other HTML. If that suspends or fails, it's
++        // about this boundary, and we come back here.
++        pushPrimaryTreeSuspenseHandler(workInProgress);
++        reenterHydrationStateFromDehydratedSuspenseInstance(
++          workInProgress,
++          suspenseInstance,
++          suspenseState.treeContext,
++        );
++        // That forgot it.
++        queueServerError(suspenseInstance);
++        // Rendering the content without hydrating wanted to delete the HTML.
++        workInProgress.deletions = null;
++        workInProgress.flags &= ~ChildDeletion;
++        mountSuspenseFallbackChildren(
++          workInProgress,
++          nextPrimaryChildren,
++          nextFallbackChildren,
++          renderLanes,
++        ).flags |= Hydrating | PlacementDEV;
++        workInProgress.memoizedState = suspenseState;
++      } else {
++        pushFallbackTreeSuspenseHandler(workInProgress);
++        if (didTryFallback) {
++          queueServerError(suspenseInstance);
++        }
++        mountSuspenseFallbackAfterRetryWithoutHydrating(
++          current,
++          workInProgress,
++          nextPrimaryChildren,
++          nextFallbackChildren,
++          renderLanes,
++        );
++        workInProgress.memoizedState = SUSPENDED_MARKER;
++      }
+       const primaryChildFragment: Fiber = workInProgress.child as any;
+       primaryChildFragment.memoizedState =
+         mountSuspenseOffscreenState(renderLanes);
+-      primaryChildFragment.childLanes = getRemainingWorkInPrimaryTree(
+-        current,
+-        didPrimaryChildrenDefer,
+-        renderLanes,
+-      );
+-      workInProgress.memoizedState = SUSPENDED_MARKER;
++      primaryChildFragment.childLanes = remainingLanes;
+       return bailoutOffscreenComponent(null, primaryChildFragment);
+     }
+   }
+diff --git a/packages/react-reconciler/src/ReactFiberCommitWork.js b/packages/react-reconciler/src/ReactFiberCommitWork.js
+index 2105b94..151d731 100644
+--- a/packages/react-reconciler/src/ReactFiberCommitWork.js
++++ b/packages/react-reconciler/src/ReactFiberCommitWork.js
+@@ -1902,7 +1902,10 @@ function commitSuspenseHydrationCallbacks(
+     return;
+   }
+   const newState: SuspenseState | null = finishedWork.memoizedState;
+-  if (newState === null) {
++  if (
++    newState === null ||
++    (newState.dehydrated === null && finishedWork.deletions === null)
++  ) {
+     const current = finishedWork.alternate;
+     if (current !== null) {
+       const prevState: SuspenseState | null = current.memoizedState;
+diff --git a/packages/react-reconciler/src/ReactFiberCompleteWork.js b/packages/react-reconciler/src/ReactFiberCompleteWork.js
+index df77572..b0f0b48 100644
+--- a/packages/react-reconciler/src/ReactFiberCompleteWork.js
++++ b/packages/react-reconciler/src/ReactFiberCompleteWork.js
+@@ -140,7 +140,10 @@ import {
+ } from './ReactFiberSuspenseContext';
+ import {isCurrentTreeHidden, popHiddenContext} from './ReactFiberHiddenContext';
+ import {getLaneStorageOfPosition} from './ReactFiberLaneStorage';
+-import {findFirstSuspended} from './ReactFiberSuspenseComponent';
++import {
++  findFirstSuspended,
++  isHydratingFallback,
++} from './ReactFiberSuspenseComponent';
+ import {
+   isContextProvider as isLegacyContextProvider,
+   popContext as popLegacyContext,
+@@ -167,6 +170,7 @@ import {
+   trackSuspenseBoundaryRetry,
+ } from './ReactFiberWorkLoop';
+ import {
++  NoLane,
+   OffscreenLane,
+   SomeRetryLane,
+   NoLanes,
+@@ -1015,10 +1019,9 @@ function completeDehydratedActivityBoundary(
+     // attempt. If so, add them to a queue so we can log them in the
+     // commit phase. We also add them to prev state so we can get to them
+     // from the Suspense Boundary.
+-    const hydrationErrors = upgradeHydrationErrorsToRecoverable();
+     if (current !== null && current.memoizedState !== null) {
+       const prevState: ActivityState = current.memoizedState;
+-      prevState.hydrationErrors = hydrationErrors;
++      prevState.hydrationErrors = upgradeHydrationErrorsToRecoverable();
+     }
+     // Fall through to normal Offscreen path
+     return true;
+@@ -1065,6 +1068,21 @@ function completeDehydratedSuspenseBoundary(
+       // We might have reentered this boundary to hydrate it. If so, we need to reset the hydration
+       // state since we're now exiting out of it. popHydrationState doesn't do that for us.
+       resetHydrationState();
++      if (isHydratingFallback(workInProgress)) {
++        workInProgress.memoizedState = {
++          ...nextState,
++          dehydrated: null,
++          treeContext: null,
++          hydrationErrors: null,
++          laneStorage: null,
++          // That was for hydrating.
++          retryLane: NoLane,
++        };
++        current.memoizedState.hydrationErrors =
++          upgradeHydrationErrorsToRecoverable();
++        workInProgress.flags |= Update;
++        return true;
++      }
+       if ((workInProgress.flags & DidCapture) === NoFlags) {
+         // This boundary did not suspend so it's now hydrated and unsuspended.
+         nextState = workInProgress.memoizedState = null;
+@@ -1098,10 +1116,9 @@ function completeDehydratedSuspenseBoundary(
+     // attempt. If so, add them to a queue so we can log them in the
+     // commit phase. We also add them to prev state so we can get to them
+     // from the Suspense Boundary.
+-    const hydrationErrors = upgradeHydrationErrorsToRecoverable();
+     if (current !== null && current.memoizedState !== null) {
+       const prevState: SuspenseState = current.memoizedState;
+-      prevState.hydrationErrors = hydrationErrors;
++      prevState.hydrationErrors = upgradeHydrationErrorsToRecoverable();
+     }
+     // Fall through to normal Suspense path
+     return true;
+@@ -1192,7 +1209,9 @@ function completeWork(
+               // If this was a forced client render, there may have been
+               // recoverable errors during first hydration attempt. If so, add
+               // them to a queue so we can log them in the commit phase.
+-              upgradeHydrationErrorsToRecoverable();
++              if (prevState.isDehydrated) {
++                upgradeHydrationErrorsToRecoverable();
++              }
+             }
+           }
+         }
+diff --git a/packages/react-reconciler/src/ReactFiberHydrationContext.js b/packages/react-reconciler/src/ReactFiberHydrationContext.js
+index 57acebb..9e7b10d 100644
+--- a/packages/react-reconciler/src/ReactFiberHydrationContext.js
++++ b/packages/react-reconciler/src/ReactFiberHydrationContext.js
+@@ -927,6 +927,11 @@ function getIsHydrating(): boolean {
+   return isHydrating;
+ }
+ 
++export function forgetHydrationErrors(): void {
++  hydrationErrors = null;
++  hydrationDiffRootDEV = null;
++}
++
+ export function queueHydrationError(error: CapturedValue<mixed>): void {
+   if (hydrationErrors === null) {
+     hydrationErrors = [error];
+diff --git a/packages/react-reconciler/src/ReactFiberSuspenseComponent.js b/packages/react-reconciler/src/ReactFiberSuspenseComponent.js
+index 99094fa..d36e5ec 100644
+--- a/packages/react-reconciler/src/ReactFiberSuspenseComponent.js
++++ b/packages/react-reconciler/src/ReactFiberSuspenseComponent.js
+@@ -64,6 +64,17 @@ export type SuspenseListRenderState = {
+ 
+ export type RetryQueue = Set<Wakeable>;
+ 
++export function isHydratingFallback(boundary: Fiber): boolean {
++  const state: SuspenseState | null = boundary.memoizedState;
++  const child = boundary.child;
++  return (
++    state !== null &&
++    state.dehydrated !== null &&
++    child !== null &&
++    child.sibling !== null
++  );
++}
++
+ export function findFirstSuspended(row: Fiber): null | Fiber {
+   let node = row;
+   // $FlowFixMe[invalid-compare]
+diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+index 2e042f3..87dfed8 100644
+--- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
++++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+@@ -1418,7 +1418,7 @@ function recoverFromConcurrentError(
+ 
+ export function queueRecoverableErrors(errors: Array<CapturedValue<mixed>>) {
+   if (workInProgressRootRecoverableErrors === null) {
+-    workInProgressRootRecoverableErrors = errors;
++    workInProgressRootRecoverableErrors = errors.slice();
+   } else {
+     // $FlowFixMe[method-unbinding]
+     workInProgressRootRecoverableErrors.push.apply(
+@@ -1428,6 +1428,17 @@ export function queueRecoverableErrors(errors: Array<CapturedValue<mixed>>) {
+   }
+ }
+ 
++export function forgetRecoverableErrors(boundary: Fiber): void {
++  const {hydrationErrors} = boundary.memoizedState;
++  if (hydrationErrors && workInProgressRootRecoverableErrors !== null) {
++    const others = workInProgressRootRecoverableErrors.filter(
++      error => !hydrationErrors.includes(error),
++    );
++    workInProgressRootRecoverableErrors = others.length > 0 ? others : null;
++  }
++  boundary.memoizedState.hydrationErrors = null;
++}
++
+ function finishConcurrentRender(
+   root: FiberRoot,
+   exitStatus: RootExitStatus,

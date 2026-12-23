@@ -1441,6 +1441,18 @@ export function queueRecoverableErrors(errors: Array<CapturedValue<mixed>>) {
   }
 }
 
+// Called when a boundary begins again that had queued these in this render.
+export function forgetRecoverableErrors(
+  errors: Array<CapturedValue<mixed>>,
+): void {
+  if (workInProgressRootRecoverableErrors !== null) {
+    const others = workInProgressRootRecoverableErrors.filter(
+      error => !errors.includes(error),
+    );
+    workInProgressRootRecoverableErrors = others.length > 0 ? others : null;
+  }
+}
+
 function finishConcurrentRender(
   root: FiberRoot,
   exitStatus: RootExitStatus,

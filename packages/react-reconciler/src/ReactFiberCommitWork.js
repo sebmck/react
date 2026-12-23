@@ -1434,7 +1434,14 @@ function commitDeletionEffectsOnFiber(
 // Something hydrated, or was replaced by what rendered on the client. So its events can go on.
 export function commitHydrationCallbacks(finishedWork: Fiber) {
   const current = finishedWork.alternate;
-  if (finishedWork.memoizedState === null && current !== null) {
+  const newState: ActivityState | SuspenseState | null =
+    finishedWork.memoizedState;
+  if (
+    current !== null &&
+    (newState === null ||
+      // It hydrated its fallback, and didn't delete it.
+      (newState.dehydrated === null && finishedWork.deletions === null))
+  ) {
     const prevState: ActivityState | SuspenseState | null =
       current.memoizedState;
     if (prevState !== null && prevState.dehydrated !== null) {
