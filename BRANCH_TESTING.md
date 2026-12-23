@@ -86,10 +86,10 @@ We built four open source apps with this branch, and ran the tests that they hav
 
 | App | Tests | Full rounds | Fail with both | Only with this branch |
 | --- | --- | --- | --- | --- |
-| Actual, without screenshots | 259 | 1 | 1, but another one in each | 0 |
-| Maputnik | 242 | 3 | 1 | 0 |
+| Actual, once with screenshots | 259 | 2 | 1 | 0 |
+| Maputnik | 242 | 4 | 1 | 0 |
 | Docusaurus, a screenshot of each page | 291 | 4 | 0 | 0 |
-| Gutenberg, the pages of its components | 86 | 3 | 9 | 0 |
+| Gutenberg, the pages of its components | 86 | 4 | 9 | 0 |
 
 A test that failed in a round only with this branch ran again and again with both versions. None of them is a mistake of this branch:
 
@@ -97,7 +97,7 @@ A test that failed in a round only with this branch ran again and again with bot
 - **Maputnik:** a timer in its map closes a popup after a second, sometimes before the test does. That happened in 29 of 100 runs with React today, and in 28 of 100 with this branch. Two others only ran out of time, because the server was busy.
 - **Docusaurus:** a file was preloaded twice in [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e), and 2 tests noticed. That's fixed since [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67).
 - **Gutenberg:** its tests ask for old names of the pages, so we changed those. It has no screenshots to compare with, so React today made them.
-- **Not covered:** Firefox, Safari's engine, and development. We last compared Actual's screenshots shortly before release 24.
+- **Not covered:** Firefox, Safari's engine, and development.
 
 ## Which features are used
 
