@@ -29,6 +29,57 @@ describe('ReactDOMEventListener', () => {
   });
 
   describe('Propagation', () => {
+    it('adds capture above a non-bubbling event on a custom element', async () => {
+      const container = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      const log = [];
+      const render = capture =>
+        act(() =>
+          root.render(
+            <x-field onInvalidCapture={capture}>
+              <input onInvalid={() => log.push('target')} />
+            </x-field>,
+          ),
+        );
+      await render(undefined);
+      const input = container.querySelector('input');
+      input.dispatchEvent(new Event('invalid'));
+      expect(log).toEqual(['target']);
+      log.length = 0;
+      await render(() => log.push('capture'));
+      input.dispatchEvent(new Event('invalid'));
+      expect(log).toEqual(['capture', 'target']);
+      await act(() => root.unmount());
+    });
+
+    it('keeps the order of a capture listener added above a portal', async () => {
+      const root = ReactDOMClient.createRoot(document.createElement('div'));
+      const portal = document.createElement('div');
+      const log = [];
+      function App({capture}) {
+        return (
+          <div onKeyDownCapture={capture}>
+            {ReactDOM.createPortal(
+              <button onKeyDown={() => log.push('bubble')} />,
+              portal,
+            )}
+          </div>
+        );
+      }
+      await act(() => root.render(<App />));
+      portal.addEventListener('keydown', () => log.push('native'), true);
+      const button = portal.firstChild;
+      const press = () =>
+        button.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true}));
+      press();
+      expect(log).toEqual(['native', 'bubble']);
+      log.length = 0;
+      await act(() => root.render(<App capture={() => log.push('capture')} />));
+      press();
+      expect(log).toEqual(['capture', 'native', 'bubble']);
+      await act(() => root.unmount());
+    });
+
     it('should propagate events one level down', async () => {
       const mouseOut = jest.fn();
       const onMouseOut = event => mouseOut(event.currentTarget);

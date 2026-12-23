@@ -10,7 +10,11 @@
 import type {EventPriority} from 'react-reconciler/src/ReactEventPriorities';
 import type {DOMEventName} from './DOMEventNames';
 
-import {allNativeEvents, registerTwoPhaseEvent} from './EventRegistry';
+import {
+  allNativeEvents,
+  registrationNames,
+  registerTwoPhaseEvent,
+} from './EventRegistry';
 import {
   SyntheticEvent,
   SyntheticKeyboardEvent,
@@ -82,6 +86,21 @@ function registerSimpleEvent(
   const captureName = registerTwoPhaseEvent(reactName);
   simpleEvents.set(domEventName, {reactName, captureName, type, EventCtor});
   allNativeEvents.add(domEventName);
+  // The scrollend polyfill tracks these during capture even without a
+  // capture listener. For other events the first capture prop enables
+  // dispatch, through listenToLateEvent.
+  if (
+    !enableScrollEndPolyfill ||
+    (domEventName !== 'scroll' &&
+      domEventName !== 'touchstart' &&
+      domEventName !== 'touchcancel' &&
+      domEventName !== 'touchend' &&
+      domEventName !== 'mousedown' &&
+      domEventName !== 'mouseup' &&
+      domEventName !== 'dragend')
+  ) {
+    registrationNames[captureName] = domEventName;
+  }
 }
 
 function registerLateEvents(

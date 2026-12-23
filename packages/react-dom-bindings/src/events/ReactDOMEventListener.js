@@ -28,7 +28,8 @@ import {
   ActivityComponent,
   SuspenseComponent,
 } from 'react-reconciler/src/ReactWorkTags';
-import {eventPriorities} from './DOMEventProperties';
+import {eventPriorities, simpleEvents} from './DOMEventProperties';
+import {registrationNames} from './EventRegistry';
 import type {EventSystemFlags} from './EventSystemFlags';
 import {IS_CAPTURE_PHASE, IS_NON_DELEGATED} from './EventSystemFlags';
 
@@ -86,6 +87,14 @@ export function setEnabled(enabled: boolean): void {
 // These are the listeners for every event and every root. The browser tells which event
 // it is, and where it was caught.
 export function onCapturedEvent(nativeEvent: AnyNativeEvent): void {
+  // Keep the native listener in its original order, but skip the traversal
+  // until a capture prop is used. Hydration can block an event even then.
+  if (_enabled && eventReplaying === null) {
+    const event = simpleEvents.get(nativeEvent.type as any);
+    if (event !== undefined && registrationNames[event.captureName] !== true) {
+      return;
+    }
+  }
   dispatchEventWithPriority(
     IS_CAPTURE_PHASE,
     nativeEvent.currentTarget as any,
