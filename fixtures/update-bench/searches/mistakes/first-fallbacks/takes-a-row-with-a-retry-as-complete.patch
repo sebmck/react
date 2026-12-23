@@ -1,0 +1,16 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
+index be39986304..06c6ad1cc5 100644
+--- a/packages/react-reconciler/src/ReactFiberPausedRender.js
++++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
+@@ -2199,10 +2199,7 @@ export function getResumedWorkStatus(
+     // What's left in a boundary that hydrated are others, which come after the commit.
+     (didHydrateBefore(resumed, workInProgress) ||
+       didJustHydrate(workInProgress) ||
+-      !includesSomeLane(
+-        workInProgress.lanes | workInProgress.childLanes,
+-        renderLanes,
+-      ))
++      true)
+   ) {
+     return AlreadyComplete;
+   }
