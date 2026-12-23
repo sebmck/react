@@ -69,7 +69,10 @@ const READ_BY_LIBRARIES = [
 // DevTools read these of what a production build gives them. For the other fields that they
 // need, they look into shortFieldNames.json.
 const READ_BY_DEVTOOLS = [
+  'dehydrated',
   'firstContext',
+  'isDehydrated',
+  'isInitial',
   'memoizedValue',
   'passiveEffectDuration',
   'renderId',
