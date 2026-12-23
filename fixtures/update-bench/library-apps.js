@@ -396,4 +396,8 @@ async function main() {
   }
 }
 
-main();
+module.exports = {APPS, bundleApp, getCSS, withApp, runAction};
+
+if (require.main === module) {
+  main();
+}

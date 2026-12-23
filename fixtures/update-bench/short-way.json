@@ -1,0 +1,971 @@
+{
+ "realistic, typing, first 2 times": {
+  "updates": 3,
+  "worked": 1,
+  "gaveUp": 1,
+  "notStarted": 1,
+  "nodes": 2787,
+  "inVain": 892
+ },
+ "realistic, typing, times 7 to 10": {
+  "updates": 4,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 4,
+  "nodes": 5512,
+  "inVain": 1804
+ },
+ "realistic, checkbox in a card, first 2 times": {
+  "updates": 2,
+  "worked": 2,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 116,
+  "inVain": 0
+ },
+ "realistic, checkbox in a card, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 232,
+  "inVain": 0
+ },
+ "realistic, checkbox for all, first 2 times": {
+  "updates": 2,
+  "worked": 0,
+  "gaveUp": 2,
+  "notStarted": 0,
+  "nodes": 4091,
+  "inVain": 1160
+ },
+ "realistic, checkbox for all, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 6116,
+  "inVain": 0
+ },
+ "realistic, theme, first 2 times": {
+  "updates": 2,
+  "worked": 2,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 3394,
+  "inVain": 0
+ },
+ "realistic, theme, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 6788,
+  "inVain": 0
+ },
+ "realistic, open and close a dialog, first 2 times": {
+  "updates": 2,
+  "worked": 2,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 138,
+  "inVain": 0
+ },
+ "realistic, open and close a dialog, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 276,
+  "inVain": 0
+ },
+ "realistic, navigation, first 2 times": {
+  "updates": 3,
+  "worked": 0,
+  "gaveUp": 1,
+  "notStarted": 2,
+  "nodes": 734,
+  "inVain": 392
+ },
+ "realistic, navigation, times 7 to 10": {
+  "updates": 4,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 4,
+  "nodes": 628,
+  "inVain": 40
+ },
+ "react-admin, typing, first 2 times": {
+  "updates": 12,
+  "worked": 7,
+  "gaveUp": 3,
+  "notStarted": 2,
+  "nodes": 29905,
+  "inVain": 3302
+ },
+ "react-admin, typing, times 7 to 10": {
+  "updates": 24,
+  "worked": 12,
+  "gaveUp": 4,
+  "notStarted": 8,
+  "nodes": 50837,
+  "inVain": 5228
+ },
+ "react-admin, typing a letter, first 2 times": {
+  "updates": 8,
+  "worked": 6,
+  "gaveUp": 2,
+  "notStarted": 0,
+  "nodes": 37996,
+  "inVain": 4989
+ },
+ "react-admin, typing a letter, times 7 to 10": {
+  "updates": 16,
+  "worked": 9,
+  "gaveUp": 7,
+  "notStarted": 0,
+  "nodes": 76498,
+  "inVain": 11375
+ },
+ "react-admin, checkbox in a row, first 2 times": {
+  "updates": 2,
+  "worked": 2,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 16348,
+  "inVain": 0
+ },
+ "react-admin, checkbox in a row, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 32696,
+  "inVain": 0
+ },
+ "react-admin, checkbox for all, first 2 times": {
+  "updates": 2,
+  "worked": 2,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 15748,
+  "inVain": 0
+ },
+ "react-admin, checkbox for all, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 31496,
+  "inVain": 0
+ },
+ "react-admin, theme, first 2 times": {
+  "updates": 2,
+  "worked": 1,
+  "gaveUp": 1,
+  "notStarted": 0,
+  "nodes": 25715,
+  "inVain": 8434
+ },
+ "react-admin, theme, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 34992,
+  "inVain": 0
+ },
+ "react-admin, navigation, first 2 times": {
+  "updates": 8,
+  "worked": 2,
+  "gaveUp": 4,
+  "notStarted": 2,
+  "nodes": 19741,
+  "inVain": 1442
+ },
+ "react-admin, navigation, times 7 to 10": {
+  "updates": 16,
+  "worked": 3,
+  "gaveUp": 9,
+  "notStarted": 4,
+  "nodes": 39743,
+  "inVain": 3167
+ },
+ "antd, typing, first 2 times": {
+  "updates": 2,
+  "worked": 2,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 4392,
+  "inVain": 0
+ },
+ "antd, typing, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 8784,
+  "inVain": 0
+ },
+ "antd, checkbox in a row, first 2 times": {
+  "updates": 2,
+  "worked": 2,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 4068,
+  "inVain": 0
+ },
+ "antd, checkbox in a row, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 8136,
+  "inVain": 0
+ },
+ "antd, theme, first 2 times": {
+  "updates": 2,
+  "worked": 2,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 4412,
+  "inVain": 0
+ },
+ "antd, theme, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 8824,
+  "inVain": 0
+ },
+ "antd, navigation, first 2 times": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 2459,
+  "inVain": 0
+ },
+ "antd, navigation, times 7 to 10": {
+  "updates": 8,
+  "worked": 8,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 4918,
+  "inVain": 0
+ },
+ "tldraw, choose a tool, first 2 times": {
+  "updates": 2,
+  "worked": 2,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 1796,
+  "inVain": 0
+ },
+ "tldraw, choose a tool, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 3592,
+  "inVain": 0
+ },
+ "tldraw, select all, first 2 times": {
+  "updates": 5,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 1,
+  "nodes": 2325,
+  "inVain": 0
+ },
+ "tldraw, select all, times 7 to 10": {
+  "updates": 10,
+  "worked": 8,
+  "gaveUp": 0,
+  "notStarted": 2,
+  "nodes": 4600,
+  "inVain": 0
+ },
+ "tldraw, theme, first 2 times": {
+  "updates": 2,
+  "worked": 2,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 2608,
+  "inVain": 0
+ },
+ "tldraw, theme, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 5216,
+  "inVain": 0
+ },
+ "tldraw, move a shape, first 2 times": {
+  "updates": 2,
+  "worked": 2,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 304,
+  "inVain": 0
+ },
+ "tldraw, move a shape, times 7 to 10": {
+  "updates": 4,
+  "worked": 4,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 608,
+  "inVain": 0
+ },
+ "all apps, first 2 times": {
+  "updates": 69,
+  "worked": 47,
+  "gaveUp": 14,
+  "notStarted": 8,
+  "nodes": 179077,
+  "inVain": 20611,
+  "reasons": {
+   "tries": {
+    "without the root | worked": {
+     "times": 47,
+     "nodes": 101171,
+     "entries": 54563,
+     "renders": 42657
+    },
+    "without the root | updateChangedElement:953": {
+     "times": 1,
+     "nodes": 41,
+     "entries": 23,
+     "renders": 10
+    },
+    "child that failed before | compareUnchanged:384": {
+     "times": 939,
+     "nodes": 1878,
+     "entries": 0,
+     "renders": 0
+    },
+    "child | compareNode:703": {
+     "times": 1182,
+     "nodes": 9759,
+     "entries": 7356,
+     "renders": 6127
+    },
+    "child | worked": {
+     "times": 1183,
+     "nodes": 57295,
+     "entries": 32535,
+     "renders": 26041
+    },
+    "child | updateComponent:1084": {
+     "times": 528,
+     "nodes": 6138,
+     "entries": 2962,
+     "renders": 3356
+    },
+    "child | updateChangedElement:953": {
+     "times": 15,
+     "nodes": 157,
+     "entries": 23,
+     "renders": 38
+    },
+    "without the root | compareNode:703": {
+     "times": 9,
+     "nodes": 1325,
+     "entries": 725,
+     "renders": 577
+    },
+    "without the root | updateChildren:1753 < canRemoveDirectly:1585": {
+     "times": 1,
+     "nodes": 158,
+     "entries": 83,
+     "renders": 31
+    },
+    "child | compareUnchanged:389": {
+     "times": 1,
+     "nodes": 26,
+     "entries": 0,
+     "renders": 0
+    },
+    "child | updateChildren:1753 < canRemoveDirectly:1585": {
+     "times": 1,
+     "nodes": 157,
+     "entries": 83,
+     "renders": 30
+    },
+    "child | compareUnchanged:384": {
+     "times": 6,
+     "nodes": 18,
+     "entries": 0,
+     "renders": 0
+    },
+    "child | updateMemo:1150": {
+     "times": 13,
+     "nodes": 14,
+     "entries": 0,
+     "renders": 0
+    },
+    "without the root | updateComponent:1084": {
+     "times": 2,
+     "nodes": 682,
+     "entries": 226,
+     "renders": 262
+    },
+    "child | updateRestOfChildren:1638 < addChild:1612": {
+     "times": 1,
+     "nodes": 5,
+     "entries": 2,
+     "renders": 3
+    },
+    "child | updateChildren:1768 < canRemoveDirectly:1585": {
+     "times": 1,
+     "nodes": 8,
+     "entries": 0,
+     "renders": 3
+    },
+    "without the root | updateChildren:1768 < canRemoveDirectly:1585": {
+     "times": 1,
+     "nodes": 245,
+     "entries": 63,
+     "renders": 68
+    }
+   },
+   "notStarted": {
+    "no update, a render goes on": 113,
+    "marked the last time": 3,
+    "nothing that fits": 1,
+    "effects that are pending": 3,
+    "nobody knows what updated": 1
+   }
+  }
+ },
+ "all apps, times 7 to 10": {
+  "updates": 134,
+  "worked": 92,
+  "gaveUp": 20,
+  "notStarted": 22,
+  "nodes": 330492,
+  "inVain": 21614,
+  "reasons": {
+   "tries": {
+    "child | compareNode:703": {
+     "times": 2442,
+     "nodes": 4592,
+     "entries": 809,
+     "renders": 749
+    },
+    "child that failed before | compareUnchanged:384": {
+     "times": 1817,
+     "nodes": 3634,
+     "entries": 0,
+     "renders": 0
+    },
+    "child | worked": {
+     "times": 1934,
+     "nodes": 104621,
+     "entries": 61473,
+     "renders": 49968
+    },
+    "child | updateChangedElement:953": {
+     "times": 32,
+     "nodes": 432,
+     "entries": 92,
+     "renders": 96
+    },
+    "child | updateComponent:1084": {
+     "times": 935,
+     "nodes": 9697,
+     "entries": 5796,
+     "renders": 6655
+    },
+    "without the root | worked": {
+     "times": 92,
+     "nodes": 204257,
+     "entries": 109423,
+     "renders": 84973
+    },
+    "without the root | compareNode:703": {
+     "times": 15,
+     "nodes": 1540,
+     "entries": 568,
+     "renders": 559
+    },
+    "child | compareUnchanged:384": {
+     "times": 8,
+     "nodes": 24,
+     "entries": 0,
+     "renders": 0
+    },
+    "child | updateMemo:1150": {
+     "times": 48,
+     "nodes": 48,
+     "entries": 0,
+     "renders": 0
+    },
+    "child | updateRestOfChildren:1638 < addChild:1612": {
+     "times": 4,
+     "nodes": 567,
+     "entries": 466,
+     "renders": 394
+    },
+    "without the root | updateComponent:1084": {
+     "times": 3,
+     "nodes": 346,
+     "entries": 79,
+     "renders": 102
+    },
+    "child | updateChildren:1768 < canRemoveDirectly:1585": {
+     "times": 2,
+     "nodes": 244,
+     "entries": 63,
+     "renders": 67
+    },
+    "without the root | updateChildren:1768 < canRemoveDirectly:1585": {
+     "times": 2,
+     "nodes": 490,
+     "entries": 126,
+     "renders": 136
+    }
+   },
+   "notStarted": {
+    "marked the last time": 12,
+    "no update, a render goes on": 219,
+    "effects that are pending": 8,
+    "nobody knows what updated": 2
+   }
+  }
+ },
+ "one element, flushSync, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 4000,
+  "inVain": 0
+ },
+ "the text of one element, flushSync, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 8000,
+  "inVain": 0
+ },
+ "one element in a parent that renders again, flushSync, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 8000,
+  "inVain": 0
+ },
+ "one element, setState, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 4000,
+  "inVain": 0
+ },
+ "one element, startTransition, after 40,000 times": {
+  "updates": 2000,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 2000,
+  "nodes": 2000,
+  "inVain": 0
+ },
+ "an effect sets state, after 40,000 times": {
+  "updates": 4000,
+  "worked": 4000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 8000,
+  "inVain": 0
+ },
+ "an effect of a child sets state, after 40,000 times": {
+  "updates": 4000,
+  "worked": 4000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 12000,
+  "inVain": 0
+ },
+ "one element in an app that renders the whole document, flushSync, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 4000,
+  "inVain": 0
+ },
+ "the app shows another page, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 2000,
+  "inVain": 0
+ },
+ "show other elements, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 2000,
+  "inVain": 0
+ },
+ "swap two of 3 rows, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 10000,
+  "inVain": 0
+ },
+ "swap two of 40 rows, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 84000,
+  "inVain": 0
+ },
+ "move the last of 3 memo rows, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 8000,
+  "inVain": 0
+ },
+ "add or remove a row, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 24000,
+  "inVain": 0
+ },
+ "hide and show a row with Activity, after 40,000 times": {
+  "updates": 2000,
+  "worked": 0,
+  "gaveUp": 2000,
+  "notStarted": 0,
+  "nodes": 10000,
+  "inVain": 10000
+ },
+ "hide and show a row with Activity, and React renders what is hidden, after 40,000 times": {
+  "updates": 3000,
+  "worked": 0,
+  "gaveUp": 2000,
+  "notStarted": 1000,
+  "nodes": 16000,
+  "inVain": 12000
+ },
+ "hide and show a page with 300 elements with Activity, after 500 times": {
+  "updates": 100,
+  "worked": 0,
+  "gaveUp": 100,
+  "notStarted": 0,
+  "nodes": 17150,
+  "inVain": 600
+ },
+ "hide and show the same page with 300 elements with Activity, after 500 times": {
+  "updates": 100,
+  "worked": 0,
+  "gaveUp": 100,
+  "notStarted": 0,
+  "nodes": 500,
+  "inVain": 500
+ },
+ "Suspense shows its fallback, then new data, after 10,000 times": {
+  "updates": 6000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 4000,
+  "nodes": 10000,
+  "inVain": 4000
+ },
+ "a row updates next to a boundary that waits, in one that waits too, after 10,000 times": {
+  "updates": 2000,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 2000,
+  "nodes": 24000,
+  "inVain": 20000
+ },
+ "Suspense, new data arrives later, after 10,000 times": {
+  "updates": 1500,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 1500,
+  "nodes": 4000,
+  "inVain": 4000
+ },
+ "Suspense, 5 new components and their data arrives later, after 10,000 times": {
+  "updates": 1500,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 1500,
+  "nodes": 3500,
+  "inVain": 3500
+ },
+ "Suspense, 40 new components and their data arrives later, after 5,000 times": {
+  "updates": 1500,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 1500,
+  "nodes": 3500,
+  "inVain": 3500
+ },
+ "10 components inside of each other, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 24000,
+  "inVain": 0
+ },
+ "40 components inside of each other, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 84000,
+  "inVain": 0
+ },
+ "40 components inside of each other, with createElement, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 84000,
+  "inVain": 0
+ },
+ "a context changes that none of 100 rows read, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 10000,
+  "inVain": 0
+ },
+ "a row in a portal, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 12000,
+  "inVain": 0
+ },
+ "another option of a select, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 24000,
+  "inVain": 0
+ },
+ "one element next to a deferred value, flushSync, after 40,000 times": {
+  "updates": 2000,
+  "worked": 1,
+  "gaveUp": 1999,
+  "notStarted": 0,
+  "nodes": 12002,
+  "inVain": 5997
+ },
+ "one element, and then a deferred value, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 16000,
+  "inVain": 0
+ },
+ "start a transition with useTransition, after 40,000 times": {
+  "updates": 4000,
+  "worked": 4000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 8000,
+  "inVain": 0
+ },
+ "run a form action with one field, after 6,000 times": {
+  "updates": 2000,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 2000,
+  "nodes": 9000,
+  "inVain": 2000
+ },
+ "4,000 rows with their own comparison, 1 changes, after 500 times": {
+  "updates": 20,
+  "worked": 20,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 80040,
+  "inVain": 0
+ },
+ "remove a root with Suspense and add it again, after 40,000 times": {
+  "updates": 1000,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 1000,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "4,000 rows with their own comparison, all change, after 200 times": {
+  "updates": 10,
+  "worked": 10,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 80010,
+  "inVain": 0
+ },
+ "an error in a transition that was interrupted, after 2,000 times": {
+  "updates": 1750,
+  "worked": 250,
+  "gaveUp": 500,
+  "notStarted": 1000,
+  "nodes": 18250,
+  "inVain": 13750
+ },
+ "open and close a dialog while 100 rows change, after 4,000 times": {
+  "updates": 500,
+  "worked": 500,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 201500,
+  "inVain": 0
+ },
+ "open and close a dialog over 1,000 rows, after 1,000 times": {
+  "updates": 20,
+  "worked": 20,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 80060,
+  "inVain": 0
+ },
+ "two components next to each other, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 10000,
+  "inVain": 0
+ },
+ "two components 60 levels down in different branches, after 40,000 times": {
+  "updates": 2000,
+  "worked": 2000,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 250000,
+  "inVain": 0
+ },
+ "a row updates next to a SuspenseList that waits, in a boundary that waits too, after 10,000 times": {
+  "updates": 2000,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 2000,
+  "nodes": 24000,
+  "inVain": 20000
+ },
+ "scroll in a page with 100 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "change the selection in a page with 100 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "mouse move in a page with 20 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "click in a page with 20 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "key in a page with 20 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "key in the same place of a page with 20 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "click in the same place of a page with 20 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "mouse move in a page with 200 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "click in a page with 200 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "key in a page with 200 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "key in the same place of a page with 200 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ },
+ "click in the same place of a page with 200 rows, after 5,000 times": {
+  "updates": 0,
+  "worked": 0,
+  "gaveUp": 0,
+  "notStarted": 0,
+  "nodes": 0,
+  "inVain": 0
+ }
+}
