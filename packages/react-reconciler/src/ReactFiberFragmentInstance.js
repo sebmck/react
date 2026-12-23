@@ -19,9 +19,19 @@ import {
 } from './ReactWorkTags';
 import {
   supportsSingletons,
+  createFragmentInstance,
   commitNewChildToFragmentInstance,
   deleteChildFromFragmentInstance,
 } from './ReactFiberConfig';
+
+export let hasFragmentInstance: boolean = false;
+
+export function createFragmentInstanceForFiber(
+  fiber: Fiber,
+): FragmentInstanceType {
+  hasFragmentInstance = true;
+  return createFragmentInstance(fiber);
+}
 
 export function commitNewChildToFragmentInstances(
   fiber: Fiber,
@@ -47,6 +57,9 @@ function forEachParentFragmentInstance(
   fiber: Fiber,
   callback: (instance: any, fragmentInstance: FragmentInstanceType) => void,
 ): void {
+  if (!hasFragmentInstance) {
+    return;
+  }
   let parent = fiber.return;
   while (parent !== null) {
     if (isFragmentInstanceParent(parent)) {

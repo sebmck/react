@@ -2287,7 +2287,13 @@ function useInsertionEffect(
   if (__DEV__) {
     checkHookInDEV('useInsertionEffect', deps);
   }
-  pushEffectOfHook(UpdateEffect, NoFlags, HookInsertion, create, deps);
+  pushEffectOfHook(
+    UpdateEffect | LayoutStaticEffect,
+    NoFlags,
+    HookInsertion,
+    create,
+    deps,
+  );
 }
 
 function pushLayoutEffect(
