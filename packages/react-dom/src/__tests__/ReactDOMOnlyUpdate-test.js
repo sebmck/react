@@ -1396,4 +1396,174 @@ describe('ReactDOMOnlyUpdate', () => {
     expect(log).toEqual([]);
     expect(getHTML()).toBe('');
   });
+
+  describe('in a hidden Activity', () => {
+    let setMode;
+    let setVisible;
+    function App({children}) {
+      const [mode, _setMode] = React.useState('hidden');
+      const [visible, _setVisible] = React.useState(0);
+      setMode = _setMode;
+      setVisible = _setVisible;
+      return (
+        <>
+          <b>{visible}</b>
+          <React.Activity mode={mode}>
+            <section>{children}</section>
+          </React.Activity>
+        </>
+      );
+    }
+    const Text = () => <Updated render={state => <i>{state}</i>} />;
+    const getText = () => container.querySelector('i').textContent;
+
+    it('puts off an urgent update without rendering twice', async () => {
+      await mount(<App>{<Text />}</App>);
+      await act(() => {
+        ReactDOM.flushSync(() => setState(1));
+        expect(getText()).toBe('0');
+        expect(log).toEqual([]);
+        ReactDOM.flushSync(() => setState(2));
+        expect(getText()).toBe('0');
+        if (!__DEV__) {
+          expect(commitsOfRoot).toBe(0);
+        }
+      });
+      expect(log).toEqual(['render 2']);
+      expect(getText()).toBe('2');
+      expect(root._internalRoot.pendingLanes).toBe(0);
+    });
+
+    it('puts off updates of two priorities together', async () => {
+      await mount(<App>{<Text />}</App>);
+      await act(() => {
+        setState(state => state + 1);
+        ReactDOM.flushSync(() => setState(state => state * 10));
+        expect(log).toEqual([]);
+        ReactDOM.flushSync(() => setMode('visible'));
+        expect(getText()).toBe('10');
+      });
+      expect(getText()).toBe('10');
+      expect(root._internalRoot.pendingLanes).toBe(0);
+    });
+
+    it('has the update if it is shown before that rendered', async () => {
+      await mount(<App>{<Text />}</App>);
+      await act(() => {
+        ReactDOM.flushSync(() => setState(1));
+        ReactDOM.flushSync(() => setVisible(1));
+        expect(getHTML()).toContain('<b>1</b>');
+        expect(getText()).toBe('0');
+        ReactDOM.flushSync(() => setMode('visible'));
+        expect(getText()).toBe('1');
+        expect(container.querySelector('section').style.display).toBe('');
+      });
+      expect(getText()).toBe('1');
+      expect(root._internalRoot.pendingLanes).toBe(0);
+    });
+
+    it('puts off an update in an Activity inside of another one', async () => {
+      await mount(
+        <App>
+          <React.Activity mode="hidden">
+            <Text />
+          </React.Activity>
+        </App>,
+      );
+      await act(() => ReactDOM.flushSync(() => setState(1)));
+      expect(getText()).toBe('1');
+      await act(() => {
+        ReactDOM.flushSync(() => setState(2));
+        // Only the outer one is shown.
+        ReactDOM.flushSync(() => setMode('visible'));
+      });
+      expect(getText()).toBe('2');
+      expect(root._internalRoot.pendingLanes).toBe(0);
+    });
+
+    it('still renders what is behind a fallback right away', async () => {
+      const promise = new Promise(() => {});
+      await mount(
+        <React.Suspense fallback={<u>Loading</u>}>
+          <Updated
+            render={state => <i>{state === 1 ? React.use(promise) : state}</i>}
+          />
+        </React.Suspense>,
+      );
+      await act(() => ReactDOM.flushSync(() => setState(1)));
+      expect(getHTML()).toContain('Loading');
+      await act(() => {
+        ReactDOM.flushSync(() => setState(2));
+        expect(getText()).toBe('2');
+        expect(getHTML()).not.toContain('Loading');
+      });
+      expect(root._internalRoot.pendingLanes).toBe(0);
+    });
+
+    it('renders a visible component that updates together with a hidden one', async () => {
+      await mount(<App>{<Text />}</App>);
+      await act(() => {
+        ReactDOM.flushSync(() => {
+          setVisible(1);
+          setState(1);
+        });
+        expect(getHTML()).toContain('<b>1</b>');
+        expect(getText()).toBe('0');
+      });
+      expect(getText()).toBe('1');
+      expect(root._internalRoot.pendingLanes).toBe(0);
+    });
+
+    it('keeps a transition that waits in the same Activity', async () => {
+      let setSibling;
+      const Sibling = () => {
+        const [value, set] = React.useState(0);
+        setSibling = set;
+        return <u>{value}</u>;
+      };
+      await mount(
+        <App>
+          <Text />
+          <Sibling />
+        </App>,
+      );
+      await act(() => {
+        React.startTransition(() => {
+          setSibling(1);
+          setState(state => state + 10);
+        });
+        ReactDOM.flushSync(() => setState(state => state + 1));
+        expect(getText()).toBe('0');
+        ReactDOM.flushSync(() => setMode('visible'));
+        expect(getText()).toBe('1');
+        expect(container.querySelector('u').textContent).toBe('0');
+      });
+      expect(getText()).toBe('11');
+      expect(container.querySelector('u').textContent).toBe('1');
+      expect(root._internalRoot.pendingLanes).toBe(0);
+    });
+
+    it('has the update if an Activity in a hidden one is shown first', async () => {
+      let setInnerMode;
+      const Inner = () => {
+        const [mode, set] = React.useState('hidden');
+        setInnerMode = set;
+        return (
+          <React.Activity mode={mode}>
+            <Text />
+          </React.Activity>
+        );
+      };
+      await mount(<App>{<Inner />}</App>);
+      await act(() => {
+        ReactDOM.flushSync(() => setState(1));
+        ReactDOM.flushSync(() => setInnerMode('visible'));
+        expect(getText()).toBe('0');
+        ReactDOM.flushSync(() => setMode('visible'));
+        expect(getText()).toBe('1');
+      });
+      expect(getText()).toBe('1');
+      expect(root._internalRoot.pendingLanes).toBe(0);
+    });
+  });
 });

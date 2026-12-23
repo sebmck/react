@@ -207,6 +207,7 @@ import {
   getTransitionTypesOfLanes,
   holdLanes,
   releaseLanes,
+  getLanesWithHiddenUpdates,
   getLanesWithStorage,
   addFiberToLanesMap,
   movePendingFibersToMemoized,
@@ -294,6 +295,7 @@ import {
   enqueueConcurrentRenderForLane,
   finishQueueingConcurrentUpdates,
   getOnlyUpdatedFiber,
+  isHiddenBoundary,
   getConcurrentlyUpdatedLanesForRoot,
 } from './ReactFiberConcurrentUpdates';
 
@@ -2264,6 +2266,68 @@ function mayHaveToAnimateOrWait(root: FiberRoot): boolean {
   );
 }
 
+// What's in a hidden Activity renders later. So if its only update is urgent, a render would
+// find nothing to do except for that. This does the same without one. Returns false if the
+// component isn't hidden.
+function deferHiddenUpdate(
+  root: FiberRoot,
+  fiber: Fiber,
+  lanes: Lanes,
+): boolean {
+  if (
+    // Queueing the update found this out, so that others don't search here.
+    getLanesWithHiddenUpdates(root, lanes) === NoLanes ||
+    includesTransitionLane(lanes) ||
+    // The hidden content remembers which of them it has to wait for.
+    lanesOfRunningActions !== NoLanes ||
+    isDevToolsPresent
+  ) {
+    return false;
+  }
+  let hidden: Fiber | null = null;
+  let node: Fiber = fiber;
+  while (node.return !== null) {
+    node = node.return;
+    if (node.alternate !== null) {
+      return false;
+    }
+    if (node.tag === OffscreenComponent && isHiddenBoundary(node)) {
+      // The outer one decides when all of it renders.
+      hidden = node;
+    }
+  }
+  if (
+    hidden === null ||
+    node !== root.current ||
+    (hidden.return as any).tag !== ActivityComponent ||
+    hidden.memoizedState === null
+  ) {
+    return false;
+  }
+  hidden.memoizedState = {
+    ...hidden.memoizedState,
+    baseLanes: mergeLanes(hidden.memoizedState.baseLanes, lanes),
+  };
+  hidden.lanes = OffscreenLane;
+  node = hidden;
+  while (true) {
+    node.childLanes = removeLanes(node.childLanes, lanes) | OffscreenLane;
+    if (node.return === null) {
+      break;
+    }
+    node = node.return;
+  }
+  root.callbackNode = null;
+  root.callbackPriority = NoLane;
+  markOnlyLanesFinished(
+    root,
+    lanes,
+    node.lanes | node.childLanes | getConcurrentlyUpdatedLanesForRoot(root),
+  );
+  ensureRootIsScheduled(root);
+  return true;
+}
+
 // This is a function of its own, so that V8 doesn't compile it to mount or unmount a root.
 function performUpdateOfComponent(
   root: FiberRoot,
@@ -2274,6 +2338,9 @@ function performUpdateOfComponent(
   const current = root.current;
   const isTransition = includesTransitionLane(lanes);
   finishQueueingConcurrentUpdates(root);
+  if (deferHiddenUpdate(root, fiber, lanes)) {
+    return true;
+  }
   if (__DEV__) {
     resetOwnerStackLimit();
     ReactStrictModeWarnings.discardPendingWarnings();
