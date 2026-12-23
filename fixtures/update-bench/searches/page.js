@@ -406,12 +406,19 @@ function createPage(version, options) {
       const root = fiber.stateNode;
       if (!failuresLeft.has(root)) {
         const {containerInfo} = root;
+        let hasThrown = false;
         Object.defineProperty(root, 'containerInfo', {
           get() {
+            if (hasThrown) {
+              // React cleans up after the commit that failed.
+              hasThrown = false;
+              return containerInfo;
+            }
             const left = failuresLeft.get(root);
             // The first thing that a commit asks for. Renders do too.
             if (left > 0 && /commitBeforeMutation/.test(new Error().stack)) {
               failuresLeft.set(root, left - 1);
+              hasThrown = true;
               throw new Error(FAILED_COMMIT);
             }
             return containerInfo;

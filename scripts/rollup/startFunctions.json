@@ -208,6 +208,13 @@
       "commitDirectPassiveMountEffects",
       "commitDirectPassiveUnmountEffects"
     ],
+    "commitOnlyPhases": [
+      "commitDirectEffectEvents",
+      "commitDirectLayoutEffects",
+      "commitOnlyMutations",
+      "prepareForCommit",
+      "resetAfterCommit"
+    ],
     "commitPassiveMountEffectsOfUpdate": [
       "commitHookPassiveMountEffects"
     ],
@@ -236,6 +243,10 @@
       "isCustomElement",
       "updateFiberProps",
       "updateProperties"
+    ],
+    "commitWithPriority": [
+      "getCurrentUpdatePriority",
+      "setCurrentUpdatePriority"
     ],
     "compareNode": [
       "updateByTag"
@@ -534,9 +545,6 @@
     "getOnlyLanes": [
       "getHighestPriorityLane"
     ],
-    "getOnlyUpdatedFiber": [
-      "isStillWaiting"
-    ],
     "getParentFragmentInstances": [
       "forEachParentFragmentInstance"
     ],
@@ -685,8 +693,8 @@
       "dispatchEventWithPriority"
     ],
     "performOnlyUpdate": [
+      "finishQueueingConcurrentUpdates",
       "getOnlyLanes",
-      "getOnlyUpdatedFiber",
       "includesSomeLane",
       "includesTransitionLane",
       "mayHaveToAnimateOrWait",
@@ -695,37 +703,27 @@
     ],
     "performUpdateOfComponent": [
       "cleanUpIndicatorIfDone",
-      "commitDirectEffectEvents",
-      "commitDirectLayoutEffects",
-      "commitOnlyMutations",
+      "commitWithPriority",
       "compareOnlyComponent",
       "countNestedUpdates",
       "detachRemovedTrees",
       "ensureRootIsUnscheduled",
       "finishOnlyUpdate",
-      "finishQueueingConcurrentUpdates",
       "flushPassiveEffects",
       "flushSyncWorkOnAllRoots",
-      "forgetRenderedComponent",
       "getConcurrentlyUpdatedLanesForRoot",
-      "getCurrentUpdatePriority",
       "getLanesWithHiddenUpdates",
       "includesSyncLane",
       "includesTransitionLane",
       "markOnlyLanesFinished",
-      "popAsyncDispatcher",
-      "popDispatcher",
-      "prepareForCommit",
       "pushAsyncDispatcher",
       "pushDispatcher",
       "releaseComparedFibers",
-      "resetAfterCommit",
-      "resetContextDependencies",
       "resetHydrationState",
       "resetRenderTimer",
       "setCanAnimateCommit",
-      "setCurrentUpdatePriority",
       "startOnlyUpdate",
+      "stopRendering",
       "takeOnlyUpdates"
     ],
     "performWorkOnRootViaSchedulerTask": [
@@ -926,6 +924,12 @@
       "forgetAttempt",
       "forgetComparisons"
     ],
+    "stopRendering": [
+      "forgetRenderedComponent",
+      "popAsyncDispatcher",
+      "popDispatcher",
+      "resetContextDependencies"
+    ],
     "unwrapTopLevelFragment": [
       "isFragmentType"
     ],
@@ -1065,12 +1069,12 @@
     "ensureRootIsScheduled",
     "flushSyncWork$1",
     "forgetChildrenWithWork",
-    "forgetComparisons",
     "forgetKeptEarlyRenders",
     "getAttributeAlias",
     "getCurrentFiber",
     "hasChildToReuse",
     "isArray",
+    "isStillWaiting",
     "markRootUpdated",
     "markRootUpdated$1",
     "needsFiberForEffects",
@@ -1080,7 +1084,6 @@
     "releaseComparedFibers",
     "releaseLanes",
     "resetHydrationState",
-    "resolveUpdatePriority",
     "setEarlyRender",
     "shouldPauseComparing",
     "shouldPauseRender",

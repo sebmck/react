@@ -11,6 +11,7 @@ import {REACT_STRICT_MODE_TYPE} from 'shared/ReactSymbols';
 
 import type {Wakeable, GestureOptionsRequired} from 'shared/ReactTypes';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
+import type {Flags} from './ReactFiberFlags';
 import type {Lanes, Lane} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {
@@ -1970,6 +1971,32 @@ export function getExecutionContext(): ExecutionContext {
   return executionContext;
 }
 
+// Runs a phase of a commit. What updates in there gets the highest priority, and isn't part of a
+// transition. Mounting runs them too, so V8 has compiled this when something updates. It takes
+// their arguments, so that a commit doesn't have to create functions.
+/** @noinline */
+function commitWithPriority<R>(
+  phase: (a: any, b: any, c: any, d: any) => R,
+  a: any,
+  b: any,
+  c?: any,
+  d?: any,
+): R {
+  const prevTransition = ReactSharedInternals.T;
+  const previousPriority = getCurrentUpdatePriority();
+  const prevExecutionContext = executionContext;
+  ReactSharedInternals.T = null;
+  setCurrentUpdatePriority(DiscreteEventPriority);
+  executionContext |= CommitContext;
+  try {
+    return phase(a, b, c, d);
+  } finally {
+    executionContext = prevExecutionContext;
+    setCurrentUpdatePriority(previousPriority);
+    ReactSharedInternals.T = prevTransition;
+  }
+}
+
 export function deferredUpdates<A>(fn: () => A): A {
   const prevTransition = ReactSharedInternals.T;
   const previousPriority = getCurrentUpdatePriority();
@@ -2395,6 +2422,33 @@ function deferHiddenUpdate(
   return true;
 }
 
+function commitOnlyPhases(
+  root: FiberRoot,
+  updates: ListedUpdate,
+  flags: Flags,
+  lanes: Lanes,
+): Array<CapturedValue<mixed>> | null {
+  let recoverableErrors = null;
+  const hasLayoutEffects = (flags & Callback) !== NoFlags;
+  prepareForCommit(root.containerInfo);
+  try {
+    if (hasLayoutEffects) {
+      commitDirectEffectEvents(updates);
+    }
+    commitOnlyMutations(root, updates, flags, lanes);
+  } finally {
+    resetAfterCommit(root.containerInfo);
+  }
+  // Layout effects can read the texts that this puts right.
+  if (repairPage !== null) {
+    recoverableErrors = repairPage(null);
+  }
+  if (hasLayoutEffects) {
+    commitDirectLayoutEffects(root, lanes, updates, Infinity);
+  }
+  return recoverableErrors;
+}
+
 // This is a function of its own, so that V8 doesn't compile it to mount or unmount a root.
 /** @noinline */
 function performUpdateOfComponent(
@@ -2479,41 +2533,19 @@ function performUpdateOfComponent(
   ) {
     schedulePassiveEffects();
   }
-  const previousTransition = ReactSharedInternals.T;
-  const previousPriority = getCurrentUpdatePriority();
-  ReactSharedInternals.T = null;
-  setCurrentUpdatePriority(DiscreteEventPriority);
   if (__DEV__) {
     flushRenderPhaseStrictModeWarningsInDEV();
     if (hasPotentialUseWarnings()) {
       clearUseWarningsOfRoot(root);
     }
   }
-  executionContext = CommitContext;
-  let recoverableErrors = null;
-  try {
-    const hasLayoutEffects = (flags & Callback) !== NoFlags;
-    prepareForCommit(root.containerInfo);
-    try {
-      if (hasLayoutEffects) {
-        commitDirectEffectEvents(updates);
-      }
-      commitOnlyMutations(root, updates, flags, lanes);
-    } finally {
-      resetAfterCommit(root.containerInfo);
-    }
-    // Layout effects can read the texts that this puts right.
-    if (repairPage !== null) {
-      recoverableErrors = repairPage(null);
-    }
-    if (hasLayoutEffects) {
-      commitDirectLayoutEffects(root, lanes, updates, Infinity);
-    }
-  } finally {
-    executionContext = NoContext;
-    setCurrentUpdatePriority(previousPriority);
-    ReactSharedInternals.T = previousTransition;
-  }
+  const recoverableErrors = commitWithPriority(
+    commitOnlyPhases,
+    root,
+    updates,
+    flags,
+    lanes,
+  );
   finishOnlyUpdate();
   releaseComparedFibers();
   if (!hasPassiveEffects && (flags & Placement) !== NoFlags) {
@@ -4623,29 +4655,7 @@ function commitRoot(
     (finishedWork.flags & (BeforeMutationMask | MutationMask)) !== NoFlags;
 
   if (subtreeHasBeforeMutationEffects || rootHasBeforeMutationEffect) {
-    const prevTransition = ReactSharedInternals.T;
-    ReactSharedInternals.T = null;
-    const previousPriority = getCurrentUpdatePriority();
-    setCurrentUpdatePriority(DiscreteEventPriority);
-    const prevExecutionContext = executionContext;
-    executionContext |= CommitContext;
-    try {
-      // The first phase a "before mutation" phase. We use this phase to read the
-      // state of the host tree right before we mutate it. This is where
-      // getSnapshotBeforeUpdate is called.
-      commitBeforeMutationEffects(root, finishedWork, lanes);
-    } catch (error) {
-      // This commit never gets to the mutations. Without this, the page would ignore all
-      // events from now on.
-      resetAfterCommit(root.containerInfo);
-      markCommitFailed(root, lanes);
-      throw error;
-    } finally {
-      // Reset the priority to the previous non-sync value.
-      executionContext = prevExecutionContext;
-      setCurrentUpdatePriority(previousPriority);
-      ReactSharedInternals.T = prevTransition;
-    }
+    commitWithPriority(commitBeforeMutationPhase, root, finishedWork, lanes);
   }
 
   if (enableGestureTransition) {
@@ -4780,6 +4790,49 @@ function markCommitFailed(root: FiberRoot, lanes: Lanes): void {
   releaseLanes(lanesHeldByCommit);
 }
 
+function commitBeforeMutationPhase(
+  root: FiberRoot,
+  finishedWork: Fiber,
+  lanes: Lanes,
+): void {
+  try {
+    // The first phase a "before mutation" phase. We use this phase to read the
+    // state of the host tree right before we mutate it. This is where
+    // getSnapshotBeforeUpdate is called.
+    commitBeforeMutationEffects(root, finishedWork, lanes);
+  } catch (error) {
+    // This commit never gets to the mutations. Without this, the page would ignore all
+    // events from now on.
+    resetAfterCommit(root.containerInfo);
+    markCommitFailed(root, lanes);
+    throw error;
+  }
+}
+
+function commitMutationPhase(
+  root: FiberRoot,
+  finishedWork: Fiber,
+  lanes: Lanes,
+  hostReleased: boolean,
+): void {
+  try {
+    if (hostReleased) {
+      // Re-disable events and re-capture the selection since we released them
+      // while waiting for the View Transition to start.
+      prepareForCommit(root.containerInfo);
+    }
+    // The next phase is the mutation phase, where we mutate the host tree.
+    try {
+      commitMutationEffects(root, finishedWork, lanes);
+    } finally {
+      resetAfterCommit(root.containerInfo);
+    }
+  } catch (error) {
+    markCommitFailed(root, lanes);
+    throw error;
+  }
+}
+
 function flushMutationEffects(): void {
   if (pendingEffectsStatus !== PENDING_MUTATION_PHASE) {
     return;
@@ -4796,33 +4849,13 @@ function flushMutationEffects(): void {
   const rootMutationHasEffect = (finishedWork.flags & MutationMask) !== NoFlags;
 
   if (subtreeMutationHasEffects || rootMutationHasEffect) {
-    const prevTransition = ReactSharedInternals.T;
-    ReactSharedInternals.T = null;
-    const previousPriority = getCurrentUpdatePriority();
-    setCurrentUpdatePriority(DiscreteEventPriority);
-    const prevExecutionContext = executionContext;
-    executionContext |= CommitContext;
-    try {
-      if (hostReleased) {
-        // Re-disable events and re-capture the selection since we released them
-        // while waiting for the View Transition to start.
-        prepareForCommit(root.containerInfo);
-      }
-      // The next phase is the mutation phase, where we mutate the host tree.
-      try {
-        commitMutationEffects(root, finishedWork, lanes);
-      } finally {
-        resetAfterCommit(root.containerInfo);
-      }
-    } catch (error) {
-      markCommitFailed(root, lanes);
-      throw error;
-    } finally {
-      // Reset the priority to the previous non-sync value.
-      executionContext = prevExecutionContext;
-      setCurrentUpdatePriority(previousPriority);
-      ReactSharedInternals.T = prevTransition;
-    }
+    commitWithPriority(
+      commitMutationPhase,
+      root,
+      finishedWork,
+      lanes,
+      hostReleased,
+    );
   }
 
   // The work-in-progress tree is now the current tree. This must come after
@@ -4912,28 +4945,15 @@ function flushLayoutEffects(): void {
   const rootHasLayoutEffect = (finishedWork.flags & LayoutMask) !== NoFlags;
 
   if (subtreeHasLayoutEffects || rootHasLayoutEffect) {
-    const prevTransition = ReactSharedInternals.T;
-    ReactSharedInternals.T = null;
-    const previousPriority = getCurrentUpdatePriority();
-    setCurrentUpdatePriority(DiscreteEventPriority);
-    const prevExecutionContext = executionContext;
-    executionContext |= CommitContext;
-    try {
-      // The next phase is the layout phase, where we call effects that read
-      // the host tree after it's been mutated. The idiomatic use case for this is
-      // layout, but class component lifecycles also fire here for legacy reasons.
-      if (enableSchedulingProfiler) {
-        markLayoutEffectsStarted(lanes);
-      }
-      commitLayoutEffects(finishedWork, root, lanes);
-      if (enableSchedulingProfiler) {
-        markLayoutEffectsStopped();
-      }
-    } finally {
-      // Reset the priority to the previous non-sync value.
-      executionContext = prevExecutionContext;
-      setCurrentUpdatePriority(previousPriority);
-      ReactSharedInternals.T = prevTransition;
+    // The next phase is the layout phase, where we call effects that read
+    // the host tree after it's been mutated. The idiomatic use case for this is
+    // layout, but class component lifecycles also fire here for legacy reasons.
+    if (enableSchedulingProfiler) {
+      markLayoutEffectsStarted(lanes);
+    }
+    commitWithPriority(commitLayoutEffects, finishedWork, root, lanes);
+    if (enableSchedulingProfiler) {
+      markLayoutEffectsStopped();
     }
   }
 
@@ -5218,20 +5238,7 @@ function applyGestureOnRoot(
 
   pendingViewTransitionEvents = null;
 
-  const prevTransition = ReactSharedInternals.T;
-  ReactSharedInternals.T = null;
-  const previousPriority = getCurrentUpdatePriority();
-  setCurrentUpdatePriority(DiscreteEventPriority);
-  const prevExecutionContext = executionContext;
-  executionContext |= CommitContext;
-  try {
-    insertDestinationClones(root, finishedWork);
-  } finally {
-    // Reset the priority to the previous non-sync value.
-    executionContext = prevExecutionContext;
-    setCurrentUpdatePriority(previousPriority);
-    ReactSharedInternals.T = prevTransition;
-  }
+  commitWithPriority(insertDestinationClones, root, finishedWork);
   pendingTransitionTypes = finishedGesture.types;
   pendingEffectsStatus = PENDING_GESTURE_MUTATION_PHASE;
 
@@ -5263,20 +5270,7 @@ function flushGestureMutations(): void {
   const root = pendingEffectsRoot;
   const finishedWork = pendingFinishedWork;
 
-  const prevTransition = ReactSharedInternals.T;
-  ReactSharedInternals.T = null;
-  const previousPriority = getCurrentUpdatePriority();
-  setCurrentUpdatePriority(DiscreteEventPriority);
-  const prevExecutionContext = executionContext;
-  executionContext |= CommitContext;
-  try {
-    applyDepartureTransitions(root, finishedWork);
-  } finally {
-    // Reset the priority to the previous non-sync value.
-    executionContext = prevExecutionContext;
-    setCurrentUpdatePriority(previousPriority);
-    ReactSharedInternals.T = prevTransition;
-  }
+  commitWithPriority(applyDepartureTransitions, root, finishedWork);
 
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
     recordCommitEndTime();
@@ -5327,20 +5321,7 @@ function flushGestureAnimations(): void {
 
   pendingViewTransition = null; // The view transition has now fully started.
 
-  const prevTransition = ReactSharedInternals.T;
-  ReactSharedInternals.T = null;
-  const previousPriority = getCurrentUpdatePriority();
-  setCurrentUpdatePriority(DiscreteEventPriority);
-  const prevExecutionContext = executionContext;
-  executionContext |= CommitContext;
-  try {
-    startGestureAnimations(root, finishedWork);
-  } finally {
-    // Reset the priority to the previous non-sync value.
-    executionContext = prevExecutionContext;
-    setCurrentUpdatePriority(previousPriority);
-    ReactSharedInternals.T = prevTransition;
-  }
+  commitWithPriority(startGestureAnimations, root, finishedWork);
 
   // We should now be after the startGestureTransition's .ready call which is late enough
   // to start animating any pseudo-elements. We have also already applied any adjustments
