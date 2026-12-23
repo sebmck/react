@@ -5,8 +5,9 @@
 //
 // - `start` has all of those. Browsers compile them before they're called, see
 //   scripts/rollup/plugins/start-functions-plugin.js.
-// - `updates` has which functions call which others in a small update. The build puts some
-//   of those into each other, see scripts/rollup/plugins/join-functions-plugin.js.
+// - `everyUpdate` has which functions call which others in all of the small updates in
+//   src/update-app.js, and `someUpdates` those that only some of them need. The build puts
+//   functions into each other with that, see scripts/rollup/plugins/join-functions-plugin.js.
 //
 //   node start-functions.js           Writes the list.
 //   node start-functions.js --check   Exits with 1 if more than 5% of the functions that
@@ -73,8 +74,8 @@ function getFunctionsOfReact(build) {
 }
 
 // Runs the steps in a new page, and returns which functions ran, with the parts of each
-// that did. The first steps don't count if they're `ignored`.
-async function getCoverage(browser, script, html, steps, ignored = 0) {
+// that did, for each step.
+async function getCoverage(browser, script, html, steps) {
   const page = await browser.newPage({viewport: {width: 1400, height: 900}});
   await page.setContent(`<body><div id="root">${html}</div></body>`);
   const session = await page.context().newCDPSession(page);
@@ -85,27 +86,28 @@ async function getCoverage(browser, script, html, steps, ignored = 0) {
   });
   await page.addScriptTag({content: script});
   const coverage = [];
-  for (const [i, step] of steps.entries()) {
+  for (const step of steps) {
     await page.evaluate(name => window.start[name](), step);
     // This also starts counting from zero again.
     const {result} = await session.send('Profiler.takePreciseCoverage');
-    if (i >= ignored) {
-      coverage.push(...result.flatMap(({functions}) => functions));
-    }
+    coverage.push(
+      result
+        .flatMap(({functions}) => functions)
+        .filter(({ranges}) => ranges[0].count > 0)
+    );
   }
   await page.close();
-  return coverage.filter(({ranges}) => ranges[0].count > 0);
+  return coverage;
 }
 
-// Which functions called which others. V8 only tells which parts of a function ran.
-function getCalls(script, coverage, functionsOfReact) {
-  const coverageOfFunctions = new Map();
-  for (const {ranges} of coverage) {
-    const {startOffset} = ranges[0];
-    const all = coverageOfFunctions.get(startOffset) ?? [];
-    coverageOfFunctions.set(startOffset, [...all, ranges]);
-  }
-  const calls = new Map();
+// Finds which functions called which others, and in how many of the steps. V8 only tells
+// which parts of a function ran.
+function countCalls(script, coverage, functionsOfReact) {
+  const rangesOfSteps = coverage.map(
+    functions =>
+      new Map(functions.map(({ranges}) => [ranges[0].startOffset, ranges]))
+  );
+  const counts = new Map();
   traverse(parse(script), {
     CallExpression(call) {
       const {callee, start} = call.node;
@@ -117,25 +119,43 @@ function getCalls(script, coverage, functionsOfReact) {
       ) {
         return;
       }
-      const didRun = coverageOfFunctions.get(caller.start)?.some(
-        ranges =>
-          // The last range around it is the smallest one.
-          ranges.findLast(
+      const steps = rangesOfSteps.flatMap((rangesOfFunctions, step) => {
+        // The last range around it is the smallest one.
+        const range = rangesOfFunctions
+          .get(caller.start)
+          ?.findLast(
             ({startOffset, endOffset}) =>
               startOffset <= start && start < endOffset
-          ).count > 0
-      );
-      if (didRun) {
+          );
+        return range === undefined || range.count === 0 ? [] : [step];
+      });
+      if (steps.length > 0) {
         const {name} = caller.id;
-        calls.set(name, (calls.get(name) ?? new Set()).add(callee.name));
+        const calls = counts.get(name) ?? new Map();
+        counts.set(name, calls);
+        calls.set(
+          callee.name,
+          new Set([...(calls.get(callee.name) ?? []), ...steps])
+        );
       }
     },
   });
-  return Object.fromEntries(
-    [...calls]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([name, called]) => [name, [...called].sort()])
-  );
+  return counts;
+}
+
+// The calls with a number of steps that `isIncluded` wants, by the name of the caller.
+function selectCalls(counts, isIncluded) {
+  const selected = {};
+  for (const [name, calls] of [...counts].sort()) {
+    const names = [...calls]
+      .filter(([, steps]) => isIncluded(steps.size))
+      .map(([called]) => called)
+      .sort();
+    if (names.length > 0) {
+      selected[name] = names;
+    }
+  }
+  return selected;
 }
 
 async function createList(build) {
@@ -154,9 +174,10 @@ async function createList(build) {
         ...(await run('', 'openSmall', 'clickSmall')),
         ...(await run('', 'open', 'click', 'navigate', 'goBack')),
         ...(await run(html, 'hydrate', 'click')),
-      ].map(({functionName}) => functionName)
+      ]
+        .flat()
+        .map(({functionName}) => functionName)
     );
-    // The second time, nothing is there that's only for the first one.
     const updates = [
       'attribute',
       'text',
@@ -165,16 +186,21 @@ async function createList(build) {
       'context',
       'click',
     ];
-    const coverage = await getCoverage(
-      browser,
+    const coverage = await getCoverage(browser, updateScript, '', [
+      'mount',
+      ...updates,
+      ...updates,
+    ]);
+    const counts = countCalls(
       updateScript,
-      '',
-      ['mount', ...updates, ...updates],
-      1 + updates.length
+      // The second time, nothing is there that's only for the first one.
+      coverage.slice(-updates.length),
+      functionsOfReact
     );
     return {
       start: [...functionsOfReact].filter(name => called.has(name)).sort(),
-      updates: getCalls(updateScript, coverage, functionsOfReact),
+      everyUpdate: selectCalls(counts, count => count === updates.length),
+      someUpdates: selectCalls(counts, count => count < updates.length),
     };
   } finally {
     await browser.close();
@@ -209,10 +235,8 @@ async function main() {
   const before = JSON.parse(fs.readFileSync(LIST, 'utf8'));
   const isOutdated = [
     compareNames('start', list.start, before.start),
-    compareNames(
-      'updates',
-      Object.keys(list.updates),
-      Object.keys(before.updates)
+    ...['everyUpdate', 'someUpdates'].map(key =>
+      compareNames(key, Object.keys(list[key]), Object.keys(before[key]))
     ),
   ].includes(true);
   if (!process.argv.includes('--check')) {

@@ -9,10 +9,11 @@
 //
 // Closure already does this for most functions with a single caller, because that makes the
 // file smaller. This is for the others. It makes the file larger, so it only takes those
-// that an update needs, the smallest ones first, up to MAX_ADDED_CHARACTERS.
+// that an update needs, up to MAX_ADDED_CHARACTERS: first those that every small update
+// needs, then those that some need, and of both the shortest ones first.
 //
-// Which ones an update needs is in `updates` of startFunctions.json. It only has names, and
-// one that doesn't exist anymore does nothing. So an old list only makes this less useful.
+// Which ones that are is in startFunctions.json. It only has names, and one that doesn't
+// exist anymore does nothing. So an old list only makes this less useful.
 //
 // It has to run before Closure, because it needs code with statements, and because Closure
 // shortens what this leaves behind.
@@ -23,7 +24,7 @@ const {
   traverse,
   types: t,
 } = require('@babel/core');
-const {updates: CALLS_IN_UPDATES} = require('../startFunctions.json');
+const LIST = require('../startFunctions.json');
 
 const MAX_ADDED_CHARACTERS = 5000;
 // Closure would put a function that no update needs into one that every update needs, if
@@ -587,18 +588,21 @@ function isRecursive(name, calls) {
   return seen.has(name);
 }
 
-function joinFunctionsIn(code, callsInUpdates) {
+function joinFunctionsIn(code, {everyUpdate, someUpdates}) {
   const joiner = new FunctionJoiner(code);
   const {functions, references} = joiner;
   const calls = new Map();
-  for (const [name, called] of Object.entries(callsInUpdates)) {
-    if (functions.has(name)) {
-      calls.set(
-        name,
-        called.filter(it => functions.has(it))
-      );
+  for (const list of [everyUpdate, someUpdates]) {
+    for (const [name, called] of Object.entries(list)) {
+      if (functions.has(name)) {
+        calls.set(name, [
+          ...(calls.get(name) ?? []),
+          ...called.filter(it => functions.has(it)),
+        ]);
+      }
     }
   }
+  const functionsInEveryUpdate = new Set(Object.values(everyUpdate).flat());
   const functionsInUpdates = sortByCalls(calls);
 
   const candidates = [];
@@ -615,10 +619,18 @@ function joinFunctionsIn(code, callsInUpdates) {
       const copies =
         inUpdates.length - (inUpdates.length === all.length ? 1 : 0);
       const added = getMinifiedLength(functions.get(name)) * copies;
-      candidates.push({name, inUpdates, added});
+      candidates.push({
+        name,
+        inUpdates,
+        added,
+        isRare: functionsInEveryUpdate.has(name) ? 0 : 1,
+      });
     }
   }
-  candidates.sort((a, b) => a.added - b.added || (a.name < b.name ? -1 : 1));
+  candidates.sort(
+    (a, b) =>
+      a.isRare - b.isRare || a.added - b.added || (a.name < b.name ? -1 : 1)
+  );
   let total = 0;
   for (const {inUpdates, added} of candidates) {
     total += added;
@@ -677,9 +689,9 @@ function joinFunctions() {
   return {
     name: 'join-functions',
     renderChunk(code) {
-      return Object.keys(CALLS_IN_UPDATES).length === 0
+      return Object.keys(LIST.everyUpdate).length === 0
         ? null
-        : {code: joinFunctionsIn(code, CALLS_IN_UPDATES)};
+        : {code: joinFunctionsIn(code, LIST)};
     },
   };
 }
