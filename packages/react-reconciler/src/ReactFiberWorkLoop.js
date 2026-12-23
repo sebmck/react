@@ -904,6 +904,14 @@ function trackPassiveNestedUpdateInDEV(): void {
   fibersWithPassiveNestedUpdates.add(fiber);
 }
 
+// If something suspends that no boundary is around, the render stops before the siblings after
+// it. They can be ones that need no fiber, like a row in memo(), and then nothing is left to go
+// on with. An update that comes next still has to render without the ones that wait. This is
+// the root then, until it's rendered or pinged again.
+let rootWithoutSiblings: FiberRoot | null = null;
+let lanesWithoutSiblings: Lanes = NoLanes;
+let didLeaveOutSiblings: boolean = false;
+
 export function scheduleUpdateOnFiber(
   root: FiberRoot,
   fiber: Fiber,
@@ -1013,6 +1021,13 @@ export function scheduleUpdateOnFiber(
           workInProgressDeferredLane,
           didAttemptEntireTree,
         );
+      }
+    } else if (root === rootWithoutSiblings) {
+      // The same if there are no fibers left to go on with. An update in one of these lanes
+      // renders together with what waits, because it could be what that waits for.
+      lanesWithoutSiblings = removeLanes(lanesWithoutSiblings, lane);
+      if (lanesWithoutSiblings !== NoLanes) {
+        markRootSuspended(root, lanesWithoutSiblings, NoLane, false);
       }
     }
 
@@ -2508,6 +2523,8 @@ function prepareFreshStack(
   lanes: Lanes,
   isSync?: boolean,
 ): Fiber {
+  rootWithoutSiblings = null;
+  didLeaveOutSiblings = false;
   // Then it began already, and has rendered a component.
   const isAfterOnlyUpdate = rootAfterOnlyUpdate !== null;
   rootAfterOnlyUpdate = rootWithOtherWork = componentWithOtherWork = null;
@@ -3474,6 +3491,10 @@ function renderRoot(
   // Set this to null to indicate there's no in-progress render.
   workInProgressRoot = null;
   workInProgressRootRenderLanes = NoLanes;
+  if (didYieldForPrerendering && didLeaveOutSiblings) {
+    rootWithoutSiblings = root;
+    lanesWithoutSiblings = lanes;
+  }
 
   // Don't process the queue of concurrent updates yet. See the comment in
   // flushMutationEffects.
@@ -4060,6 +4081,9 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
         // This branch will return us to the normal work loop.
         workInProgress = siblingFiber;
         return;
+      }
+      if (current !== null && current.sibling !== null) {
+        didLeaveOutSiblings = true;
       }
     }
 
@@ -5586,6 +5610,9 @@ function pingSuspendedRoot(
   wakeable: Wakeable,
   pingedLanes: Lanes,
 ) {
+  if (root === rootWithoutSiblings) {
+    rootWithoutSiblings = null;
+  }
   const pingCache = root.pingCache;
   if (pingCache !== null) {
     // The wakeable resolved, so we no longer need to memoize, because it will

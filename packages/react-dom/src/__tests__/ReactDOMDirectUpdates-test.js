@@ -4599,4 +4599,102 @@ describe('ReactDOMDirectUpdates', () => {
       }
     });
   });
+
+  // Without a boundary, the page stays as it is until the data is there. What's next to it can
+  // still update.
+  [true, false].forEach(isAfter =>
+    it(`${isAfter ? 'shows' : 'waits with'} an update of a memoized component ${
+      isAfter ? 'after' : 'before'
+    } something that suspends`, async () => {
+      let resolve;
+      const promise = new Promise(_resolve => {
+        resolve = _resolve;
+      });
+      const Waits = ({isWaiting}) => (isWaiting ? React.use(promise) : 'old ');
+      let setCount;
+      const Row = React.memo(() => {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return <b>{count}</b>;
+      });
+      let setIsWaiting;
+      const App = () => {
+        const [isWaiting, _setIsWaiting] = React.useState(false);
+        setIsWaiting = _setIsWaiting;
+        const waits = <Waits key="waits" isWaiting={isWaiting} />;
+        const row = <Row key="row" />;
+        return <p>{isAfter ? [waits, row] : [row, waits]}</p>;
+      };
+      await render(<App />);
+      await act(async () => {
+        ReactDOM.flushSync(() => setIsWaiting(true));
+        await null;
+        setCount(1);
+      });
+      expect(container.innerHTML).toBe(
+        isAfter ? '<p>old <b>1</b></p>' : '<p><b>0</b>old </p>',
+      );
+      await act(() => resolve('new '));
+      expect(container.innerHTML).toBe(
+        isAfter ? '<p>new <b>1</b></p>' : '<p><b>1</b>new </p>',
+      );
+    }),
+  );
+
+  // These are in the same lane as what waits.
+  describe('if something waits before a memoized component', () => {
+    let setIsWaiting;
+    let setCount;
+
+    beforeEach(async () => {
+      const promise = new Promise(() => {});
+      const Waits = ({isWaiting}) => (isWaiting ? React.use(promise) : 'old ');
+      const Row = React.memo(() => {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return <b>{count}</b>;
+      });
+      const App = () => {
+        const [isWaiting, _setIsWaiting] = React.useState(false);
+        setIsWaiting = _setIsWaiting;
+        return (
+          <p>
+            <Waits isWaiting={isWaiting} />
+            <Row />
+          </p>
+        );
+      };
+      await render(<App />);
+      expect(container.innerHTML).toBe('<p>old <b>0</b></p>');
+    });
+
+    it('unmounts the root right away', async () => {
+      await act(() => {
+        ReactDOM.flushSync(() => setIsWaiting(true));
+        root.unmount();
+        expect(container.innerHTML).toBe('');
+      });
+    });
+
+    it('renders nothing right away', async () => {
+      await act(() => {
+        ReactDOM.flushSync(() => setIsWaiting(true));
+        ReactDOM.flushSync(() => root.render(null));
+        expect(container.innerHTML).toBe('');
+      });
+    });
+
+    it('shows the next update right away if nothing waits anymore', async () => {
+      await act(() => {
+        ReactDOM.flushSync(() => setIsWaiting(true));
+        // This one can't show while something waits in the same lane.
+        ReactDOM.flushSync(() => setCount(1));
+        ReactDOM.flushSync(() => {
+          setIsWaiting(false);
+          setCount(2);
+        });
+        expect(container.innerHTML).toBe('<p>old <b>2</b></p>');
+      });
+    });
+  });
 });
