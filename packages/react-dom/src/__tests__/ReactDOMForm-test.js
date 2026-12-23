@@ -2039,6 +2039,51 @@ describe('ReactDOMForm', () => {
     },
   );
 
+  it('does not reset a form again when another one is submitted', async () => {
+    class Scroller extends React.Component {
+      getSnapshotBeforeUpdate() {
+        return null;
+      }
+      componentDidUpdate() {}
+      render() {
+        return this.props.count;
+      }
+    }
+    const Form = React.memo(({id, action}) => (
+      <form action={action}>
+        <input id={id} />
+      </form>
+    ));
+    function App() {
+      const [ids, setIds] = useState(['a', 'b']);
+      const addRow = React.useCallback(
+        () => setIds(prevIds => ['new' + prevIds.length, ...prevIds]),
+        [],
+      );
+      return ids.map(id => (
+        <section key={id}>
+          <Scroller count={ids.length} />
+          <Form id={id} action={addRow} />
+        </section>
+      ));
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    const a = document.getElementById('a');
+    const b = document.getElementById('b');
+
+    a.value = 'sent';
+    await submit(a.form);
+    expect(a.value).toBe('');
+
+    a.value = 'typed since';
+    b.value = 'sent';
+    await submit(b.form);
+    expect(container.textContent).toBe('4444');
+    expect(b.value).toBe('');
+    expect(a.value).toBe('typed since');
+  });
+
   it('reset multiple forms in the same transition', async () => {
     const formRefA = React.createRef();
     const formRefB = React.createRef();
