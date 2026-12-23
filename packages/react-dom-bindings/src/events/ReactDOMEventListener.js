@@ -161,7 +161,13 @@ export function dispatchEvent(
   }
 
   const nativeEventTarget = getEventTarget(nativeEvent);
-  const blockedOn = findInstanceBlockingTarget(nativeEventTarget);
+  const blockedOn = findInstanceBlockingTarget(
+    nativeEventTarget,
+    // Then the target is in this root. The others can be for something that isn't on the
+    // page yet, or for the whole document.
+    (eventSystemFlags & IS_NON_DELEGATED) === 0 &&
+      domEventName !== 'selectionchange',
+  );
   if (blockedOn !== null) {
     (eventReplaying as any as EventReplaying).dispatchBlockedEvent(
       blockedOn,
@@ -191,13 +197,21 @@ export let return_targetInst: null | Fiber = null;
 // The return_targetInst field above is conceptually part of the return value.
 export function findInstanceBlockingTarget(
   targetNode: Node,
+  isInRoot?: boolean,
 ): null | Container | SuspenseInstance | ActivityInstance {
   // TODO: Warn if _enabled is false.
 
   return_targetInst = null;
 
   const targetInst = getClosestInstanceFromNode(targetNode);
-  if (targetInst !== null) {
+  if (targetInst !== null && isInRoot && eventReplaying === null) {
+    // Something in the page can only be not mounted while it hydrates, or if it was removed and
+    // something else put it back. dispatchEventForPluginEventSystem looks for the root later, and
+    // doesn't find one then.
+    if (!canBeDehydrated(targetInst)) {
+      return_targetInst = targetInst;
+    }
+  } else if (targetInst !== null) {
     // If this is null, the tree has been unmounted already.
     const nearestMounted = getNearestMountedFiber(targetInst);
     if (nearestMounted !== null) {

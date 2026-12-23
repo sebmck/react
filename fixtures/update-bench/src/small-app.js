@@ -412,14 +412,16 @@ const handleEvent = () => {
   handledEvents++;
 };
 
-function createEventCase(name, count) {
+function createEventCase(name, count, isSamePlace = false) {
   let leaves;
   let copiedLeaves;
   const dispatch = (elements, step) =>
-    EVENTS[name](
-      elements[(step * 7) % elements.length],
-      elements[(step * 7 + 7) % elements.length]
-    );
+    isSamePlace
+      ? EVENTS[name](elements[7], elements[7])
+      : EVENTS[name](
+          elements[(step * 7) % elements.length],
+          elements[(step * 7 + 7) % elements.length]
+        );
   return {
     App: () => (
       <ul
@@ -839,6 +841,12 @@ for (const count of [20, 200]) {
       name,
       count
     );
+  }
+  // Someone who types stays where they are, and many click the same button again and again. The
+  // other cases are for someone who goes through a list.
+  for (const name of ['key', 'click']) {
+    CASES[`${name} in the same place of a page with ${count} rows`] =
+      createEventCase(name, count, true);
   }
 }
 
