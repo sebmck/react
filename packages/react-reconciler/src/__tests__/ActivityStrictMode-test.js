@@ -56,6 +56,55 @@ describe('Activity StrictMode', () => {
   });
 
   // @gate __DEV__
+  it('cleans up what did not change before its effects mount again', async () => {
+    function Unchanged() {
+      React.useLayoutEffect(() => {
+        log.push('layout mount');
+        return () => log.push('layout unmount');
+      }, []);
+      const ref = React.useCallback(() => {
+        log.push('ref mount');
+        return () => log.push('ref unmount');
+      }, []);
+      return <span ref={ref} />;
+    }
+    const unchanged = <Unchanged />;
+    const Waits = ({data}) => (data === null ? null : React.use(data));
+    const render = data =>
+      act(() =>
+        ReactNoop.render(
+          <React.StrictMode>
+            <React.Suspense fallback="Loading">
+              <div>
+                {unchanged}
+                <Waits data={data} />
+              </div>
+            </React.Suspense>
+          </React.StrictMode>,
+        ),
+      );
+    let resolve;
+    await render(null);
+    await render(new Promise(r => (resolve = r)));
+    log = [];
+
+    // Only what waited renders again, but all of the effects mount.
+    await act(() => resolve('data'));
+    expect(log).toEqual([
+      'ref mount',
+      'layout mount',
+      'layout unmount',
+      'ref unmount',
+      'ref mount',
+      'layout mount',
+    ]);
+    log = [];
+
+    await act(() => ReactNoop.render(null));
+    expect(log).toEqual(['layout unmount', 'ref unmount']);
+  });
+
+  // @gate __DEV__
   it('should not trigger strict effects when offscreen is hidden', async () => {
     await act(() => {
       ReactNoop.render(

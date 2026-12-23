@@ -45,6 +45,80 @@ describe('ReactDOMActivity', () => {
     document.body.removeChild(container);
   });
 
+  it('shows a page that changes in the same update', async () => {
+    const log = text => () => {
+      Scheduler.log(text);
+      return () => Scheduler.log(`clean up ${text}`);
+    };
+    const Item = ({name, version}) => {
+      useLayoutEffect(log(`layout ${name}`), []);
+      React.useEffect(log(`effect ${name}`), []);
+      return <i ref={log(`ref ${name}`)}>{`${name}${version} `}</i>;
+    };
+    const Same = React.memo(() => <Item name="same" version={0} />);
+    class Counter extends React.Component {
+      state = {count: 0};
+      componentDidMount() {
+        Scheduler.log('did mount');
+      }
+      componentDidUpdate() {
+        Scheduler.log('did update');
+      }
+      render() {
+        counter = this;
+        return <b>{this.state.count}</b>;
+      }
+    }
+    let counter;
+    const Page = ({version}) => (
+      <div>
+        <Item name="changes" version={version} />
+        <section>
+          {version > 0 ? <input autoFocus={true} onFocus={onFocus} /> : null}
+          <Same />
+        </section>
+        <Counter />
+      </div>
+    );
+    const onFocus = () => Scheduler.log('focus');
+    const root = ReactDOMClient.createRoot(container);
+    const render = (mode, version) =>
+      root.render(
+        <Activity mode={mode}>
+          <Page version={version} />
+        </Activity>,
+      );
+    await act(() => render('visible', 0));
+    Scheduler.unstable_clearLog();
+    ReactDOM.flushSync(() => render('hidden', 0));
+    Scheduler.unstable_clearLog();
+
+    ReactDOM.flushSync(() => {
+      render('visible', 1);
+      counter.setState({count: 1}, () => Scheduler.log('callback'));
+    });
+    assertLog([
+      'ref changes',
+      'layout changes',
+      'focus',
+      'ref same',
+      'layout same',
+      'did mount',
+      'callback',
+      'effect changes',
+      'effect same',
+    ]);
+    expect(container.textContent).toBe('changes1 same0 1');
+
+    // The input isn't new anymore.
+    document.activeElement.blur();
+    ReactDOM.flushSync(() => render('hidden', 1));
+    ReactDOM.flushSync(() => render('visible', 2));
+    expect(document.activeElement).toBe(document.body);
+    expect(container.textContent).toBe('changes2 same0 1');
+    Scheduler.unstable_clearLog();
+  });
+
   it('attaches the refs of what belongs into the head again when it shows again', async () => {
     const refs = [];
     const ref = element => {
