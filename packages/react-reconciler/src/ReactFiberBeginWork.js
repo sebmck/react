@@ -222,7 +222,7 @@ import {
   propagateParentContextChangesToDeferredTree,
   checkIfContextChanged,
   readContext,
-  prepareHooksToReadContext,
+  continueToReadContext,
   prepareToReadContext,
   scheduleContextWorkOnFiber,
 } from './ReactFiberNewContext';
@@ -447,7 +447,7 @@ export function renderForwardRef(
     'ref' in nextProps ? getPropsWithoutRef(current, nextProps) : nextProps;
 
   // The rest is a fork of updateFunctionComponent
-  prepareHooksToReadContext(workInProgress);
+  prepareToReadContext(workInProgress, renderLanes);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
   }
@@ -1212,6 +1212,7 @@ function finishEarlyRender(workInProgress: Fiber, early: EarlyRender): void {
   if (early.failure !== null) {
     throw early.failure.error;
   }
+  continueToReadContext(workInProgress);
   workInProgress.lanes = early.lanes;
   const current = workInProgress.alternate;
   if (current !== null && needsFiberForEffects(workInProgress)) {
@@ -1228,7 +1229,7 @@ export function renderFunctionComponent(
   renderLanes: Lanes,
   thenables?: Array<Thenable<any>> | null,
 ): any {
-  prepareHooksToReadContext(workInProgress);
+  prepareToReadContext(workInProgress, renderLanes);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
   }
@@ -1336,7 +1337,7 @@ export function replayFunctionComponent(
   // after its data resolves. It's a simplified version of
   // updateFunctionComponent that reuses the hooks from the previous attempt.
 
-  prepareHooksToReadContext(workInProgress);
+  prepareToReadContext(workInProgress, renderLanes);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
   }

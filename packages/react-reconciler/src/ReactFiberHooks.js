@@ -65,10 +65,7 @@ import {
   ContinuousEventPriority,
   higherEventPriority,
 } from './ReactEventPriorities';
-import {
-  readContextOfHooks,
-  checkIfContextChanged,
-} from './ReactFiberNewContext';
+import {readContext, checkIfContextChanged} from './ReactFiberNewContext';
 import {checkIfSnapshotChanged} from './ReactFiberStoreSnapshot';
 import {
   addPendingUpdate,
@@ -2822,10 +2819,6 @@ function useTransition(): [
       : // This will suspend until the async action scope has finished.
         useThenable(booleanOrThenable);
   return [isPending, start];
-}
-
-function readContext<T>(context: ReactContext<T>): T {
-  return readContextOfHooks(currentlyRenderingFiber, context);
 }
 
 function useHostTransitionStatus(): TransitionStatus {
