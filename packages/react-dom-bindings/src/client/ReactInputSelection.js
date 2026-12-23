@@ -201,3 +201,63 @@ function limitOffset(node, offset) {
     node.nodeType === TEXT_NODE ? node.length : node.childNodes.length,
   );
 }
+
+// The container of the current commit, until something in it could have moved the focus.
+let containerOfFocus = null;
+let didLookForEditor = false;
+let selectionInformation = null;
+
+export function waitForFocusChange(containerInfo) {
+  containerOfFocus = containerInfo;
+  didLookForEditor = false;
+}
+
+export function rememberFocus() {
+  if (containerOfFocus !== null) {
+    selectionInformation = getSelectionInformation(containerOfFocus);
+    containerOfFocus = null;
+  }
+}
+
+export function restoreFocus(containerInfo) {
+  containerOfFocus = null;
+  if (selectionInformation !== null) {
+    const information = selectionInformation;
+    selectionInformation = null;
+    restoreSelection(information, containerInfo);
+  }
+}
+
+// Setting the value of a field moves its caret, and an editor loses the selection in a text
+// that changes. If one of them moves after that, it's too late to remember it. Without a
+// field, this is for a text.
+export function rememberFocusOfEditor(field) {
+  if (containerOfFocus === null || (!field && didLookForEditor)) {
+    return;
+  }
+  didLookForEditor = true;
+  const ownerDocument = containerOfFocus.ownerDocument || containerOfFocus;
+  const element = ownerDocument.activeElement;
+  if (
+    element === null ||
+    (element === ownerDocument.body && element.contentEditable !== 'true')
+  ) {
+    return;
+  }
+  if (element === field) {
+    rememberFocus();
+    return;
+  }
+  switch (getNodeName(element)) {
+    case 'input':
+    case 'textarea':
+    case 'select':
+    case 'button':
+    case 'a':
+      // Their selection isn't in a text, and only lost when they change.
+      return;
+    default:
+      // It can also have a shadow root or be an iframe, with the editor in it.
+      rememberFocus();
+  }
+}

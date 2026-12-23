@@ -98,7 +98,12 @@ import {
 import {hydrateInput} from './ReactDOMInput';
 import {hydrateTextarea} from './ReactDOMTextarea';
 import {hydrateSelect} from './ReactDOMSelect';
-import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
+import {
+  rememberFocus,
+  rememberFocusOfEditor,
+  restoreFocus,
+  waitForFocusChange,
+} from './ReactInputSelection';
 import {getInlineStyle, setValueForStyle} from './CSSPropertyOperations';
 import joinTitleChildren from '../shared/joinTitleChildren';
 import {setScriptText} from './setTextContent';
@@ -281,11 +286,6 @@ export type ViewTransitionInstance = {
   new: mixin$Animatable,
 };
 
-type SelectionInformation = {
-  focusedElem: null | HTMLElement,
-  selectionRange: mixed,
-};
-
 const SUPPRESS_HYDRATION_WARNING = 'suppressHydrationWarning';
 
 const ACTIVITY_START_DATA = '&';
@@ -311,9 +311,6 @@ const HostContextNamespaceSvg: HostContextNamespace = 1;
 const HostContextNamespaceMath: HostContextNamespace = 2;
 
 let eventsEnabled: ?boolean = null;
-let selectionInformation: null | SelectionInformation = null;
-// The container of the current commit, as long as nothing in it could have moved the focus.
-let containerOfFocus: null | Container = null;
 
 export * from 'react-reconciler/src/ReactFiberConfigWithNoPersistence';
 
@@ -414,25 +411,16 @@ export function prepareForCommit(containerInfo: Container): Object | null {
   eventsEnabled = ReactBrowserEventEmitterIsEnabled();
   ReactBrowserEventEmitterSetEnabled(false);
   startCheckingTexts(containerInfo);
-  containerOfFocus = containerInfo;
+  waitForFocusChange(containerInfo);
   return null;
 }
 
 export const prepareForCallback = rememberFocus;
 
-function rememberFocus(): void {
-  if (containerOfFocus !== null) {
-    selectionInformation = getSelectionInformation(containerOfFocus);
-    containerOfFocus = null;
-  }
-}
-
 export function resetAfterCommit(containerInfo: Container): void {
-  containerOfFocus = null;
-  restoreSelection(selectionInformation, containerInfo);
+  restoreFocus(containerInfo);
   ReactBrowserEventEmitterSetEnabled(eventsEnabled);
   eventsEnabled = null;
-  selectionInformation = null;
   // This doesn't keep the container in memory.
   startCheckingTexts(null);
   stylesheetIndexes = null;
@@ -970,6 +958,7 @@ export function commitHydratedInstance(
   // true.
   switch (type) {
     case 'input': {
+      rememberFocus();
       hydrateInput(
         domElement,
         props.value,
@@ -989,6 +978,7 @@ export function commitHydratedInstance(
       break;
     }
     case 'textarea':
+      rememberFocus();
       hydrateTextarea(domElement, props.value, props.defaultValue);
       break;
     case 'img':
@@ -1017,6 +1007,13 @@ export function commitUpdate(
   ) {
     // A custom element can run its own code when it changes.
     rememberFocus();
+  } else if (
+    type === 'textarea' ||
+    (type === 'input' &&
+      newProps.type !== 'checkbox' &&
+      newProps.type !== 'radio')
+  ) {
+    rememberFocusOfEditor(domElement);
   }
   if (
     type === 'script' &&
@@ -1039,6 +1036,7 @@ export function commitUpdate(
 }
 
 export function resetTextContent(domElement: Instance): void {
+  rememberFocusOfEditor();
   if (domElement.nodeName === 'HEAD') {
     // Titles and stylesheets of other components are in here too.
     clearHead(domElement);
@@ -1054,6 +1052,7 @@ export function commitTextUpdate(
   newText: string,
 ): void {
   checkText(textInstance, oldText);
+  rememberFocusOfEditor();
   textInstance.nodeValue = newText;
 }
 
@@ -1349,6 +1348,7 @@ function hideOrUnhideDehydratedBoundary(
       }
     } else if (node.nodeType === TEXT_NODE) {
       const textNode = node as any as Text & {_stashedText?: string};
+      rememberFocusOfEditor();
       if (isHidden) {
         textNode._stashedText = textNode.nodeValue;
         textNode.nodeValue = '';
@@ -1381,6 +1381,7 @@ export function hideInstance(instance: Instance): void {
 
 export function hideTextInstance(textInstance: TextInstance): void {
   checkText(textInstance, textInstance.nodeValue as any);
+  rememberFocusOfEditor();
   textInstance.nodeValue = '';
 }
 
@@ -1415,6 +1416,7 @@ export function unhideTextInstance(
   text: string,
 ): void {
   checkText(textInstance, textInstance.nodeValue as any);
+  rememberFocusOfEditor();
   textInstance.nodeValue = text;
 }
 

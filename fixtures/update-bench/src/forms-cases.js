@@ -551,6 +551,19 @@ export const cases = {
     const line = <hr key="line" />;
     return <div>{moved ? [line, editor] : [editor, line]}</div>;
   },
+  movedFields() {
+    const [moved, setMoved] = useState(false);
+    window.move = () => flushSync(() => setMoved(true));
+    const props = {value: moved ? 'abcde' : 'abcdef', readOnly: true};
+    const fields = (
+      <p key="fields">
+        <input id="input" {...props} />
+        <textarea id="textarea" {...props} />
+      </p>
+    );
+    const line = <hr key="line" />;
+    return <div>{moved ? [line, fields] : [fields, line]}</div>;
+  },
   hydrated: () => (
     <form>
       <AllFields />

@@ -642,6 +642,40 @@ const checks = [
     {checkbox: false},
   ],
   [
+    'movedFields',
+    'the caret stays in the input if its value changes and it moves',
+    page =>
+      page.evaluate(() => {
+        const field = document.querySelector('#input');
+        field.focus();
+        field.setSelectionRange(1, 3);
+        window.move();
+        return [
+          document.activeElement === field,
+          field.selectionStart,
+          field.selectionEnd,
+        ];
+      }),
+    [true, 1, 3],
+  ],
+  [
+    'movedFields',
+    'the caret stays in the textarea if its value changes and it moves',
+    page =>
+      page.evaluate(() => {
+        const field = document.querySelector('#textarea');
+        field.focus();
+        field.setSelectionRange(1, 3);
+        window.move();
+        return [
+          document.activeElement === field,
+          field.selectionStart,
+          field.selectionEnd,
+        ];
+      }),
+    [true, 1, 3],
+  ],
+  [
     'movedEditor',
     'the selection stays, also if it goes backwards',
     page =>
