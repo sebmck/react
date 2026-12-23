@@ -1834,7 +1834,7 @@ function completeWork(
           }
         } else if (
           !createsInstancesLater ||
-          // Whether it's loaded is up to its instance. These have no children.
+          // Whether it's loaded is up to its instance. See canRenderAdded.
           maySuspendCommit(type, newProps)
         ) {
           createOwnInstance(

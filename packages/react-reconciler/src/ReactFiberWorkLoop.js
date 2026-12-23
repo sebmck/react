@@ -114,6 +114,7 @@ import {
   stopViewTransition,
   addViewTransitionFinishedListener,
   createViewTransitionInstance,
+  maySuspendCommit as mayInstanceSuspendCommit,
 } from './ReactFiberConfig';
 
 import {createWorkInProgress, resetWorkInProgress} from './ReactFiber';
@@ -3982,7 +3983,13 @@ function canRenderAdded(fiber: Fiber, canRenderNow: boolean): boolean {
     case Fragment:
       return fiber.ref === null;
     case HostComponent:
-      return canAddElement();
+      return (
+        canAddElement() &&
+        // It gets its instance before what's in it does. Browsers only have images here, but
+        // other renderers can have elements with children.
+        (fiber.pendingProps.children == null ||
+          !mayInstanceSuspendCommit(fiber.type, fiber.pendingProps))
+      );
     case FunctionComponent:
     case ClassComponent:
     case ForwardRef:
