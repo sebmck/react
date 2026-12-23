@@ -867,6 +867,7 @@ Didn't work out:
 
 | Idea | Why not |
 | --- | --- |
+| Arrow functions in the bundle | 0.37 KB less with gzip, but Chrome's engine takes 21% longer to parse React, and Safari's 12% |
 | Keep the working fibers of an update and use them again for the next one, like React today does | For 10,000 components that set their own state, 6% fewer instructions in Firefox, but 9% more in Chromium |
 | A build without concurrent rendering | [9 KB smaller, but a large page freezes while it renders](#a-build-that-never-stops-in-the-middle-of-a-render) |
 | Put code that looks alike into one function: three walks for view transitions, 24 places that catch errors, lists of attributes and events | 0 to 0.05 KB, because compression already makes repeated code nearly free. Only removing logic helps |
