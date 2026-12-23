@@ -41,6 +41,7 @@ const {makeProductionBuild} = require('./library-tests/production-build');
 
 const HERE = path.join(__dirname, 'library-tests');
 const ATTEMPTS = 3;
+const WHOLE_FILE = '(the whole file)';
 const TIME_LIMIT = 10 * 60 * 1000;
 // Versions that are older than these don't work with these packages of React today.
 const OLDEST_REACT = {
@@ -231,7 +232,7 @@ function readReport(run, reactVersion) {
   for (const result of report.testResults || []) {
     const testFile = result.name.replace('/mnt/library/', '');
     if (result.status === 'failed' && result.assertionResults.length === 0) {
-      add(testFile, '(the whole file)', 'failed', result.message);
+      add(testFile, WHOLE_FILE, 'failed', result.message);
     }
     for (const test of result.assertionResults) {
       add(testFile, test.fullName, test.status, test.failureMessages?.[0]);
@@ -290,12 +291,14 @@ async function runSuite(
       : '') +
     (suite.folder ? ` cd ${suite.folder};` : '') +
     ` ${suite.command}`;
+  const start = Date.now();
+  let attempt = 1;
   let all;
   // The failures so far, with the message of the first time.
   let failures;
   let failedFirst = [];
   let files = '';
-  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+  for (; attempt <= ATTEMPTS; attempt++) {
     const run = `${logName}-${attempt}`;
     await runInSandbox(library, run, command, {
       REACT: build,
@@ -320,22 +323,50 @@ async function runSuite(
       failures = new Map(failed);
       failedFirst = [...failures.keys()];
     } else {
-      for (const id of failures.keys()) {
-        if (tests.has(id) && tests.get(id).status !== 'failed') {
+      // If a file didn't load the first time, its tests only show up now.
+      const loaded = new Set();
+      for (const [id, test] of tests) {
+        if (!all.has(id)) {
+          all.set(id, test);
+        }
+        if (test.name !== WHOLE_FILE) {
+          loaded.add(test.file);
+        }
+      }
+      for (const [id, {file, name: testName}] of failures) {
+        if (
+          testName === WHOLE_FILE
+            ? loaded.has(file)
+            : tests.has(id) && tests.get(id).status !== 'failed'
+        ) {
           failures.delete(id);
+        }
+      }
+      for (const [id, test] of failed) {
+        // It never ran before.
+        if (all.get(id) === test) {
+          failures.set(id, test);
         }
       }
     }
     if (failures.size === 0) {
       break;
     }
-    // Only the names of the files, because these are patterns, and are in a folder.
+    // These are patterns, and the suite can start in another folder than the names do. So
+    // it's only the end of each name, but with the folder: all of Ariakit's are test.ts.
     files = [...new Set([...failures.values()].map(test => test.file))]
-      .map(file => path.basename(file))
+      .map(file => file.split('/').slice(-2).join('/'))
       .join(' ');
   }
   const flaky = [...failedFirst].filter(id => !failures.has(id));
-  return {tests: all.size, failures, flaky, known};
+  return {
+    tests: all.size,
+    failures,
+    flaky,
+    known,
+    seconds: Math.round((Date.now() - start) / 1000),
+    attempts: Math.min(attempt, ATTEMPTS),
+  };
 }
 
 // Starts the ones that use the most cores first, as long as there are enough.
@@ -468,12 +499,14 @@ async function main() {
     let known = 0;
     let suites = 0;
     let knownProblems = 0;
+    const times = [];
     await runAll(jobs, ({name}, result) => {
       const {tests, failures, flaky, error} = result;
       if (error) {
         throw error;
       }
       suites++;
+      times.push({name, seconds: result.seconds, attempts: result.attempts});
       count += tests;
       const log = path.join(logs, `${getLogName(name)}-failures.txt`);
       fs.writeFileSync(
@@ -517,6 +550,18 @@ async function main() {
     if (isProduction) {
       removeFolder(testedBuild);
     }
+    times.sort((a, b) => b.seconds - a.seconds);
+    console.log(
+      '\nThe slowest: ' +
+        times
+          .slice(0, 5)
+          .map(
+            ({name, seconds, attempts}) =>
+              `${name} ${seconds} s` +
+              (attempts > 1 ? ` (ran ${attempts} times)` : '')
+          )
+          .join(', ')
+    );
     if (isSaving) {
       // Others may have saved theirs in the meantime.
       const sorted = Object.fromEntries(
