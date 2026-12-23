@@ -14,8 +14,8 @@
 //   DEV=1            Development builds. STRICT=1 also puts StrictMode around each app.
 //   PAUSE=0          Renders never pause. Then each commit has to be the same too.
 //   SHOW=10          Print the first 10 differences of each search, instead of 2.
-//   SERVER=<build>   For `waiting`: half of its pages come from the server of this build, which
-//                    build.js has to make with SERVER=1.
+//   SERVER=<build>   Where the HTML comes from for pairs-hydrated, updates-before-hydration and
+//                    half of `waiting`. build.js has to make it with SERVER=1.
 //   JOBS=4           How many run at the same time. The default is CORES, which the queue of a
 //                    server sets, or one for each processor.
 //
@@ -37,6 +37,9 @@
 // them. Build React today with what's different on purpose, which takes a few minutes:
 //
 //   PATCHES=$(ls decisions/*.patch | paste -sd, -) node build.js /tmp/today <its commit>
+//
+// searches/known-differences.json has the apps that somebody looked at, with the reason. It only
+// exits with 1 for others. If a search changes, its apps do too, and so that list.
 //
 // To add a search, put a file in searches/. It exports a description, how many apps take
 // about 30 seconds, and `run`, which gets a page and random numbers, see searches/page.js.
@@ -64,6 +67,7 @@ const {
 } = require('./src/compare-with-today');
 const {checkChannels} = require('./builds');
 const {checkLoadedFiles} = require('./src/loaded-files');
+const knownDifferences = require('./searches/known-differences.json');
 
 const FOLDER = path.join(__dirname, 'searches');
 const MISTAKES = path.join(FOLDER, 'mistakes');
@@ -101,8 +105,9 @@ async function runPart({name, folders, seeds, isForToday, isShrinking}) {
   let checkCount = 0;
   if (isForToday) {
     for (const seed of seeds) {
-      process.send({seed, version: b.name});
       const app = {
+        // So that the timer knows which of the two never ends.
+        onRun: ({name}) => process.send({seed, version: name}),
         runApp,
         search,
         createAppRandom: () => createRandom(seed),
@@ -173,11 +178,22 @@ function runInProcess(part) {
       timer = setTimeout(
         () => {
           child.kill('SIGKILL');
-          // The apps after it are left out.
-          resolve([{...message, wrong: [{step: 0, message: 'It never ends'}]}]);
+          const endless = {
+            ...message,
+            wrong: [{step: 0, message: 'It never ends'}],
+          };
+          // The results of the apps before it are gone too, so they run again.
+          const seeds = part.seeds.filter(seed => seed !== message.seed);
+          resolve(
+            seeds.length === 0
+              ? [endless]
+              : runInProcess({...part, seeds}).then(rest => [endless, ...rest])
+          );
         },
-        (part.isForToday ? MAX_SECONDS_FOR_TODAY : MAX_SECONDS_WITHOUT_END) *
-          1000
+        (part.isForToday
+          ? (require(path.join(FOLDER, part.name)).maxSecondsForToday ??
+            MAX_SECONDS_FOR_TODAY)
+          : MAX_SECONDS_WITHOUT_END) * 1000
       );
     });
     child.once('exit', code => {
@@ -300,17 +316,28 @@ async function compareWithToday(names, folders) {
     const sum = key =>
       results.reduce((total, {renders}) => total + (renders?.[key] ?? 0), 0);
     // Those that never ended have no kind.
-    const different = results.filter(
+    const allDifferent = results.filter(
       ({kind}) => kind === 'different' || kind === undefined
     );
+    const known = knownDifferences[name] ?? {};
+    // It's never known that ours doesn't end.
+    const different = allDifferent.filter(
+      ({seed, version}) => !(seed in known) || version === 'b'
+    );
+    const knownCount = allDifferent.length - different.length;
     hasFailed ||= different.length > 0;
     console.log(
       `${name}: ${results.length} apps, ${withKind('same').length} the same, ` +
         `${withKind('pauses').length} if today pauses elsewhere, ` +
-        `${withKind('unknown').length} unknown, ${different.length} different. ` +
+        `${withKind('unknown').length} unknown, ${different.length} different, ` +
+        `${knownCount} different as known. ` +
         `Components rendered: ${sum('today')} today, ${sum('version')} now.`
     );
-    const unknown = withKind('unknown').map(({seed}) => seed);
+    // Somebody has decided the others.
+    const unknown = withKind('unknown')
+      .filter(({seed}) => !(seed in known))
+      .map(({seed}) => seed);
+    hasFailed ||= name in knownDifferences && unknown.length > 0;
     if (unknown.length > 0) {
       console.log(`  Unknown: ${unknown.join(', ')}`);
     }
@@ -409,7 +436,18 @@ function getNames(names) {
     console.error(`These are: ${allNames.join(', ')}`);
     process.exit(2);
   }
-  return names.length > 0 ? names : allNames;
+  if (names.length > 0) {
+    return names;
+  }
+  // The HTML for these has to come from somewhere. The mistakes have a build for that.
+  const isLeftOut = name =>
+    !process.env.SERVER &&
+    process.argv[2] !== '--mistakes' &&
+    require(path.join(FOLDER, name)).needsServer;
+  allNames
+    .filter(isLeftOut)
+    .forEach(name => console.log(`${name}: left out, it needs SERVER.`));
+  return allNames.filter(name => !isLeftOut(name));
 }
 
 if (process.argv[2] === '--part') {

@@ -37,6 +37,7 @@
     "compare-apps": "node compare-apps.js",
     "compare-apps-in-browser": "node compare-apps-in-browser.js",
     "compare-older-apps-in-browser": "node compare-older-apps-in-browser.js",
+    "count-pairs": "node count-pairs.js",
     "search": "node search.js",
     "search-field": "node search-field.js",
     "check-shapes": "node check-shapes.js",

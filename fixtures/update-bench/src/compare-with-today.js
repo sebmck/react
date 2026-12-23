@@ -85,10 +85,17 @@ async function compareApp({
   version,
   options,
   maxRuns,
+  onRun,
 }) {
-  const run = (which, pauses) =>
-    runApp(search, which, createAppRandom(), {...options, pauses});
-  const {exportNames} = await run(today, []);
+  const run = (which, pauses) => {
+    onRun?.(which);
+    return runApp(search, which, createAppRandom(), {...options, pauses});
+  };
+  const {exportNames, searchError} = await run(today, []);
+  if (searchError !== null) {
+    // Then it stops at the same place in both, and nothing was compared.
+    throw searchError;
+  }
   options = {...options, exportNames};
   const newRun = await run(version, []);
   let runs = 0;

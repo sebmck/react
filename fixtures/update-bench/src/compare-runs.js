@@ -21,10 +21,13 @@ const MAX_DIFF_LINES = Number(process.env.DIFF_LINES || 40);
 // and the same updates. `random(n)` is a whole number from 0 to n - 1.
 function createRandom(seed) {
   let state = seed * 7919 + 1;
-  return n => {
+  const random = n => {
     state = (state * 48271) % 2147483647;
     return state % n;
   };
+  // For searches that go through a list.
+  random.seed = seed;
+  return random;
 }
 
 // Puts one build into a single script. Running that gives a fresh copy of React,

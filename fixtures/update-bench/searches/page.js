@@ -18,10 +18,13 @@ let window = null;
 
 // Without what React writes to hide something, because that makes the lines long.
 function getHTML(node) {
-  return node.innerHTML
-    .replace(/ style="display: none;"/g, ' hidden')
-    .replace(/ style=""/g, '')
-    .replace(/ action="javascript:[^"]*"/g, '');
+  return (
+    node.innerHTML
+      // jsdom only writes that it's important once the style changes again.
+      .replace(/ style="display: none( !important)?;"/g, ' hidden')
+      .replace(/ style=""/g, '')
+      .replace(/ action="javascript:[^"]*"/g, '')
+  );
 }
 
 function getFocus(document) {
@@ -65,6 +68,8 @@ function createPage(version, options) {
   if (window === null) {
     ({window} = new JSDOM('<!doctype html><head></head><body></body>', {
       pretendToBeVisual: true,
+      // This allows `window.eval`, for the scripts in HTML from a server.
+      runScripts: 'outside-only',
     }));
     // Only elements of HTML, SVG and MathML have a style in browsers, and jsdom has none for MathML.
     // React needs one to hide something, so the others have one here too.
@@ -82,6 +87,10 @@ function createPage(version, options) {
   const {document} = window;
   const {isDocument} = options;
   document.head.innerHTML = document.body.innerHTML = '';
+  // What the scripts in the HTML of the app before it left behind.
+  Object.keys(window)
+    .filter(name => name.startsWith('$R'))
+    .forEach(name => delete window[name]);
   // Without what the app before it had next to these.
   document.documentElement.replaceChildren(document.head, document.body);
 
@@ -103,6 +112,11 @@ function createPage(version, options) {
     getComputedStyle: window.getComputedStyle,
     // jsdom doesn't have it, and React gives names to view transitions with it.
     CSS: {escape: name => name},
+    // React creates these when it replays an event.
+    Event: window.Event,
+    InputEvent: window.InputEvent,
+    PointerEvent: window.PointerEvent,
+    self: window,
     Node: window.Node,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
@@ -120,6 +134,20 @@ function createPage(version, options) {
     );
   }
   Scheduler = react.Scheduler;
+  const {counter} = options;
+  // For yarn count-pairs. Data and an update count as at once if nothing waits in between.
+  let didReceiveData = false;
+  if (counter !== undefined) {
+    React = counter.wrapReact(React);
+    counter.connect({
+      getContainers: () => [document, ...containers],
+      getAppFeatures: () => [
+        ...(roots.length > 1 ? ['several roots'] : []),
+        ...(isHydrated ? ['hydrated'] : []),
+      ],
+    });
+  }
+  let isHydrated = false;
 
   // Half of the apps are in something that can hide them, and change the default of each
   // context. The others have nothing around them, because React does less then.
@@ -172,6 +200,13 @@ function createPage(version, options) {
   // How much was called before each commit was done, except for its passive effects.
   let commits = [];
   const keys = new Set();
+
+  function onData() {
+    if (counter !== undefined) {
+      counter.onData(updateCount <= 1);
+      didReceiveData = true;
+    }
+  }
 
   const page = {
     React,
@@ -275,7 +310,27 @@ function createPage(version, options) {
       };
     },
 
+    // Puts HTML from a server at the end of an element, like a browser that still loads the page.
+    receiveHTML(parent, html) {
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      const scripts = [...template.content.querySelectorAll('script')];
+      scripts.forEach(script => script.remove());
+      parent.append(template.content);
+      Object.assign(window, {
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimeout,
+        requestAnimationFrame: callback => clock.setTimeout(callback, 16),
+      });
+      Object.defineProperty(window.performance, 'now', {
+        value: () => Scheduler.unstable_now(),
+        configurable: true,
+      });
+      scripts.forEach(script => window.eval(script.textContent));
+    },
+
     hydrateRoot(container, element) {
+      isHydrated = true;
       roots.push(
         ReactDOMClient.hydrateRoot(
           container,
@@ -291,6 +346,12 @@ function createPage(version, options) {
       );
     },
 
+    // For each state in the tree, a function that changes it. They're in the order of the page.
+    getSetters: () =>
+      [document, ...containers].flatMap(container =>
+        getSetters(container, setters)
+      ),
+
     // Updates in one of the ways that an app has.
     update(priority, callback) {
       const key = `update ${updateCount++}`;
@@ -300,16 +361,23 @@ function createPage(version, options) {
       if (options.pauses !== undefined) {
         page.rendered(`[${priority} ${key}]`);
       }
-      try {
-        if (priority === 'urgent') {
-          ReactDOM.flushSync(callback);
-        } else if (priority === 'transition') {
-          React.startTransition(callback);
-        } else {
-          callback();
+      const run = () => {
+        try {
+          if (priority === 'urgent') {
+            ReactDOM.flushSync(callback);
+          } else if (priority === 'transition') {
+            React.startTransition(callback);
+          } else {
+            callback();
+          }
+        } catch (error) {
+          page.log(`thrown ${error.message}`);
         }
-      } catch (error) {
-        page.log(`thrown ${error.message}`);
+      };
+      if (counter !== undefined) {
+        counter.onUpdate(priority, didReceiveData, run);
+      } else {
+        run();
       }
     },
 
@@ -320,18 +388,27 @@ function createPage(version, options) {
       let entry = promises.get(name);
       if (entry === undefined) {
         entry = {};
-        entry.promise = new Promise(resolve => (entry.resolve = resolve));
+        entry.isDone = false;
+        entry.promise = new Promise(resolve => {
+          entry.resolve = () => {
+            entry.isDone = true;
+            resolve();
+          };
+        });
         promises.set(name, entry);
       }
       return entry.promise;
     },
+    isDataMissing: () => [...promises.values()].some(({isDone}) => !isDone),
     // Also if nothing asked for it yet. One version can ask for more than another, so choose from
     // all names that there can be, and not from those that something asked for.
     resolveName(name) {
       page.load(name);
+      onData();
       promises.get(name).resolve();
     },
     resolve() {
+      onData();
       promises.forEach(entry => entry.resolve());
       document
         .querySelectorAll('link[rel=stylesheet]')
@@ -349,6 +426,7 @@ function createPage(version, options) {
     },
     async renderUntil(count) {
       await nextTask();
+      didReceiveData = false;
       Scheduler.unstable_clearLog();
       const pause = options.neverPauses
         ? Infinity
@@ -362,12 +440,17 @@ function createPage(version, options) {
           Scheduler.unstable_flushUntilNextPaint();
         }
       }
+      if (counter !== undefined && Scheduler.unstable_hasPendingWork()) {
+        counter.onPause();
+      }
       Scheduler.unstable_clearLog();
     },
 
     async tasks() {
       await nextTask();
+      didReceiveData = false;
       Scheduler.unstable_flushAllWithoutAsserting();
+      counter?.onWorkDone();
       Scheduler.unstable_clearLog();
     },
 
@@ -415,6 +498,7 @@ function createPage(version, options) {
     },
 
     step(description) {
+      counter?.onStep();
       for (const container of containers) {
         if (!container.isConnected) {
           // React removes what's in a document when it mounts there.
@@ -459,13 +543,9 @@ function createPage(version, options) {
         }
         page.step(description);
       };
-      const getOwnSetters = () =>
-        [document, ...containers].flatMap(container =>
-          getSetters(container, setters)
-        );
       const changeStates = async description => {
         page.update('urgent', () =>
-          getOwnSetters().forEach(change => change())
+          page.getSetters().forEach(change => change())
         );
         await finish(description);
       };
@@ -514,7 +594,7 @@ function createPage(version, options) {
         );
       }
       await changeStates('change every state');
-      for (const change of getOwnSetters()) {
+      for (const change of page.getSetters()) {
         page.update('default', change);
         await page.tasks();
       }
@@ -540,11 +620,14 @@ async function runApp(search, version, random, options) {
       // Something else moves or removes what React made, so the page isn't like its tree.
       isChangedOutside: search.isChangedOutside,
     });
+  let searchError = null;
   try {
     await search.run(page, random);
+    options.counter?.end();
     await checkEverything();
     await unmount();
   } catch (error) {
+    searchError = error;
     page.fail(`The search itself failed: ${error.stack}`);
   } finally {
     restoreGlobals();
@@ -552,6 +635,7 @@ async function runApp(search, version, random, options) {
   return {
     steps: page.steps,
     wrong: page.wrong,
+    searchError,
     checkCount: getCheckCount(),
     keys,
     exportNames: Object.keys(page.React),
