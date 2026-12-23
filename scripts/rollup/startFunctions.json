@@ -61,9 +61,6 @@
       "createFiber",
       "markFiberOwner"
     ],
-    "deferHiddenUpdate": [
-      "getLanesWithHiddenUpdates"
-    ],
     "dispatchSetState": [
       "dispatchSetStateInternal",
       "requestUpdateLane"
@@ -201,13 +198,13 @@
       "commitOnlyMutations",
       "compareOnlyComponent",
       "countNestedUpdates",
-      "deferHiddenUpdate",
       "ensureRootIsUnscheduled",
       "finishOnlyUpdate",
       "finishQueueingConcurrentUpdates",
       "flushSyncWorkOnAllRoots",
       "getConcurrentlyUpdatedLanesForRoot",
       "getCurrentUpdatePriority",
+      "getLanesWithHiddenUpdates",
       "includesTransitionLane",
       "markOnlyLanesFinished",
       "popAsyncDispatcher",
@@ -216,7 +213,6 @@
       "pushAsyncDispatcher",
       "pushDispatcher",
       "releaseComparedFibers",
-      "reportRecoverableErrors",
       "resetAfterCommit",
       "resetContextDependencies",
       "resetHydrationState",
@@ -372,6 +368,9 @@
     "accumulateListeners": [
       "addDispatchListener",
       "getListener"
+    ],
+    "addChangesOfList": [
+      "addUpdate"
     ],
     "addChild": [
       "canChangeChildrenDirectly",
@@ -585,6 +584,11 @@
       "createInstance",
       "finalizeInitialChildren"
     ],
+    "createOnlyAdded": [
+      "createAddedInstances",
+      "enterContainer",
+      "leaveContainer"
+    ],
     "detachFiberAfterEffects": [
       "detachDeletedInstance"
     ],
@@ -622,19 +626,12 @@
       "accumulateListeners",
       "queueEvent"
     ],
-    "extractEvents$5": [
-      "accumulateEnterLeaveListeners",
-      "queueEvent"
-    ],
     "extractEvents$6": [
       "isChangeEvent"
     ],
     "extractEvents": [
-      "extractEvents$1",
-      "extractEvents$2",
       "extractEvents$3",
       "extractEvents$4",
-      "extractEvents$5",
       "extractEvents$6",
       "extractEvents$7"
     ],
@@ -930,10 +927,8 @@
       "getExecutionContext"
     ],
     "takeOnlyUpdates": [
-      "createAddedInstances",
-      "enterContainer",
-      "getFlagsToRunEffects",
-      "leaveContainer"
+      "createOnlyAdded",
+      "getFlagsToRunEffects"
     ],
     "updateByTag": [
       "updateProvider"
@@ -958,12 +953,15 @@
       "updateChild$1"
     ],
     "updateChildren": [
+      "addChangesOfList",
       "addChild",
-      "addUpdate",
-      "canPauseRender",
       "canRemoveDirectly",
-      "findPlaces",
       "isSamePlace",
+      "updateChildrenByPlace"
+    ],
+    "updateChildrenByPlace": [
+      "canPauseRender",
+      "findPlaces",
       "updateRestOfChildren"
     ],
     "updateChildrenOfProps": [
@@ -1018,26 +1016,22 @@
     "checkIfWorkInProgressReceivedUpdate",
     "checkIsRendering",
     "claimNextTransitionUpdateLane",
-    "commitAdded",
     "commitDirectDeletion",
     "commitDirectPlacement",
     "commitDirectUpdate",
     "commitEarlyRender",
     "commitHostRemoveChild",
-    "commitIndexes",
     "commitMoved",
     "commitOnlyMutations",
     "commitOnlyMutationsOfRoot",
     "commitOnlyPassiveEffects",
     "commitPlacement",
-    "commitRemoved",
     "compareOnlyComponent",
     "countNestedUpdates",
     "create",
     "createDirectly",
     "createHook",
     "createStateUpdate",
-    "deferHiddenUpdate",
     "detachFiberMutation",
     "disconnectEarlyWork",
     "endLaneStorageEvent",
@@ -1046,10 +1040,8 @@
     "eventPriorityToLane",
     "executeDispatch",
     "extractEvents",
-    "extractEvents$1",
     "extractEvents$3",
     "extractEvents$4",
-    "extractEvents$5",
     "extractEvents$7",
     "findPlaces",
     "finishEarlyMount",
@@ -1109,7 +1101,6 @@
     "markUpdatedWhilePaused",
     "markWorkInProgressReceivedUpdate",
     "mayBeInUnknownAction",
-    "mayHaveToAnimateOrWait",
     "mergeLanes",
     "mountNode",
     "needsFiberAfterRender",
