@@ -286,7 +286,7 @@ function resolveOwnPackages() {
   return {
     name: 'resolve-own-packages',
     resolveId(importee, importer) {
-      return importer && /^react(-dom)?(\/|$)/.test(importee)
+      return importer && /^(react(-dom)?|scheduler)(\/|$)/.test(importee)
         ? require.resolve(importee)
         : null;
     },

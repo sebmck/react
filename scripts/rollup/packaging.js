@@ -182,6 +182,7 @@ function filterOutEntrypoints(name) {
 const SIDE_EFFECTS = {
   react: false,
   'react-dom': ['./unstable_server-external-runtime.js'],
+  scheduler: false,
 };
 
 // Lets bundlers use the ES modules, if this build has them. In CI, each job builds a

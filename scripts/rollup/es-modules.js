@@ -18,6 +18,7 @@ const ENTRIES = {
   'react/compiler-runtime': 'compiler-runtime.js',
   'react-dom': 'index.js',
   'react-dom/client': 'client.js',
+  scheduler: 'index.js',
 };
 
 function isESModuleOfApp(bundle) {
@@ -29,7 +30,9 @@ function isESModuleOfApp(bundle) {
 // `React.createElement` throws in production. In development, and with CommonJS, it's
 // an object that can be changed.
 function exportsItselfAsDefault(entry) {
-  return entry === 'react' || entry === 'react-dom/client';
+  return (
+    entry === 'react' || entry === 'react-dom/client' || entry === 'scheduler'
+  );
 }
 
 // All names that any channel exports, in development or production.
@@ -109,13 +112,6 @@ function addExports(code, entry) {
   const missing = [
     ...new Set([...getNamesInSource(entry), ...(removedExports[entry] ?? [])]),
   ].filter(name => !ownNames.has(name) && name !== 'default');
-
-  // It reads Scheduler.log, which only a mock of scheduler has. webpack stops with
-  // an error if a name is missing in a namespace, but not in a default import.
-  code = code.replace(
-    /^import \* as (\w+) from (['"]scheduler['"]);$/m,
-    'import $1 from $2;'
-  );
 
   if (!exportsItselfAsDefault(entry)) {
     const properties = own.map(({local, exported}) =>
@@ -202,6 +198,11 @@ const APPS_WITH_PART_OF_REACT = {
     code: file => `export {createRoot} from ${file};`,
     codeWithRest: file => `export {hydrateRoot} from ${file};`,
     rest: '$$reactFormReplay',
+  },
+  scheduler: {
+    code: file => `export {unstable_scheduleCallback} from ${file};`,
+    codeWithRest: file => `export {unstable_forceFrameRate} from ${file};`,
+    rest: 'forceFrameRate takes a positive int',
   },
 };
 
