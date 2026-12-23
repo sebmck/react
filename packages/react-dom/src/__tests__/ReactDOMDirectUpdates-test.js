@@ -4270,6 +4270,31 @@ describe('ReactDOMDirectUpdates', () => {
       expect(errors).toEqual([]);
     });
 
+    // Then the form renders after the component, with hooks of its own.
+    it('in a form that had an action', async () => {
+      const Text = React.memo(
+        ({value}) => <b>{value}</b>,
+        () => {
+          Scheduler.log('compare ' + React.use(Theme));
+          return false;
+        },
+      );
+      await renderInTheme(({value}) => (
+        <form action={async () => {}}>
+          <Text value={value} />
+        </form>
+      ));
+      await act(() => container.querySelector('form').requestSubmit());
+      Scheduler.unstable_clearLog();
+      await update(() => setValue(1));
+      assertLog(['compare light']);
+      // The component around the form renders again, not only the form.
+      await update(() => setTheme('dark'));
+      assertLog(['compare dark']);
+      expect(container.textContent).toBe('1');
+      expect(errors).toEqual([]);
+    });
+
     it('in the init function of lazy', async () => {
       const createLazy = () =>
         React.lazy(() => {

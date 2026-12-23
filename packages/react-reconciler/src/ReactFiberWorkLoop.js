@@ -281,6 +281,7 @@ import {
   hasChangedProvider,
 } from './ReactFiberNewContext';
 import {
+  forgetRenderedComponent,
   resetHooksAfterThrow,
   resetHooksOnUnwind,
   HooksDispatcher,
@@ -2388,6 +2389,7 @@ function performUpdateOfComponent(
   const didCompare = compareOnlyComponent(fiber, current, lanes);
   // Otherwise the last component stays in memory, with its previous state.
   resetContextDependencies();
+  forgetRenderedComponent();
   popDispatcher(previousDispatcher);
   popAsyncDispatcher(previousAsyncDispatcher);
   workInProgressRoot = null;
@@ -2839,6 +2841,7 @@ function prepareFreshStack(
 function resetSuspendedWorkLoopOnUnwind(fiber: Fiber) {
   // Reset module-level state that was set during the render phase.
   resetContextDependencies();
+  forgetRenderedComponent();
   resetHooksOnUnwind(fiber);
   resetChildReconcilerOnUnwind();
 }
@@ -3444,6 +3447,7 @@ function renderRoot(
   }
 
   resetContextDependencies();
+  forgetRenderedComponent();
 
   executionContext = prevExecutionContext;
   popDispatcher(prevDispatcher);

@@ -227,11 +227,13 @@ import {
   propagateParentContextChangesToDeferredTree,
   checkIfContextChanged,
   readContext,
+  prepareHooksToReadContext,
   continueToReadContext,
   prepareToReadContext,
   scheduleContextWorkOnFiber,
 } from './ReactFiberNewContext';
 import {
+  forgetRenderedComponent,
   getPropsWithoutRef,
   keepPropsWithoutRef,
   renderWithHooks,
@@ -455,7 +457,7 @@ export function renderForwardRef(
     'ref' in nextProps ? getPropsWithoutRef(current, nextProps) : nextProps;
 
   // The rest is a fork of updateFunctionComponent
-  prepareToReadContext(workInProgress, renderLanes);
+  prepareHooksToReadContext(workInProgress);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
   }
@@ -1241,6 +1243,7 @@ function finishEarlyRender(workInProgress: Fiber, early: EarlyRender): void {
   if (early.failure !== null) {
     throw early.failure.error;
   }
+  forgetRenderedComponent();
   continueToReadContext(workInProgress);
   workInProgress.lanes = early.lanes;
   const current = workInProgress.alternate;
@@ -1258,7 +1261,7 @@ export function renderFunctionComponent(
   renderLanes: Lanes,
   thenables?: Array<Thenable<any>> | null,
 ): any {
-  prepareToReadContext(workInProgress, renderLanes);
+  prepareHooksToReadContext(workInProgress);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
   }
@@ -1366,7 +1369,7 @@ export function replayFunctionComponent(
   // after its data resolves. It's a simplified version of
   // updateFunctionComponent that reuses the hooks from the previous attempt.
 
-  prepareToReadContext(workInProgress, renderLanes);
+  prepareHooksToReadContext(workInProgress);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
   }
@@ -1506,6 +1509,7 @@ export function renderClassComponent(
   renderLanes: Lanes,
 ): any {
   const nextProps = resolveClassComponentProps(Component, unresolvedProps);
+  forgetRenderedComponent();
   prepareToReadContext(workInProgress, renderLanes);
   let shouldUpdate = true;
   if (workInProgress.stateNode === null) {
@@ -3352,6 +3356,7 @@ export function renderContextConsumer(
     }
   }
 
+  forgetRenderedComponent();
   prepareToReadContext(workInProgress, renderLanes);
   const newValue = readContext(context);
   if (enableSchedulingProfiler) {
