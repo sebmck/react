@@ -1957,10 +1957,11 @@ function completeWork(
 
       const offscreenQueue: OffscreenQueue | null =
         workInProgress.updateQueue as any;
-      if (offscreenQueue !== null) {
-        const retryQueue = offscreenQueue.retryQueue;
-        scheduleRetryEffect(workInProgress, retryQueue);
-      }
+      // It also has to try again if only a stylesheet suspended. There's no queue then.
+      scheduleRetryEffect(
+        workInProgress,
+        offscreenQueue !== null ? offscreenQueue.retryQueue : null,
+      );
 
       return null;
     }
