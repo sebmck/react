@@ -700,6 +700,68 @@ describe('ReactDOMChangedOutside', () => {
     expect(container.innerHTML).toBe(html.replace('one', 'two'));
   });
 
+  it('keeps a text of a boundary that is not hydrated yet', async () => {
+    let isClient = false;
+    const promise = new Promise(() => {});
+    function Late() {
+      if (isClient) {
+        React.use(promise);
+      }
+      return 'late';
+    }
+    // It stays the same, so an update leaves it alone.
+    const late = (
+      <Suspense fallback={null}>
+        <Late />
+      </Suspense>
+    );
+    const App = ({text}) => (
+      <p>
+        {text}
+        {late}
+        <b>end</b>
+      </p>
+    );
+    await act(() => root.unmount());
+    container.remove();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    container.innerHTML = ReactDOMServer.renderToString(<App text="one " />);
+    isClient = true;
+    await act(() => {
+      root = ReactDOMClient.hydrateRoot(container, <App text="one " />);
+    });
+    translators.Chrome(container);
+    await render(<App text="two " />);
+    expect(getText()).toBe('two lateend');
+  });
+
+  it('keeps a text of an element that is hidden while it is repaired', async () => {
+    const App = ({mode, text}) => (
+      <React.Activity mode={mode}>
+        <p>
+          {text}
+          <b>end</b>
+        </p>
+      </React.Activity>
+    );
+    await render(<App mode="visible" text="one " />);
+    translators.Chrome(container);
+    await render(<App mode="hidden" text="one " />);
+    await render(<App mode="hidden" text="two " />);
+    await render(<App mode="visible" text="two " />);
+    expect(getText()).toBe('two end');
+  });
+
+  it('keeps a text next to a root that something else added', async () => {
+    await render(['Hello', <b key="b">there</b>]);
+    container.append(' not ours');
+    translators.Chrome(container);
+    container.lastChild.replaceWith(' not ours');
+    await render(['Bye', <b key="b">there</b>]);
+    expect(getText()).toBe('Byethere not ours');
+  });
+
   it('repairs a translated text before layout effects read it', async () => {
     let setCount;
     const texts = [];
