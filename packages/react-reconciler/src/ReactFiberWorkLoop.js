@@ -2212,6 +2212,8 @@ function performUpdateOfComponent(
   isRenderingConcurrently = isEagerAttempt = false;
   resetHydrationState();
   const didCompare = compareOnlyComponent(fiber, current, lanes);
+  // Otherwise the last component stays in memory, with its previous state.
+  resetContextDependencies();
   popDispatcher(previousDispatcher);
   popAsyncDispatcher(previousAsyncDispatcher);
   workInProgressRoot = null;

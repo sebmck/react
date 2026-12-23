@@ -643,6 +643,38 @@ describe('ReactDOMReleasesMemory', () => {
     expect(getProps(container.querySelector('s'))).toBe(sameProps);
   });
 
+  // In development, something still has the first two.
+  // @gate !__DEV__
+  it('releases the previous state right after only one component updated', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collectGarbage = require('vm').runInNewContext('gc');
+    const {setImmediate} = require('timers');
+    let setState;
+    const App = () => {
+      const [state, _setState] = React.useState(null);
+      setState = _setState;
+      return <b>{state && state.text}</b>;
+    };
+    const root = ReactDOMClient.createRoot(container);
+    ReactDOM.flushSync(() => root.render(<App />));
+    const states = [];
+    for (let i = 0; i < 3; i++) {
+      const state = {text: 'text ' + i};
+      states.push(new WeakRef(state));
+      ReactDOM.flushSync(() => setState(state));
+      expect(container.textContent).toBe('text ' + i);
+    }
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      collectGarbage();
+    }
+    expect(states.map(ref => ref.deref() !== undefined)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+
   it('releases what mounted next to something that suspended once the boundary is gone', async () => {
     require('v8').setFlagsFromString('--expose_gc');
     const collectGarbage = require('vm').runInNewContext('gc');
