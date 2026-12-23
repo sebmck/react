@@ -37,7 +37,7 @@ Compared to React today:
 - **An interrupted render can continue.** If someone types while a page opens, it takes 0.97 s to open instead of 5.9 s, because typing doesn't make React start over. That works with a router too, although [not in every app yet](#known-gaps).
 - **Long lists need less memory.** 10,000 rows take about 40% less after an update, and about as much after they mount. An ordinary page [needs a bit more](#known-gaps).
 - **Long lists are fast to fill.** In React today, twice as many rows take four times as long.
-- **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. Of the last 4,000 apps and pages, one differs because of a bug that's fixed for the next release, and one in a way that we can't explain yet. Some others differ, but only [on purpose](#-differences-from-react-today).
+- **It behaves the same.** We generate random apps, run them with React today and with this branch, and compare every step. React today gets [our 16 differences on purpose](fixtures/update-bench/decisions) for that, so that only the others show up. Of the last 4,000 apps and pages, one differs because of a bug that's fixed for the next release, and one in a way that we can't explain yet. Some others differ, but only [on purpose](#-differences-from-react-today).
 
 ### ⚠️ What doesn't yet
 
