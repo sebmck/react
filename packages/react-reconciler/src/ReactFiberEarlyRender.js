@@ -277,7 +277,8 @@ function renderWork(
 // If something that was added without a fiber around it threw, the components in it that
 // did render don't have to again. These are by their props, in the order of the tree, because
 // an element can be used more than once.
-let mounts: Map<any, Array<EarlyRender>> = new Map();
+export type EarlyMounts = Map<any, Array<EarlyRender>>;
+let mounts: EarlyMounts | null = null;
 
 // Renders a component that an update adds, before it begins. Returns false if it threw or
 // suspended.
@@ -295,23 +296,27 @@ export function mountEarly(
 }
 
 export function keepMounts(rendered: Array<EarlyRender>): void {
+  const kept: EarlyMounts = mounts || (mounts = new Map());
   for (let i = 0; i < rendered.length; i++) {
     const render = rendered[i];
     const {work} = render;
     setEarlyRender(work, render);
-    const others = mounts.get(work.pendingProps);
+    const others = kept.get(work.pendingProps);
     if (others === undefined) {
-      mounts.set(work.pendingProps, [render]);
+      kept.set(work.pendingProps, [render]);
     } else {
       others.push(render);
     }
   }
 }
 
-export function forgetMounts(): void {
-  if (mounts.size !== 0) {
-    mounts = new Map();
-  }
+// They stay while a render is paused.
+export function getMounts(): EarlyMounts | null {
+  return mounts;
+}
+
+export function setMounts(nextMounts: EarlyMounts | null): void {
+  mounts = nextMounts;
 }
 
 export function takeMount(
@@ -319,7 +324,7 @@ export function takeMount(
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber | null {
-  const renders = mounts.size !== 0 ? mounts.get(element.props) : undefined;
+  const renders = mounts !== null ? mounts.get(element.props) : undefined;
   if (renders === undefined || renders.length === 0) {
     return null;
   }

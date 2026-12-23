@@ -50,7 +50,8 @@ import {
   hasChangedProvider,
   providesChangedContext,
 } from './ReactFiberNewContext';
-import {forgetMounts} from './ReactFiberEarlyRender';
+import type {EarlyMounts} from './ReactFiberEarlyRender';
+import {getMounts, setMounts} from './ReactFiberEarlyRender';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
   DidCapture,
@@ -166,6 +167,8 @@ export type PausedRender = {
   // Fibers of this render whose node has another one now, although what's around the
   // node may not. Then nothing leads to them from there, see connectToPermanent.
   replacedWork: Set<Fiber>,
+  // New components that rendered, but have no fiber around them yet.
+  mounts: EarlyMounts | null,
   // Components that were mounting when something above them changed. They're called again,
   // but with the hooks that they have, like if they had mounted already.
   mountsWithHooks: WeakSet<Fiber>,
@@ -280,6 +283,7 @@ export function getAttemptToKeep(): PausedRender {
       deferredLane: NoLane,
       startedAt: lastChange,
       didReadStore: false,
+      mounts: null,
       mustStartOver: false,
     } as any;
     if (enableSuspenseThrottleConfig) {
@@ -662,6 +666,7 @@ export function pauseRender(
   });
   deletions.clear();
   paused.root.mode |= IncompleteMode;
+  paused.mounts = getMounts();
 
   const pausedRenders = root.pausedRenders;
   if (pausedRenders === null) {
@@ -709,7 +714,7 @@ function forgetAttempt(): void {
   if (mountsToReuse.size !== 0) {
     mountsToReuse.clear();
   }
-  forgetMounts();
+  setMounts(null);
 }
 
 // Called when a render starts. If it continues a paused one, returns that.
@@ -753,6 +758,8 @@ export function startRender(
   if (resumed !== null) {
     resumedRender = attempt = resumed;
     currentRenderId = resumed.id;
+    setMounts(resumed.mounts);
+    resumed.mounts = null;
     keptFibers.add(resumed.root);
     connectToPermanent(resumed.root);
     resumed.replacedWork.forEach(work => {

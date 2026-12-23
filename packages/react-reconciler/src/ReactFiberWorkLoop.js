@@ -3094,10 +3094,14 @@ function continueWith(unitOfWork: Fiber, next: Fiber | null): void {
   }
 }
 
+// If a render that can pause adds more than this at once, it does that with fibers.
+const MAX_MOUNTED_DIRECTLY = 20;
+
 // Creates something new while its parent is compared, with everything in it. Returns false
 // if that has to happen with a fiber around it instead, because it threw or suspended.
 export function mountDirectly(fiber: Fiber): boolean {
   let unit: Fiber = fiber;
+  let count = 0;
   const isProfiling =
     enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode;
   const continueTimer = isProfiling ? pauseProfilerTimer() : null;
@@ -3158,6 +3162,14 @@ export function mountDirectly(fiber: Fiber): boolean {
             unit = unit.return as any;
           }
         }
+      }
+      if (
+        isRenderingConcurrently &&
+        (++count >= MAX_MOUNTED_DIRECTLY || shouldPauseRender())
+      ) {
+        // What this is in has begun, but not this one.
+        unit = next.return as any;
+        break;
       }
       unit = next;
     }

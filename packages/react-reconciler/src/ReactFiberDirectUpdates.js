@@ -47,6 +47,7 @@ import {
   canSkipUpdate,
   maySuspendCommit,
   shouldSetTextContent,
+  supportsElementsWithoutFibers,
   supportsPersistence,
 } from './ReactFiberConfig';
 import {
@@ -1220,10 +1221,12 @@ function matchChildren(
       } else if (
         !canAddTo(parent) ||
         !canAdd(nextChild) ||
-        // Many elements can take long, and components can also suspend. A render that can
-        // pause only keeps what's finished in those if there are fibers around them.
+        // A render that can pause only keeps all of what was finished if there are fibers
+        // around it. So it's only for something small, and not for a whole page.
         (canPauseRender() &&
-          (++addedCount > MAX_ADDED_AT_ONCE || !isPlainNode(nextChild))) ||
+          (++addedCount > MAX_ADDED_AT_ONCE ||
+            !supportsElementsWithoutFibers ||
+            !(isPlainNode(nextChild) || isInElement(parent)))) ||
         // It can be the same as this one once it's loaded.
         (previous !== undefined &&
           (isLazyType(previous.elementType) ||
@@ -1251,6 +1254,17 @@ function matchChildren(
     pushChange(reindexed[0], reindexed, IndexChange);
   }
   return matches;
+}
+
+function isInElement(parent: Fiber): boolean {
+  let node = parent;
+  while (node !== permanentOwner && node.tag !== HostPortal) {
+    if (node.tag === HostComponent) {
+      return true;
+    }
+    node = node.return as any;
+  }
+  return false;
 }
 
 // If not, that's known before any of the other children are compared.
@@ -1331,8 +1345,8 @@ function getContextToAdd(parent: Fiber): HostContext | null {
 // Creates a new child, and adds it to the page when this commits. Returns false if that
 // failed, or has to wait. Then it's created again with a fiber around it.
 function addChild(parent: Fiber, nextChild: any, index: number): boolean {
-  if (!canRenderNow) {
-    // One of the children before it needs a fiber.
+  // It waits if one of the children before it needs a fiber.
+  if (!canRenderNow || shouldPauseRender()) {
     return false;
   }
   let fiber;
