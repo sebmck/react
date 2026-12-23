@@ -30,9 +30,9 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 
 | Question | Where we are | What speaks against it |
 | --- | --- | --- |
-| **Is it faster?** | In Chrome, more things are faster than slower: [everything we time](#whats-slower) | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.4x as long](BRANCH.md#known-gaps) |
+| **Is it faster?** | Small updates and long lists mostly are: in Chrome, 37 of 53 small cases are faster and 3 slower. **An ordinary app mostly isn't:** [opening pages and going to another one](#the-ordinary-app-in-each-browser) take 7 to 18% longer until React is done | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.4x as long](BRANCH.md#known-gaps) |
 | **Does the larger bundle matter?** | [Yes, a little, on each first visit](#does-the-larger-bundle-matter). A page can be used 6 to 25 ms later than with React today on a fast connection, and 50 to 80 ms later on a slow one | In our small app and in tldraw, faster updates never make up for it. In react-admin and antd they may, after 50 to 80 clicks or keys, but we can't say that for sure. For people who come back with the script in their cache, we couldn't measure a difference |
-| **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 57% of the functions for the edge. The small cases are measured in [three browsers](#in-each-browser), but long lists and the app only in Chrome so far. Real Safari and phones aren't measured at all |
+| **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 57% of the functions for the edge. The small cases are measured in [three browsers](#in-each-browser), and so is an ordinary app. Long lists only in Chrome so far. Real Safari and phones aren't measured at all |
 | **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 53 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, there's no clear difference overall, and apps with react-redux are slower. js-framework-benchmark and JetStream come next |
 
 ## How the numbers stay honest
@@ -48,7 +48,7 @@ We've had graphs that left out what's slower, and numbers from old versions next
 7. **Someone else looks for what's missing.** For each release, an agent that didn't write the code searches random apps for slower cases, and reads the claims against the data.
 8. **Text gets its numbers from the data** where it can. A number that's written by hand names its version.
 
-**Where we are:** not there yet. Of the 150 numbers in our graphs, 71 are older than the newest release. The graphs for each browser have all 53 small cases, but no long lists and no app yet. About 350 numbers in this guide are written by hand. Everything is being measured again now, and in Firefox and Safari's engine for the first time.
+**Where we are:** not there yet. Of the 150 numbers in our graphs, 71 are older than the newest release. The graphs for each browser have all 53 small cases, and the ordinary app has a table for each browser. Long lists are missing there. About 350 numbers in this guide are written by hand. Everything is being measured again now, and in Firefox and Safari's engine for the first time.
 
 ## Speedometer 3
 
@@ -339,7 +339,79 @@ This has all 53 of our small cases in three browsers, the slowest first: updates
   <img alt="This branch compared to React today in Google Chrome, Safari’s engine and Firefox" src="branch-graphs/browsers-light.png">
 </picture>
 
-**What's missing:** long lists and the ordinary app in Firefox and WebKit, which are being measured now, and Safari itself. We only measure its engine.
+### The ordinary app in each browser
+
+**In an ordinary app, more is slower than faster, in every browser.** Above all what happens for the first time: opening a page, the first click, going to another page and back. Only Firefox goes to another page faster. That's 1 to 3 ms on this fast Mac, so nobody sees a single one of them, but on a slow phone it's more. What we do about it is in [Status](BRANCH.md#slower-than-today-and-what-we-do-about-it).
+
+"Until React is done" is when the change is in the page, and "until people see it" is after the browser has painted it:
+
+| | Until React is done | | | Until people see it | | |
+| --- | --- | --- | --- | --- | --- | --- |
+| | Slower | Faster | Unclear | Slower | Faster | Unclear |
+| Google Chrome 159 | 🔴 9 | 🟢 5 | 9 | 🔴 7 | 🟢 1 | 13 |
+| WebKit 27.2, Safari's engine | 🔴 11 | 🟢 4 | 8 | 🔴 6 | 🟢 2 | 13 |
+| Firefox 159 | 🔴 10 | 🟢 6 | 7 | 🔴 4 | 🟢 4 | 13 |
+
+Each action runs in a new page, 9 times, bundled with Vite 8's bundler and with [release 2379473430](https://github.com/sebmck/react/releases/tag/one-update-path-2379473430). 🔴 and 🟢 are only there if at least 80% of the runs agree and the difference is larger than between two runs of React today. The slowest comes first:
+
+| Milliseconds, React today → this branch | Google Chrome | Safari's engine | Firefox |
+| --- | --- | --- | --- |
+| Type while a page opens, longest wait | 🔴 2.38 → 3.27, 38% slower | ⚪ 5.10 → 6.32 | ⚪ 2.54 → 2.82 |
+| Go back, in a transition | ⚪ 3.88 → 4.19 | 🔴 6.08 → 7.18, 18% slower | 🔴 8.86 → 11.0, 24% slower |
+| 6 parts of a page get their data | ⚪ 1.91 → 2.03 | 🔴 2.32 → 2.80, 21% slower | 🔴 2.64 → 3.24, 23% slower |
+| Go back | 🔴 3.66 → 4.29, 18% slower | 🔴 5.90 → 6.42, 9% slower | 🔴 9.04 → 10.9, 21% slower |
+| First click while a page opens | 🔴 18.9 → 22.0, 16% slower | 🔴 23.9 → 27.3, 14% slower | ⚪ 38.6 → 52.4 |
+| Go to another page, in a transition | 🔴 4.94 → 5.73, 16% slower | ⚪ 7.98 → 8.16 | 🟢 9.92 → 8.68, 13% faster |
+| Open a page from the server | 🔴 18.5 → 21.3, 16% slower | 🔴 39.3 → 41.8, 7% slower | ⚪ 34.0 → 39.4 |
+| Go to another page | 🔴 5.02 → 5.72, 14% slower | 🔴 7.56 → 8.08, 7% slower | 🟢 10.9 → 9.10, 16% faster |
+| 20 live values change | ⚪ 0.19 → 0.21 | 🔴 0.28 → 0.30, 7% slower | 🔴 0.46 → 0.52, 13% slower |
+| Open a dialog | ⚪ 0.97 → 1.07 | ⚪ 1.02 → 1.24 | 🔴 1.94 → 2.18, 12% slower |
+| Load React | 🔴 7.57 → 8.49, 12% slower | 🔴 8.24 → 9.04, 10% slower | 🔴 10.4 → 11.7, 12% slower |
+| Open a page | 🔴 18.8 → 21.1, 12% slower | 🔴 25.1 → 27.8, 11% slower | ⚪ 30.8 → 31.8 |
+| Filter 1,000 items | 🔴 7.23 → 8.09, 12% slower | 🔴 20.8 → 21.7, 4% slower | ⚪ 14.0 → 12.8 |
+| Close a dialog | ⚪ 0.37 → 0.41 | 🔴 0.68 → 0.76, 12% slower | 🔴 0.76 → 0.84, 11% slower |
+| Type in a form | ⚪ 0.27 → 0.25 | ⚪ 0.50 → 0.40 | 🔴 0.60 → 0.66, 10% slower |
+| Star something | ⚪ 0.38 → 0.39 | ⚪ 0.52 → 0.52 | 🔴 0.84 → 0.92, 10% slower |
+| Load 50 more posts | ⚪ 1.48 → 1.49 | ⚪ 2.04 → 2.04 | 🔴 3.46 → 3.74, 8% slower |
+| Type in a search field above 1,000 items | 🟢 0.63 → 0.58, 7% faster | ⚪ 1.04 → 1.04 | ⚪ 0.98 → 0.96 |
+| Sort a table of 1,000 rows | 🟢 12.9 → 11.9, 8% faster | ⚪ 25.6 → 25.6 | 🟢 22.3 → 19.6, 12% faster |
+| Change the theme | 🟢 0.98 → 0.89, 10% faster | 🟢 1.16 → 1.06, 9% faster | ⚪ 2.16 → 1.98 |
+| Type while a page opens, until it is open | 🟢 52.4 → 46.0, 12% faster | 🟢 89.6 → 72.1, 19% faster | 🟢 104.9 → 93.2, 11% faster |
+| Drag a card, each move | ⚪ 0.13 → 0.10 | 🟢 0.40 → 0.34, 15% faster | 🟢 0.52 → 0.46, 12% faster |
+| Check a box in a table of 1,000 rows | 🟢 0.81 → 0.65, 19% faster | 🟢 1.28 → 1.02, 20% faster | 🟢 1.58 → 1.36, 14% faster |
+
+<details>
+<summary>The same, until people see it</summary>
+
+| Milliseconds, React today → this branch | Google Chrome | Safari's engine | Firefox |
+| --- | --- | --- | --- |
+| Drag a card, each move | ⚪ 0.42 → 0.39 | 🔴 3.96 → 11.5, 191% slower | 🟢 4.36 → 3.88, 11% faster |
+| Filter 1,000 items | ⚪ 15.1 → 15.5 | ⚪ 40.7 → 41.3 | 🔴 23.2 → 29.4, 27% slower |
+| Go back | 🔴 10.4 → 11.3, 8% slower | ⚪ 20.3 → 20.9 | 🔴 18.6 → 22.8, 22% slower |
+| First click while a page opens | 🔴 21.8 → 25.0, 15% slower | 🔴 39.2 → 42.7, 9% slower | ⚪ 41.2 → 56.4 |
+| Type while a page opens, longest wait | 🔴 8.69 → 9.54, 10% slower | ⚪ 17.2 → 17.5 | ⚪ 8.82 → 9.16 |
+| Go to another page | 🔴 8.24 → 8.96, 9% slower | 🔴 13.1 → 13.7, 4% slower | ⚪ 15.9 → 16.5 |
+| Go to another page, in a transition | 🔴 9.96 → 10.8, 8% slower | ⚪ 14.3 → 14.2 | ⚪ 17.6 → 16.4 |
+| Type in a search field above 1,000 items | 🔴 7.25 → 7.79, 7% slower | ⚪ 12.7 → 12.6 | 🟢 8.02 → 7.36, 8% faster |
+| Go back, in a transition | ⚪ 11.9 → 11.9 | 🔴 21.1 → 22.6, 7% slower | ⚪ 21.7 → 29.2 |
+| Open a page | 🔴 31.7 → 33.9, 7% slower | 🔴 56.8 → 58.7, 3% slower | 🟢 78.5 → 66.4, 16% faster |
+| Load 50 more posts | ⚪ 4.43 → 4.50 | 🔴 9.14 → 9.72, 6% slower | ⚪ 8.36 → 8.26 |
+| 20 live values change | ⚪ 0.96 → 0.95 | ⚪ 12.5 → 12.5 | 🔴 1.52 → 1.60, 5% slower |
+| Open a dialog | ⚪ 1.96 → 2.03 | ⚪ 12.6 → 12.7 | 🔴 3.58 → 3.76, 5% slower |
+| Type in a form | ⚪ 1.13 → 1.09 | 🟢 1.44 → 0.80, 44% faster | ⚪ 2.20 → 2.20 |
+| Close a dialog | ⚪ 1.22 → 1.25 | ⚪ 12.3 → 12.1 | ⚪ 1.64 → 1.72 |
+| Sort a table of 1,000 rows | ⚪ 76.0 → 75.2 | ⚪ 172.7 → 182.6 | ⚪ 80.6 → 74.4 |
+| Change the theme | ⚪ 4.98 → 4.88 | ⚪ 12.6 → 12.3 | ⚪ 8.84 → 9.42 |
+| Star something | ⚪ 1.48 → 1.44 | ⚪ 12.4 → 12.3 | ⚪ 1.90 → 1.92 |
+| 6 parts of a page get their data | ⚪ 5.55 → 5.61 | ⚪ 15.3 → 14.8 | ⚪ 8.36 → 9.78 |
+| Check a box in a table of 1,000 rows | ⚪ 4.32 → 4.23 | ⚪ 12.2 → 12.2 | ⚪ 3.22 → 2.92 |
+| Type while a page opens, until it is open | 🟢 123.4 → 117.1, 5% faster | 🟢 231.1 → 213.8, 7% faster | 🟢 177.2 → 164.7, 7% faster |
+
+In Safari's engine, painting often waits for the next frame, so many of these are about 12 ms, and dragging a card jumps between two frames.
+
+</details>
+
+**What's missing:** long lists in each browser, which are being measured now, the app on a slow processor in Firefox and WebKit, and Safari itself. We only measure its engine.
 
 <details>
 <summary>Each browser alone, with how far its runs are apart</summary>
