@@ -52,7 +52,7 @@ import {
   attemptSynchronousHydration,
 } from 'react-reconciler/src/ReactFiberReconciler';
 
-import {replayChangeEvents} from './ReactDOMMissedChanges';
+import {replayChangeEvents, setHydratingEvent} from './ReactDOMMissedChanges';
 import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
 
 // TODO: Upgrade this definition once we're on a newer version of Flow that
@@ -466,7 +466,12 @@ function dispatchBlockedEvent(
     while (blockedOn !== null) {
       const fiber = getInstanceFromNode(blockedOn);
       if (fiber !== null) {
-        attemptSynchronousHydration(fiber);
+        const previousEvent = setHydratingEvent(nativeEvent);
+        try {
+          attemptSynchronousHydration(fiber);
+        } finally {
+          setHydratingEvent(previousEvent);
+        }
       }
       const nextBlockedOn = findInstanceBlockingTarget(nativeEventTarget);
       if (nextBlockedOn === null) {
