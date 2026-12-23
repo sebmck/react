@@ -14,8 +14,16 @@ import type {
   PreinitModuleOptions,
 } from './ReactDOMTypes';
 
-import ReactDOMSharedInternals from 'shared/ReactDOMSharedInternals';
 import hasOwn from 'shared/hasOwn';
+import {
+  dispatchPrefetchDNS,
+  dispatchPreconnect,
+  dispatchPreload,
+  dispatchPreloadModule,
+  dispatchPreinitStyle,
+  dispatchPreinitScript,
+  dispatchPreinitModuleScript,
+} from 'react-dom-bindings/src/shared/ReactDOMClientFloat';
 
 import {
   getCrossOriginString,
@@ -62,8 +70,7 @@ export function prefetchDNS(href: string) {
     }
   }
   if (typeof href === 'string') {
-    ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-      .D(/* prefetchDNS */ href);
+    dispatchPrefetchDNS(href);
   }
   // We don't error because preconnect needs to be resilient to being called in a variety of scopes
   // and the runtime may not be capable of responding. The function is optimistic and not critical
@@ -93,8 +100,7 @@ export function preconnect(href: string, options?: ?PreconnectOptions) {
     const crossOrigin = options
       ? getCrossOriginString(options.crossOrigin)
       : null;
-    ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-      .C(/* preconnect */ href, crossOrigin);
+    dispatchPreconnect(href, crossOrigin);
   }
   // We don't error because preconnect needs to be resilient to being called in a variety of scopes
   // and the runtime may not be capable of responding. The function is optimistic and not critical
@@ -133,21 +139,20 @@ export function preload(href: string, options: PreloadOptions) {
     options !== null &&
     typeof options.as === 'string'
   ) {
-    ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-      .L(
-        /* preload */ href,
-        options.as,
-        getStringOptions(options, [
-          'integrity',
-          'nonce',
-          'type',
-          'fetchPriority',
-          'referrerPolicy',
-          'imageSrcSet',
-          'imageSizes',
-          'media',
-        ]),
-      );
+    dispatchPreload(
+      href,
+      options.as,
+      getStringOptions(options, [
+        'integrity',
+        'nonce',
+        'type',
+        'fetchPriority',
+        'referrerPolicy',
+        'imageSrcSet',
+        'imageSizes',
+        'media',
+      ]),
+    );
   }
   // We don't error because preload needs to be resilient to being called in a variety of scopes
   // and the runtime may not be capable of responding. The function is optimistic and not critical
@@ -180,17 +185,15 @@ export function preloadModule(href: string, options?: ?PreloadModuleOptions) {
   }
   if (typeof href === 'string') {
     if (options) {
-      ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-        .m(/* preloadModule */ href, {
-          as:
-            typeof options.as === 'string' && options.as !== 'script'
-              ? options.as
-              : undefined,
-          ...getStringOptions(options, ['integrity', 'nonce', 'fetchPriority']),
-        });
+      dispatchPreloadModule(href, {
+        as:
+          typeof options.as === 'string' && options.as !== 'script'
+            ? options.as
+            : undefined,
+        ...getStringOptions(options, ['integrity', 'nonce', 'fetchPriority']),
+      });
     } else {
-      ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-        .m(/* preloadModule */ href);
+      dispatchPreloadModule(href);
     }
   }
   // We don't error because preload needs to be resilient to being called in a variety of scopes
@@ -219,21 +222,16 @@ export function preinit(href: string, options: PreinitOptions) {
   }
   if (typeof href === 'string' && options && typeof options.as === 'string') {
     if (options.as === 'style') {
-      ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-        .S(
-          /* preinitStyle */
-          href,
-          typeof options.precedence === 'string'
-            ? options.precedence
-            : undefined,
-          getStringOptions(options, ['integrity', 'fetchPriority']),
-        );
+      dispatchPreinitStyle(
+        href,
+        typeof options.precedence === 'string' ? options.precedence : undefined,
+        getStringOptions(options, ['integrity', 'fetchPriority']),
+      );
     } else if (options.as === 'script') {
-      ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-        .X(
-          /* preinitScript */ href,
-          getStringOptions(options, ['integrity', 'fetchPriority', 'nonce']),
-        );
+      dispatchPreinitScript(
+        href,
+        getStringOptions(options, ['integrity', 'fetchPriority', 'nonce']),
+      );
     }
   }
   // We don't error because preinit needs to be resilient to being called in a variety of scopes
@@ -289,15 +287,13 @@ export function preinitModule(href: string, options?: ?PreinitModuleOptions) {
   if (typeof href === 'string') {
     if (typeof options === 'object' && options !== null) {
       if (options.as == null || options.as === 'script') {
-        ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-          .M(
-            /* preinitModuleScript */ href,
-            getStringOptions(options, ['integrity', 'nonce', 'fetchPriority']),
-          );
+        dispatchPreinitModuleScript(
+          href,
+          getStringOptions(options, ['integrity', 'nonce', 'fetchPriority']),
+        );
       }
     } else if (options == null) {
-      ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-        .M(/* preinitModuleScript */ href);
+      dispatchPreinitModuleScript(href);
     }
   }
   // We don't error because preinit needs to be resilient to being called in a variety of scopes

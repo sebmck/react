@@ -16,14 +16,6 @@ import type {
 import type {ReactContext, Wakeable} from 'shared/ReactTypes';
 import type {AncestorInfoDev} from './validateDOMNesting';
 import type {FormStatus} from 'react-dom-bindings/src/shared/ReactDOMFormActions';
-import type {
-  CrossOriginEnum,
-  PreloadImplOptions,
-  PreloadModuleImplOptions,
-  PreinitStyleOptions,
-  PreinitScriptOptions,
-  PreinitModuleScriptOptions,
-} from 'react-dom/src/shared/ReactDOMTypes';
 import type {TransitionTypes} from 'react/src/ReactTransitionType';
 
 import {NotPending} from '../shared/ReactDOMFormActions';
@@ -168,6 +160,16 @@ import {listenToAllSupportedEvents} from '../events/DOMPluginEventSystem';
 import {validateLinkPropsForStyleResource} from '../shared/ReactDOMResourceValidation';
 import hyphenateStyleName from '../shared/hyphenateStyleName';
 import escapeSelectorAttributeValueInsideDoubleQuotes from './escapeSelectorAttributeValueInsideDoubleQuotes';
+import type {LoadingState} from '../shared/ReactDOMResourceKeys';
+import {
+  NotLoaded,
+  Loaded,
+  Errored,
+  Settled,
+  Inserted,
+  getStylesheetSelectorFromKey,
+  getScriptSelectorFromKey,
+} from '../shared/ReactDOMResourceKeys';
 import {flushSyncWork as flushSyncWorkOnAllRoots} from 'react-reconciler/src/ReactFiberWorkLoop';
 import {requestFormReset as requestFormResetOnFiber} from 'react-reconciler/src/ReactFiberHooks';
 
@@ -1757,7 +1759,7 @@ function getComputedTransform(style: CSSStyleDeclaration): string {
 }
 
 const transformStyles = ['translate', 'scale', 'rotate', 'transform'];
-const noTransforms = transformStyles.map(() => 'none');
+const noTransforms = ['none', 'none', 'none', 'none'];
 
 // Returns what they were before.
 function replaceTransforms(
@@ -4846,13 +4848,6 @@ type ScriptResource = TResource<'script', null>;
 type VoidResource = TResource<'void', null>;
 export type Resource = StyleResource | ScriptResource | VoidResource;
 
-type LoadingState = number;
-const NotLoaded = /*       */ 0b000;
-const Loaded = /*          */ 0b001;
-const Errored = /*         */ 0b010;
-const Settled = /*         */ 0b011;
-const Inserted = /*        */ 0b100;
-
 type StylesheetState = {
   loading: LoadingState,
   preload: null | HTMLLinkElement,
@@ -4894,7 +4889,6 @@ export function prepareToCommitHoistables() {
 // global collections of Resources
 const preloadPropsMap: Map<string, PreloadProps | PreloadModuleProps> =
   new Map();
-const preconnectsSet: Set<string> = new Set();
 
 export type HoistableRoot = Document | ShadowRoot;
 
@@ -4920,14 +4914,24 @@ const previousDispatcher =
 ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */ = {
   f /* flushSyncWork */: flushSyncWork,
   r: requestFormReset,
-  D /* prefetchDNS */: prefetchDNS,
-  C /* preconnect */: preconnect,
-  L /* preload */: preload,
-  m /* preloadModule */: preloadModule,
-  X /* preinitScript */: preinitScript,
-  S /* preinitStyle */: preinitStyle,
-  M /* preinitModuleScript */: preinitModuleScript,
+  D /* prefetchDNS */: previousDispatcher.D,
+  C /* preconnect */: previousDispatcher.C,
+  L /* preload */: previousDispatcher.L,
+  m /* preloadModule */: previousDispatcher.m,
+  X /* preinitScript */: previousDispatcher.X,
+  S /* preinitStyle */: previousDispatcher.S,
+  M /* preinitModuleScript */: previousDispatcher.M,
 };
+ReactDOMSharedInternals.v = [
+  getAttributeSelector,
+  null,
+  preloadPropsMap,
+  getResourcesFromRoot,
+  insertIntoHead,
+  trackPreloadedStylesheet,
+  insertScript,
+  insertPreinitStylesheet,
+];
 
 function flushSyncWork() {
   const previousWasRendering = previousDispatcher.f(); /* flushSyncWork */
@@ -4954,17 +4958,6 @@ function requestFormReset(form: HTMLFormElement) {
   }
 }
 
-// We expect this to get inlined. It is a function mostly to communicate the special nature of
-// how we resolve the HoistableRoot for ReactDOM.pre*() methods. Because we support calling
-// these methods outside of render there is no way to know which Document or ShadowRoot is 'scoped'
-// and so we have to fall back to something universal. Currently we just refer to the global document.
-// This is notable because nowhere else in ReactDOM do we actually reference the global document or window
-// because we may be rendering inside an iframe.
-const globalDocument = typeof document === 'undefined' ? null : document;
-function getGlobalDocument(): ?Document {
-  return globalDocument;
-}
-
 // Creates an element and adds it to the head. All of them are set up like a <link>,
 // because they have the same events.
 function insertIntoHead(
@@ -4979,141 +4972,6 @@ function insertIntoHead(
   return instance;
 }
 
-function preconnectAs(
-  rel: 'preconnect' | 'dns-prefetch',
-  href: string,
-  crossOrigin: ?CrossOriginEnum,
-) {
-  const ownerDocument = getGlobalDocument();
-  if (ownerDocument && typeof href === 'string' && href) {
-    const limitedEscapedHref =
-      escapeSelectorAttributeValueInsideDoubleQuotes(href);
-    let key = `link[rel="${rel}"][href="${limitedEscapedHref}"]`;
-    if (typeof crossOrigin === 'string') {
-      key += `[crossorigin="${crossOrigin}"]`;
-    }
-    if (!preconnectsSet.has(key)) {
-      preconnectsSet.add(key);
-      if (null === ownerDocument.querySelector(key)) {
-        insertIntoHead(ownerDocument, 'link', {rel, crossOrigin, href});
-      }
-    }
-  }
-}
-
-function prefetchDNS(href: string) {
-  previousDispatcher.D(/* prefetchDNS */ href);
-  preconnectAs('dns-prefetch', href, null);
-}
-
-function preconnect(href: string, crossOrigin?: ?CrossOriginEnum) {
-  previousDispatcher.C(/* preconnect */ href, crossOrigin);
-  preconnectAs('preconnect', href, crossOrigin);
-}
-
-function preload(href: string, as: string, options?: ?PreloadImplOptions) {
-  previousDispatcher.L(/* preload */ href, as, options);
-  const ownerDocument = getGlobalDocument();
-  if (ownerDocument && href && as) {
-    let preloadSelector = `link[rel="preload"]${getAttributeSelector('as', as)}`;
-    const imageSrcSet = as === 'image' && options && options.imageSrcSet;
-    if (imageSrcSet) {
-      preloadSelector += getAttributeSelector('imagesrcset', imageSrcSet);
-      const imageSizes = options && options.imageSizes;
-      if (typeof imageSizes === 'string') {
-        preloadSelector += getAttributeSelector('imagesizes', imageSizes);
-      }
-    } else {
-      preloadSelector += getAttributeSelector('href', href);
-    }
-    const instance = insertPreload(
-      ownerDocument,
-      as,
-      href,
-      preloadSelector,
-      Object.assign(
-        {
-          rel: 'preload',
-          // There is a bug in Safari where imageSrcSet is not respected on preload links
-          // so we omit the href here if we have imageSrcSet b/c safari will load the wrong image.
-          // This harms older browers that do not support imageSrcSet by making their preloads not work
-          // but this population is shrinking fast and is already small so we accept this tradeoff.
-          href: imageSrcSet ? undefined : href,
-          as,
-        } as PreloadProps,
-        options,
-      ),
-    );
-    if (instance !== null && as === 'style') {
-      trackPreloadedStylesheet(instance);
-    }
-  }
-}
-
-function preloadModule(href: string, options?: ?PreloadModuleImplOptions) {
-  previousDispatcher.m(/* preloadModule */ href, options);
-  const ownerDocument = getGlobalDocument();
-  if (ownerDocument && href) {
-    const as =
-      options && typeof options.as === 'string' ? options.as : 'script';
-    const preloadSelector = `link[rel="modulepreload"]${getAttributeSelector(
-      'as',
-      as,
-    )}${getAttributeSelector('href', href)}`;
-    insertPreload(
-      ownerDocument,
-      // A module is never the preload of a stylesheet, also not with as="style".
-      /^(script|(audio|paint)worklet|(service|shared)?worker)$/.test(as)
-        ? 'script'
-        : '',
-      href,
-      preloadSelector,
-      Object.assign(
-        {
-          rel: 'modulepreload',
-          href,
-        } as PreloadModuleProps,
-        options,
-      ),
-    );
-  }
-}
-
-// Returns the element if there was neither a preload nor the resource itself.
-function insertPreload(
-  ownerDocument: Document,
-  // What this loads early, if it can also be there itself: 'style' or 'script'.
-  resourceType: string,
-  href: string,
-  preloadSelector: string,
-  props: PreloadProps | PreloadModuleProps,
-): null | Instance {
-  // Some preloads are keyed under their selector. This happens when the preload is for
-  // an arbitrary type. Other preloads are keyed under the resource key they represent a preload for.
-  // Here we figure out which key to use to determine if we have a preload already.
-  let key = preloadSelector;
-  let resourceSelector = null;
-  if (resourceType === 'style') {
-    key = getStyleKey(href);
-    resourceSelector = getStylesheetSelectorFromKey(key);
-  } else if (resourceType === 'script') {
-    key = getScriptKey(href);
-    resourceSelector = getScriptSelectorFromKey(key);
-  }
-  if (preloadPropsMap.has(key)) {
-    return null;
-  }
-  preloadPropsMap.set(key, props);
-  if (
-    ownerDocument.querySelector(preloadSelector) !== null ||
-    (resourceSelector !== null &&
-      ownerDocument.querySelector(resourceSelector) !== null)
-  ) {
-    return null;
-  }
-  return insertIntoHead(ownerDocument, 'link', props);
-}
-
 // Stash a loading state on the preload link. it will clean itself up once settled
 function trackPreloadedStylesheet(instance: Instance): void {
   markNodeAsPendingLoad(instance);
@@ -5122,95 +4980,19 @@ function trackPreloadedStylesheet(instance: Instance): void {
   };
 }
 
-function preinitStyle(
-  href: string,
-  precedence: ?string,
-  options?: ?PreinitStyleOptions,
-) {
-  previousDispatcher.S(/* preinitStyle */ href, precedence, options);
-
-  const ownerDocument = getGlobalDocument();
-  if (ownerDocument && href) {
-    const styles = getResourcesFromRoot(ownerDocument).hoistableStyles;
-
-    const key = getStyleKey(href);
-    precedence = precedence || 'default';
-
-    if (styles.has(key)) {
-      // We can early return. The resource exists and there is nothing
-      // more to do
-      return;
-    }
-
-    const resource = createStylesheetResource();
-    const {state} = resource;
-    resource.count = 1;
-    // Attempt to hydrate instance from DOM
-    const instance = (resource.instance = ownerDocument.querySelector(
-      getStylesheetSelectorFromKey(key),
-    ));
-    if (instance) {
-      state.loading = Loaded;
-    } else {
-      // Construct a new instance and insert it
-      const link = (resource.instance = createStylesheetInstance(
-        ownerDocument,
-        key,
-        Object.assign(
-          {
-            rel: 'stylesheet',
-            href,
-            'data-precedence': precedence,
-          } as StylesheetProps,
-          options,
-        ),
-      ));
-      trackLoadingState(link, state);
-      insertStylesheet(link, precedence, ownerDocument);
-      stylesheetIndexes = null;
-    }
-    state.loading |= Inserted;
-    styles.set(key, resource);
-  }
-}
-
-function preinitScript(src: string, options?: ?PreinitScriptOptions) {
-  previousDispatcher.X(/* preinitScript */ src, options);
-  preinitScriptWithProps(src, {src, async: true}, options);
-}
-
-function preinitModuleScript(
-  src: string,
-  options?: ?PreinitModuleScriptOptions,
-) {
-  previousDispatcher.M(/* preinitModuleScript */ src, options);
-  preinitScriptWithProps(src, {src, async: true, type: 'module'}, options);
-}
-
-function preinitScriptWithProps(
-  src: string,
-  scriptProps: ScriptProps,
-  options: ?PreinitScriptOptions | ?PreinitModuleScriptOptions,
-) {
-  const ownerDocument = getGlobalDocument();
-  if (ownerDocument && src) {
-    const scripts = getResourcesFromRoot(ownerDocument).hoistableScripts;
-    const key = getScriptKey(src);
-    if (scripts.get(key)) {
-      // We can early return. The resource exists and there is nothing
-      // more to do
-      return;
-    }
-    scripts.set(key, {
-      type: 'script',
-      instance:
-        // Attempt to hydrate instance from DOM
-        ownerDocument.querySelector(getScriptSelectorFromKey(key)) ||
-        insertScript(ownerDocument, key, Object.assign(scriptProps, options)),
-      count: 1,
-      state: null,
-    });
-  }
+function insertPreinitStylesheet(
+  ownerDocument: Document,
+  key: string,
+  precedence: string,
+  stylesheetProps: StylesheetProps,
+  state: StylesheetState,
+): Instance {
+  const link = createStylesheetInstance(ownerDocument, key, stylesheetProps);
+  trackLoadingState(link, state);
+  state.loading |= Inserted;
+  insertStylesheet(link, precedence, ownerDocument);
+  stylesheetIndexes = null;
+  return link;
 }
 
 // These may change the props, so they have to belong to the caller.
@@ -5476,10 +5258,6 @@ function getStyleKey(href: string) {
   return getAttributeSelector('href', href);
 }
 
-function getStylesheetSelectorFromKey(key: string) {
-  return `link[rel="stylesheet"]${key}`;
-}
-
 function getPreloadStylesheetSelectorFromKey(key: string) {
   return `link[rel="preload"][as="style"]${key}`;
 }
@@ -5530,10 +5308,6 @@ function preloadPropsFromStylesheet(
 
 function getScriptKey(src: string): string {
   return getAttributeSelector('src', src);
-}
-
-function getScriptSelectorFromKey(key: string): string {
-  return 'script[async]' + key;
 }
 
 // Whether it's a stylesheet that React still has to put on the page.

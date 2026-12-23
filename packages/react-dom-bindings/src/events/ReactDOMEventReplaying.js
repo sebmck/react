@@ -14,19 +14,24 @@ import type {
   SuspenseInstance,
 } from '../client/ReactFiberConfigDOM';
 import type {DOMEventName} from '../events/DOMEventNames';
-import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
+import type {Fiber, FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
 import type {EventPriority} from 'react-reconciler/src/ReactEventPriorities';
 
 import {
   unstable_scheduleCallback as scheduleCallback,
   unstable_NormalPriority as NormalPriority,
 } from 'scheduler';
-import {getNearestMountedFiber} from 'react-reconciler/src/ReactFiberTreeReflection';
+import {
+  getNearestMountedFiber,
+  getContainerFromFiber,
+  getActivityInstanceFromFiber,
+  getSuspenseInstanceFromFiber,
+} from 'react-reconciler/src/ReactFiberTreeReflection';
+import {isRootDehydrated} from 'react-reconciler/src/ReactFiberShellHydration';
 import {
   findInstanceBlockingTarget,
   return_targetInst,
   setEventReplaying,
-  getDehydratedInstance,
 } from './ReactDOMEventListener';
 import {isDiscreteEventThatRequiresHydration} from './DOMEventProperties';
 import {dispatchEventForPluginEventSystem} from './DOMPluginEventSystem';
@@ -37,7 +42,14 @@ import {
   getInstanceFromNode,
   getClosestInstanceFromNode,
   getFiberCurrentPropsFromNode,
+  setGetParentHydrationBoundary,
 } from '../client/ReactDOMComponentTree';
+import {setGetNodesOfHydrationBoundary} from '../client/ReactDOMChangedOutside';
+import {
+  getNodesOfHydrationBoundary,
+  getParentHydrationBoundary,
+} from '../client/ReactFiberConfigDOM';
+import {isCheckable, isSameField} from '../client/inputValueTracking';
 import {HostRoot} from 'react-reconciler/src/ReactWorkTags';
 import {isHigherEventPriority} from 'react-reconciler/src/ReactEventPriorities';
 import {startFormAction} from './plugins/FormActionEventPlugin';
@@ -52,7 +64,10 @@ import {
   attemptSynchronousHydration,
 } from 'react-reconciler/src/ReactFiberReconciler';
 
-import {replayChangeEvents, setHydratingEvent} from './ReactDOMMissedChanges';
+import {
+  replayChangeEvents,
+  setIsChangingDuringHydration,
+} from './ReactDOMMissedChanges';
 import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
 
 // TODO: Upgrade this definition once we're on a newer version of Flow that
@@ -513,8 +528,57 @@ function dispatchBlockedEvent(
   );
 }
 
+// The event that something hydrates for right now. React handles it right after that.
+let hydratingEvent: any = null;
+
+// Returns the previous one, because an event can cause another one.
+function setHydratingEvent(event: any): any {
+  const previousEvent = hydratingEvent;
+  hydratingEvent = event;
+  return previousEvent;
+}
+
+// Whether the field is hydrating for the event that changes it. Then this isn't a change
+// from before that.
+function isChangingNow(field: any): boolean {
+  if (hydratingEvent === null || !isSameField(hydratingEvent.target, field)) {
+    return false;
+  }
+  switch (hydratingEvent.type) {
+    case 'click':
+      return isCheckable(field);
+    case 'input':
+      return !isCheckable(field);
+    case 'change':
+      // For text, this only says that the field loses focus, long after the change.
+      return field.nodeName === 'SELECT' || field.type === 'file';
+    default:
+      return false;
+  }
+}
+
+// Returns what events inside of this mounted fiber have to wait for.
+function getDehydratedInstance(
+  fiber: Fiber,
+): null | Container | SuspenseInstance | ActivityInstance {
+  if (fiber.tag === HostRoot) {
+    const root: FiberRoot = fiber.stateNode;
+    return isRootDehydrated(root) ? getContainerFromFiber(fiber) : null;
+  }
+  return (
+    getSuspenseInstanceFromFiber(fiber) || getActivityInstanceFromFiber(fiber)
+  );
+}
+
 // Called before the first root that hydrates is created, like enableHydration in
 // the reconciler.
 export function enableEventReplaying(): void {
-  setEventReplaying({clearIfContinuousEvent, dispatchBlockedEvent});
+  setGetParentHydrationBoundary(getParentHydrationBoundary);
+  setGetNodesOfHydrationBoundary(getNodesOfHydrationBoundary);
+  setIsChangingDuringHydration(isChangingNow);
+  setEventReplaying({
+    clearIfContinuousEvent,
+    dispatchBlockedEvent,
+    getDehydratedInstance,
+  });
 }

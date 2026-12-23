@@ -85,6 +85,23 @@ export type PreinitModuleScriptOptions = {
   fetchPriority?: ?string,
 };
 
+export type ClientFloatHost = [
+  (name: string, value: string) => string, // getAttributeSelector
+  null | Set<string>, // preconnects
+  Map<string, any>, // preloadProps
+  (root: any) => any, // getResourcesFromRoot
+  (ownerDocument: Document, type: 'link' | 'script', props: Object) => any, // insertIntoHead
+  (instance: any) => void, // trackPreloadedStylesheet
+  (ownerDocument: Document, key: string, scriptProps: any) => any, // insertScript
+  (
+    ownerDocument: Document,
+    key: string,
+    precedence: string,
+    stylesheetProps: any,
+    state: any,
+  ) => any, // insertPreinitStylesheet
+];
+
 export type HostDispatcher = {
   f /* flushSyncWork */: () => boolean | void,
   r /* requestFormReset */: (form: HTMLFormElement) => void,

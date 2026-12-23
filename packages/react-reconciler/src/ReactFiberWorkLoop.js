@@ -222,7 +222,6 @@ import {
 } from './ReactEventPriorities';
 import {requestCurrentTransition} from './ReactFiberTransition';
 import {
-  SelectiveHydrationException,
   beginWork,
   replayFunctionComponent,
   pushResumedWork,
@@ -2566,7 +2565,10 @@ function handleThrow(root: FiberRoot, thrownValue: any): void {
   } else if (thrownValue === SuspenseyCommitException) {
     thrownValue = getSuspendedThenable();
     workInProgressSuspendedReason = SuspendedOnInstance;
-  } else if (thrownValue === SelectiveHydrationException) {
+  } else if (
+    (hydration as any) !== null &&
+    thrownValue === hydration.SelectiveHydrationException
+  ) {
     // An update flowed into a dehydrated boundary. Before we can apply the
     // update, we need to finish hydrating. Interrupt the work-in-progress
     // render so we can restart at the hydration lane.

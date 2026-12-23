@@ -44,11 +44,20 @@ import {setEnabled} from '../events/ReactDOMEventListener';
 import {TEXT_NODE} from './HTMLNodeType';
 import {getInstanceFromNode, isOwnedInstance} from './ReactDOMComponentTree';
 import {
-  getNodesOfHydrationBoundary,
   getParentNodeInContainer,
   shouldSetTextContent,
 } from './ReactFiberConfigDOM';
 import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
+
+let getNodesOfHydrationBoundary:
+  | null
+  | ((hydrationInstance: any) => Array<Node>) = null;
+
+export function setGetNodesOfHydrationBoundary(
+  fn: (hydrationInstance: any) => Array<Node>,
+): void {
+  getNodesOfHydrationBoundary = fn;
+}
 
 // Translators and extensions change the page too. They replace a text by a <font> with
 // the translation, merge several texts into one, or wrap and move elements. We still have
@@ -168,7 +177,10 @@ function collectNodes(parent: Fiber, isHidden: boolean, nodes: Nodes): void {
       nodes.set(child.stateNode, isHidden ? '' : child.memoizedProps);
     } else if (child.tag === HostComponent) {
       nodes.set(child.stateNode, null);
-    } else if (child.tag === DehydratedFragment) {
+    } else if (
+      child.tag === DehydratedFragment &&
+      getNodesOfHydrationBoundary !== null
+    ) {
       getNodesOfHydrationBoundary(child.stateNode).forEach(node =>
         nodes.set(node, null),
       );

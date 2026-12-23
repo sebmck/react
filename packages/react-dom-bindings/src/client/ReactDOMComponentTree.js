@@ -29,7 +29,16 @@ import {
   ActivityComponent,
 } from 'react-reconciler/src/ReactWorkTags';
 
-import {getParentHydrationBoundary} from './ReactFiberConfigDOM';
+let getParentHydrationBoundary:
+  | null
+  | ((targetInstance: Node) => null | SuspenseInstance | ActivityInstance) =
+  null;
+
+export function setGetParentHydrationBoundary(
+  fn: (targetInstance: Node) => null | SuspenseInstance | ActivityInstance,
+): void {
+  getParentHydrationBoundary = fn;
+}
 
 const randomKey = Math.random().toString(36).slice(2);
 const internalInstanceKey = '__reactFiber$' + randomKey;
@@ -115,8 +124,9 @@ export function getClosestInstanceFromNode(targetNode: Node): null | Fiber {
       // root.
       const alternate = targetInst.alternate;
       if (
-        targetInst.child !== null ||
-        (alternate !== null && alternate.child !== null)
+        getParentHydrationBoundary !== null &&
+        (targetInst.child !== null ||
+          (alternate !== null && alternate.child !== null))
       ) {
         // Next we need to figure out if the node that skipped past is
         // nested within a dehydrated boundary and if so, which one.

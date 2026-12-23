@@ -8,17 +8,20 @@
  */
 
 import type {EventPriority} from 'react-reconciler/src/ReactEventPriorities';
-import type {HostDispatcher} from './shared/ReactDOMTypes';
+import type {ClientFloatHost, HostDispatcher} from './shared/ReactDOMTypes';
 
 import noop from 'shared/noop';
 
-// This should line up with NoEventPriority from react-reconciler/src/ReactEventPriorities
+// These should line up with ReactEventPriorities,
 // but we can't depend on the react-reconciler from this isomorphic code.
 export const NoEventPriority: EventPriority = 0 as any;
+export const DiscreteEventPriority: EventPriority = 2 as any;
 
 type ReactDOMInternals = {
   d /* ReactDOMCurrentDispatcher */: HostDispatcher,
   p /* currentUpdatePriority */: EventPriority,
+  f /* floatFallback */: boolean,
+  v /* clientFloat */: null | ClientFloatHost,
   findDOMNode:
     | null
     | ((componentOrElement: component(...props: any)) => null | Element | Text),
@@ -31,21 +34,27 @@ function requestFormReset(element: HTMLFormElement) {
   );
 }
 
+function defaultFloatFallback() {
+  Internals.f = true;
+}
+
 const DefaultDispatcher: HostDispatcher = {
   f /* flushSyncWork */: noop,
   r /* requestFormReset */: requestFormReset,
-  D /* prefetchDNS */: noop,
-  C /* preconnect */: noop,
-  L /* preload */: noop,
-  m /* preloadModule */: noop,
-  X /* preinitScript */: noop,
-  S /* preinitStyle */: noop,
-  M /* preinitModuleScript */: noop,
+  D /* prefetchDNS */: defaultFloatFallback,
+  C /* preconnect */: defaultFloatFallback,
+  L /* preload */: defaultFloatFallback,
+  m /* preloadModule */: defaultFloatFallback,
+  X /* preinitScript */: defaultFloatFallback,
+  S /* preinitStyle */: defaultFloatFallback,
+  M /* preinitModuleScript */: defaultFloatFallback,
 };
 
 const Internals: ReactDOMInternals = {
   d /* ReactDOMCurrentDispatcher */: DefaultDispatcher,
   p /* currentUpdatePriority */: NoEventPriority,
+  f /* floatFallback */: false,
+  v /* clientFloat */: null,
   findDOMNode: null,
 };
 
