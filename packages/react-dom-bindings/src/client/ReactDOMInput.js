@@ -122,11 +122,14 @@ export function updateInput(
   lastProps: Object,
 ) {
   const node: HTMLInputElement = element as any;
-  const canWrite = !isChanging(
-    node,
-    value !== lastProps.value || checked !== lastProps.checked,
-    value,
-  );
+  const canWrite =
+    // Then there's nothing to write.
+    (value == null && checked == null) ||
+    !isChanging(
+      node,
+      value !== lastProps.value || checked !== lastProps.checked,
+      value,
+    );
 
   // Temporarily disconnect the input from any radio buttons.
   // Changing the type or name as the same time as changing the checked value

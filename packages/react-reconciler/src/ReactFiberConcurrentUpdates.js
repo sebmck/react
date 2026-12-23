@@ -91,16 +91,45 @@ function forgetMarkedParents(): void {
   didFindHiddenTree = false;
 }
 
+function isInside(inner: Fiber, outer: Fiber): boolean {
+  let node: Fiber | null = inner;
+  while (node !== null) {
+    const permanent = getPermanentFiber(node);
+    if (permanent === outer) {
+      return true;
+    }
+    node = permanent.return;
+  }
+  return false;
+}
+
+// Returns the one that contains the other, or null.
+function getOuterFiber(a: Fiber, b: Fiber): Fiber | null {
+  return isInside(b, a) ? a : isInside(a, b) ? b : null;
+}
+
 // If only one node of this root was updated, this returns it.
-export function getOnlyUpdatedFiber(root: FiberRoot): Fiber | null {
-  let updatedFiber: Fiber | null = null;
+export function getOnlyUpdatedFiber(
+  root: FiberRoot,
+  // If all other work is in one component, that one.
+  otherWork: Fiber | null,
+): Fiber | null {
+  let updatedFiber: Fiber | null = otherWork;
   let next = firstWaitingUpdate;
   while (next !== null) {
     if ((next.root === null || next.root === root) && isStillWaiting(next)) {
-      if (updatedFiber !== null && updatedFiber !== next.fiber) {
-        return null;
+      const {fiber} = next;
+      if (updatedFiber === null) {
+        updatedFiber = fiber;
+      } else if (updatedFiber !== fiber) {
+        if (otherWork === null) {
+          return null;
+        }
+        updatedFiber = getOuterFiber(updatedFiber, fiber);
+        if (updatedFiber === null) {
+          return null;
+        }
       }
-      updatedFiber = next.fiber;
     }
     next = next.next;
   }

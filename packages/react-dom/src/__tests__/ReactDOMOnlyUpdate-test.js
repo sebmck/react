@@ -195,6 +195,141 @@ describe('ReactDOMOnlyUpdate', () => {
     expect(getHTML()).toBe('<b>1</b><i>3</i>');
   });
 
+  it('does not commit the root for a transition', async () => {
+    await mount(<Updated render={state => <p title={state}>text</p>} />);
+    for (let i = 1; i < 4; i++) {
+      await act(() => React.startTransition(() => setState(i)));
+      expect(getHTML()).toBe(`<p title="${i}">text</p>`);
+    }
+    expect(log).toEqual(['render 1', 'render 2', 'render 3']);
+    expectNoCommitOfRoot();
+  });
+
+  it('does not let a newer transition overtake an older one', async () => {
+    const Scheduler = require('scheduler');
+    const {assertLog, waitForAll} = require('internal-test-utils');
+    const {flushSync} = require('react-dom');
+    let setChild;
+    const Child = React.memo(() => {
+      const [value, setValue] = React.useState(0);
+      setChild = setValue;
+      Scheduler.log('child ' + value);
+      return value;
+    });
+    await mount(
+      <Updated
+        render={state => {
+          Scheduler.log('parent ' + state);
+          return (
+            <p title={state}>
+              <Child />
+            </p>
+          );
+        }}
+      />,
+    );
+    assertLog(['parent 0', 'child 0']);
+    // Transitions take the next lane each time, and then begin with the first one again. So
+    // the newer one can have the lower lane. There's an even number of them, and each round
+    // takes two. So this one makes sure that a round has the last and the first.
+    await act(() => React.startTransition(() => setState(0.5)));
+    assertLog(['parent 0.5']);
+    for (let i = 1; i <= 20; i++) {
+      React.startTransition(() => setState(i));
+      await null;
+      await null;
+      // After this, the update of the parent isn't in the queue of new ones anymore.
+      flushSync(() => setChild(-i));
+      assertLog(['child ' + -i]);
+      React.startTransition(() => setChild(i));
+      await waitForAll(['parent ' + i, 'child ' + i]);
+      expect(getHTML()).toBe(`<p title="${i}">${i}</p>`);
+    }
+  });
+
+  it('does not commit the root for a transition that shows that it is pending', async () => {
+    let update;
+    function Pending() {
+      const [value, setValue] = React.useState(0);
+      const [isPending, start] = React.useTransition();
+      update = next => start(() => setValue(next));
+      log.push(value + (isPending ? ' pending' : ''));
+      return <p title={isPending ? 'pending' : 'done'}>{value}</p>;
+    }
+    await mount(<Pending />);
+    for (let i = 1; i < 4; i++) {
+      log = [];
+      await act(() => update(i));
+      expect(log).toEqual([i - 1 + ' pending', String(i)]);
+      expect(getHTML()).toBe(`<p title="done">${i}</p>`);
+    }
+    expectNoCommitOfRoot();
+  });
+
+  it('keeps the transition of one root apart from that of another', async () => {
+    const other = document.createElement('div');
+    const otherRoot = ReactDOMClient.createRoot(other);
+    const updates = [];
+    function Pending({index}) {
+      const [value, setValue] = React.useState(0);
+      const [isPending, start] = React.useTransition();
+      updates[index] = next => start(() => setValue(next));
+      return <p>{value + (isPending ? ' pending' : '')}</p>;
+    }
+    await mount(<Pending index={0} />);
+    await act(() => otherRoot.render(<Pending index={1} />));
+    for (let i = 1; i < 4; i++) {
+      await act(() => {
+        updates[0](i);
+        updates[1](i * 2);
+      });
+      expect(getHTML()).toBe(`<p>${i}</p>`);
+      expect(other.innerHTML).toBe(`<p>${i * 2}</p>`);
+    }
+    await act(() => otherRoot.unmount());
+  });
+
+  it('keeps what is on the page if a transition suspends', async () => {
+    let resolve;
+    const promise = new Promise(it => (resolve = it));
+    const Data = () => <b>{React.use(promise)}</b>;
+    await mount(
+      <React.Suspense fallback="loading">
+        <Updated render={state => (state === 0 ? <i>old</i> : <Data />)} />
+      </React.Suspense>,
+    );
+    await act(() => React.startTransition(() => setState(1)));
+    expect(getHTML()).toBe('<i>old</i>');
+    await act(() => resolve('new'));
+    expect(getHTML()).toBe('<b>new</b>');
+  });
+
+  it('can pause a transition in the component', async () => {
+    const Scheduler = require('scheduler');
+    const {assertLog, waitFor, waitForAll} = require('internal-test-utils');
+    const Child = ({value, name}) => {
+      Scheduler.log(name + value);
+      return value;
+    };
+    await mount(
+      <Updated
+        render={state => (
+          <>
+            <Child name="a" value={state} />
+            <Child name="b" value={state} />
+          </>
+        )}
+      />,
+    );
+    assertLog(['a0', 'b0']);
+    React.startTransition(() => setState(1));
+    await waitFor(['a1']);
+    expect(getHTML()).toBe('00');
+    await waitForAll(['b1']);
+    expect(getHTML()).toBe('11');
+    expect(log).toEqual(['render 1']);
+  });
+
   it('shows the contexts around the component', async () => {
     const Theme = React.createContext('default');
     const Reader = () => <b>{React.useContext(Theme)}</b>;
