@@ -6,8 +6,6 @@
 // different, this looks for other places where React today could have paused, that give the
 // same page, focus, effects and errors in each step.
 
-const {createRandom} = require('./compare-runs');
-
 // How many components render before each pause. With a half, it goes on until it commits.
 const PAUSES = [
   undefined,
@@ -81,14 +79,15 @@ const countRenders = ({steps}) =>
 async function compareApp({
   runApp,
   search,
-  seed,
+  // Has to give the same numbers each time.
+  createAppRandom,
   today,
   version,
   options,
   maxRuns,
 }) {
   const run = (which, pauses) =>
-    runApp(search, which, createRandom(seed), {...options, pauses});
+    runApp(search, which, createAppRandom(), {...options, pauses});
   const {exportNames} = await run(today, []);
   options = {...options, exportNames};
   const newRun = await run(version, []);

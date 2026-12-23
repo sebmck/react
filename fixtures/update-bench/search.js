@@ -95,13 +95,14 @@ async function runPart({name, folders, seeds, isForToday, isShrinking}) {
   const search = require(path.join(FOLDER, name));
   const [a, b] = await loadVersions(folders);
   const results = [];
+  let checkCount = 0;
   if (isForToday) {
     for (const seed of seeds) {
       process.send({seed, version: b.name});
       const app = {
         runApp,
         search,
-        seed,
+        createAppRandom: () => createRandom(seed),
         today: a,
         version: b,
         options: getOptions(seed),
@@ -134,10 +135,18 @@ async function runPart({name, folders, seeds, isForToday, isShrinking}) {
         others: findOtherDifferences(runA, runB, difference),
       });
     }
-    [runA, runB].forEach(({wrong}, i) => {
+    [runA, runB].forEach(({wrong, checkCount: count}, i) => {
+      checkCount += count;
       if (wrong.length > 0) {
         results.push({seed, version: 'ab'[i], wrong});
       }
+    });
+  }
+  if (seeds.length > 20 && checkCount === 0) {
+    results.push({
+      seed: seeds[0],
+      version: 'b',
+      wrong: [{step: 0, message: "React's tree was never checked"}],
     });
   }
   return results;
