@@ -32,6 +32,33 @@ describe('SyntheticEvent', () => {
     container = null;
   });
 
+  it.each(['input', 'click'])(
+    'copies the common event fields for %s before calling the listener',
+    async type => {
+      let received;
+      const handle = event => {
+        received = event;
+      };
+      await act(() => {
+        root.render(<input onInput={handle} onClick={handle} />);
+      });
+      const EventType = type === 'click' ? MouseEvent : Event;
+      const nativeEvent = new EventType(type, {
+        bubbles: true,
+        cancelable: true,
+      });
+      nativeEvent.preventDefault();
+      container.firstChild.dispatchEvent(nativeEvent);
+      expect(received.type).toBe(type);
+      expect(received.eventPhase).toBe(Event.BUBBLING_PHASE);
+      expect(received.bubbles).toBe(true);
+      expect(received.cancelable).toBe(true);
+      expect(received.timeStamp).toBe(nativeEvent.timeStamp);
+      expect(received.defaultPrevented).toBe(true);
+      expect(received.isTrusted).toBe(nativeEvent.isTrusted);
+    },
+  );
+
   it('should be able to `preventDefault`', async () => {
     let expectedCount = 0;
 
