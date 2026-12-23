@@ -11,6 +11,7 @@
 //
 //   ROUNDS=5               The samples of so many browsers are added up.
 //   COMMITS=main,HEAD      Where the names of the functions come from, one for each build.
+//   PARTS=<file>           Those names from floor-report.js, without the commits.
 //   OUTPUT=/tmp/floor      Where the profiles are while it reads them.
 //   JSON=<file>            Also write down the cycles, and all stacks with their samples.
 
@@ -220,9 +221,12 @@ async function main() {
   );
   const repository = path.resolve(__dirname, '../..');
   const commits = (process.env.COMMITS || 'main,HEAD').split(',');
-  const parts = builds.map((_, i) =>
-    commits[i] === undefined ? new Map() : getParts(repository, [commits[i]])
-  );
+  const parts =
+    process.env.PARTS !== undefined
+      ? JSON.parse(fs.readFileSync(process.env.PARTS, 'utf8')).map(
+          names => new Map(names)
+        )
+      : commits.map(commit => getParts(repository, [commit]));
   let html = '';
   if (names.some(name => CASES[name].needsHTML)) {
     const {text} = await bundleWithBuild(
@@ -261,7 +265,7 @@ async function main() {
       {script, html: needsHTML ? html : '', loadsItself: needsHTML},
       run,
       folder,
-      sample => addSample(sample, parts[i], results[name][i])
+      sample => addSample(sample, parts[i] ?? new Map(), results[name][i])
     );
     if (process.env.KEEP !== '1') {
       fs.rmSync(folder, {recursive: true, force: true});

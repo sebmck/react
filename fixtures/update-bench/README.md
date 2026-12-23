@@ -53,6 +53,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `node small-updates.js /tmp/before /tmp/after` | How long one element takes to change, in its first 500 updates, which is what people have, and once V8 is done with it. Nothing between those is comparable. `JSON=/tmp/runs.json` saves each run. |
 | `node floor.js /tmp/before /tmp/after by-hand` | What React spends its time on in four benchmarks, next to the least that's needed: [How far it is from the floor](#how-far-it-is-from-the-floor). |
 | `ROUNDS=21 node trace-start.js /tmp/before /tmp/after` | Where the time goes when an app starts, from adding its script until a click is handled: waiting for the script, compiling, running code and collecting garbage, and how many functions are compiled. `SCENARIO=open` or `hydrate` looks at those instead, and `BUNDLER` and `INLINE` are the same as for `scenarios`. Only for Chromium. |
+| `COMMITS=<before>,<after> node compiled-features.js /tmp/before /tmp/after` | Which functions of React a page compiles until a click in it is handled, by the feature that they belong to, and how long that takes. `SCENARIO=open` or `hydrate` looks at those instead. |
 | `PACKAGES=/tmp/packages COMMITS=<before>,<after> node unused-code.js /tmp/before /tmp/after` | Which functions of React a browser reads but never calls, in a page that's hydrated and clicked and in the four apps of `library-apps`. It adds them up by file for both builds, because only what one has more of makes a difference. `JSON=<file>` also writes down each function, with its size and callers. "Never called" doesn't mean that it isn't needed: those apps have no errors or view transitions. |
 | `PACKAGES=/tmp/packages node profile-apps/metrics.js /tmp/before /tmp/after` | Everything that matters about what someone does in those apps: [All metrics of an action](#all-metrics-of-an-action). |
 | `PACKAGES=/tmp/packages node profile-apps/batch.js /tmp/before /tmp/after` | Which functions, and what V8 and the browser do, changed most: [What a batch changed](#what-a-batch-changed). |
@@ -110,6 +111,14 @@ It has nothing for the other benchmarks. `floor.js` says what the difference is 
 
 ```sh
 COMMITS=<before>,<after> node floor.js /tmp/before /tmp/after by-hand --only 'first click'
+```
+
+For a release, `floor-report.js` measures all of it in Chromium, Firefox and WebKit, and writes [the section about it](../../BRANCH_PERFORMANCE.md#how-far-from-the-floor) and the files for its pictures. It takes about an hour, and can go on if it's stopped:
+
+```sh
+node floor-report.js names /tmp/floor <commit of React today> <commit of the release>
+node floor-report.js measure /tmp/floor /tmp/today /tmp/release
+node floor-report.js write /tmp/floor --label 'release 20' --commit e3aeae89e4
 ```
 
 No version of React gets all the way there. V8 can optimize a loop that only ever calls one component more than one that has to work for all of them, so the floor of nested components is lower than it could be in practice.

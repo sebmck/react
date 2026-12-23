@@ -7,6 +7,7 @@
 //   node trace-start.js <build> [more builds]
 //
 //   ROUNDS=9, BUNDLER=webpack, INLINE=1, CPU=6   The same as in scenarios.js.
+//   JSON=<file>                           Also write down each run.
 //   SCENARIO=hydrate                      Or open, or first-click, which it is otherwise.
 
 const fs = require('fs');
@@ -219,6 +220,12 @@ async function main() {
   }
   fs.rmSync(TRACE);
   fs.rmSync(file);
+  if (process.env.JSON !== undefined) {
+    fs.writeFileSync(
+      process.env.JSON,
+      JSON.stringify({builds: builds.map(({name}) => name), runs}, null, 1)
+    );
+  }
   const names = new Set(runs.flat().flatMap(run => Object.keys(run)));
   const get = (i, name) => getMedian(runs[i].map(run => run[name] ?? 0));
   const order = [...names].sort((a, b) => get(0, b) - get(0, a));
