@@ -32,11 +32,7 @@
     ],
     "deny": [
       "Bash(yarn download-build:*)",
-      "Bash(yarn download-build-for-head:*)",
-      "Bash(npm:*)",
-      "Bash(pnpm:*)",
-      "Bash(bun:*)",
-      "Bash(npx:*)"
+      "Bash(yarn download-build-for-head:*)"
     ]
   }
 }
