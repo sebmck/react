@@ -99,7 +99,7 @@ function ReactDOMRoot(internalRoot: FiberRoot) {
 }
 
 // $FlowFixMe[prop-missing] found when upgrading Flow
-ReactDOMHydrationRoot.prototype.render = ReactDOMRoot.prototype.render =
+ReactDOMRoot.prototype.render =
   // $FlowFixMe[missing-this-annot]
   function (children: ReactNodeList): void {
     const root = this._internalRoot;
@@ -131,7 +131,7 @@ ReactDOMHydrationRoot.prototype.render = ReactDOMRoot.prototype.render =
   };
 
 // $FlowFixMe[prop-missing] found when upgrading Flow
-ReactDOMHydrationRoot.prototype.unmount = ReactDOMRoot.prototype.unmount =
+ReactDOMRoot.prototype.unmount =
   // $FlowFixMe[missing-this-annot]
   function (): void {
     if (__DEV__) {
@@ -258,17 +258,11 @@ export function createRoot(
   return new ReactDOMRoot(root);
 }
 
-// $FlowFixMe[missing-this-annot]
-function ReactDOMHydrationRoot(internalRoot: FiberRoot) {
-  this._internalRoot = internalRoot;
-}
 function scheduleHydration(target: Node) {
   if (target) {
     queueExplicitHydrationTarget(target);
   }
 }
-// $FlowFixMe[prop-missing] found when upgrading Flow
-ReactDOMHydrationRoot.prototype.unstable_scheduleHydration = scheduleHydration;
 
 export function hydrateRoot(
   container: Document | Element,
@@ -324,7 +318,11 @@ export function hydrateRoot(
   listenToAllSupportedEvents(container);
 
   // $FlowFixMe[invalid-constructor] Flow no longer supports calling new on functions
-  return new ReactDOMHydrationRoot(root);
+  const hydrationRoot = new ReactDOMRoot(root);
+  // On a prototype, a bundler would keep it and all that it needs for apps that never
+  // hydrate.
+  hydrationRoot.unstable_scheduleHydration = scheduleHydration;
+  return hydrationRoot;
 }
 
 function warnIfReactDOMContainerInDEV(container: any) {
