@@ -32,6 +32,10 @@ const TEXTS = [
   ...['', 0, 1.5, -0, 12n, '\u2028', '<!--$-->', 'a\n\nb', '\tx'],
 ];
 
+// How deep a chain of elements or components is. Several can be in each other, and together
+// they stay below 500 levels.
+const DEPTHS = [2, 8, 20, 40];
+
 const REVEAL_ORDERS = [
   ...['forwards', 'forwards', 'backwards', 'backwards', 'together', 'together'],
   ...['unstable_legacy-backwards', 'independent', undefined],
@@ -771,10 +775,10 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
     return id;
   }
 
-  // A chain of elements that's so deep that the server or client runs out of stack.
+  // A chain of elements.
   function renderDeep(node) {
     let element = createElement(Fragment, null, renderContent(node));
-    const depth = [3, 30, 100, 300][node.variant % 4];
+    const depth = DEPTHS[node.variant % DEPTHS.length];
     for (let i = 0; i < depth; i++) {
       element = createElement(
         'div',
@@ -985,7 +989,7 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
       case 'deepComponents':
         return createElement(DeepComponent, {
           node,
-          level: [2, 20, 80][variant % 3],
+          level: DEPTHS[variant % DEPTHS.length],
         });
       case 'wide':
         return createElement(

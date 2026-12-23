@@ -6,10 +6,17 @@
  */
 
 const path = require('path');
+const {AsyncLocalStorage} = require('async_hooks');
 const {Writable} = require('stream');
 const esbuild = require('esbuild');
 const {createServerApp, createServerAppState} = require('./random-server-app');
 const {FROM_ABORT} = require('./check-server-page');
+
+// Which files of React DOM to use. Bundlers and platforms take the ones for "browser" in
+// Cloudflare Workers and Deno Deploy, and "edge" in Vercel's and Netlify's edge functions. They're
+// separate files, so what works in Node says little about them.
+const RUNTIME = process.env.RUNTIME || 'node';
+const HAS_NODE_STREAMS = RUNTIME === 'node';
 
 const MODES = [
   ...['pipe', 'pipe', 'pipe', 'pipe', 'pipe when all is ready'],
@@ -27,8 +34,8 @@ async function loadServerVersion(folder, isDevelopment) {
       contents: `module.exports = {
         React: require('react'),
         ReactDOM: require('react-dom'),
-        Server: require('react-dom/server.node'),
-        Static: require('react-dom/static.node'),
+        Server: require('react-dom/server.${RUNTIME}'),
+        Static: require('react-dom/static.${RUNTIME}'),
       };`,
       resolveDir: folder,
     },
@@ -45,15 +52,55 @@ async function loadServerVersion(folder, isDevelopment) {
     format: 'cjs',
   });
   const module = {exports: {}};
-  new Function('module', 'require', result.outputFiles[0].text)(
+  new Function(
+    'module',
+    'require',
+    'AsyncLocalStorage',
+    'setTimeout',
+    'MessageChannel',
+    // Also if a bundler dropped it, or something else comes before it.
+    `'use strict';\n${result.outputFiles[0].text}`
+  )(
     module,
-    require
+    require,
+    // It's global in edge functions.
+    RUNTIME === 'edge' ? AsyncLocalStorage : undefined,
+    // The files for other platforms than Node continue in a timer or a message, and the one
+    // for Node has a few timers too. A timer
+    // takes at least a millisecond, and that's most of the time that a page would take.
+    (callback, delay) =>
+      delay > 0 ? setTimeout(callback, delay) : runSoon(callback),
+    FastMessageChannel
   );
   return module.exports;
 }
 
+const getAvailableMode = mode =>
+  HAS_NODE_STREAMS ? mode : mode.replace('pipe', 'web');
+const AVAILABLE_MODES = [...new Set(MODES.map(getAvailableMode))];
+
+// In one of ten cases, the files for other platforms get the real ones, because these let
+// other work in between.
+let usesRealTimers = false;
+
+// Sends a message as soon as possible, like setImmediate.
+class FastMessageChannel {
+  port1 = {onmessage: null};
+  port2 = {
+    postMessage: data => runSoon(() => this.port1.onmessage?.({data})),
+  };
+}
+
+function runSoon(callback) {
+  if (usesRealTimers) {
+    setTimeout(callback);
+  } else {
+    setImmediate(callback);
+  }
+}
+
 function tick() {
-  return new Promise(resolve => setImmediate(resolve));
+  return new Promise(runSoon);
 }
 
 // Collects what's written. If it's slow, each piece waits until `grant` is called.
@@ -85,7 +132,7 @@ class SlowDestination extends Writable {
 
 // How an app is rendered, and what happens meanwhile. Both builds get the same.
 function createPlan(random, tree) {
-  const mode = MODES[random(MODES.length)];
+  const mode = getAvailableMode(MODES[random(MODES.length)]);
   const requests = [...tree.requests];
   for (let i = requests.length - 1; i > 0; i--) {
     const j = random(i + 1);
@@ -104,7 +151,7 @@ function createPlan(random, tree) {
     // A render that continues can be aborted too.
     secondAbortStep: random(4) === 0 ? random(12) : -1,
     resumesInPrerender: random(3) === 0,
-    usesNodeStream: random(2) === 0,
+    usesNodeStream: random(2) === 0 && HAS_NODE_STREAMS,
     // Some data never arrives, but then it has to be aborted.
     losesData: random(4) === 0,
     cancels: random(40) === 0,
@@ -148,6 +195,7 @@ class ServerSession {
     this.abort = () => {};
     this.grant = () => {};
     this.counts = {errors: 0, resumes: 0};
+    this.headers = '';
     this.app = createServerAppState(tree);
     this.App = createServerApp(
       {
@@ -195,7 +243,12 @@ class ServerSession {
         return error.nodeId;
       }
       this.log.push(`error: ${error?.message}`);
-      if (/^This rendered a large document/.test(error?.message)) {
+      if (
+        // In production, it only has the number.
+        /^(This rendered a large document|Minified React error #561;)/.test(
+          error?.message
+        )
+      ) {
         this.hasLargeShell = true;
         return 'large';
       }
@@ -220,6 +273,7 @@ class ServerSession {
     if (options.hasHeaders) {
       result.onHeaders = headers => {
         this.call('headers');
+        this.headers += JSON.stringify(headers);
         for (const value of Object.values(headers)) {
           if (typeof value === 'string' && value.length > 5000) {
             this.problems.push('the headers are too long');
@@ -680,6 +734,7 @@ ServerSession.prototype.hadError = function () {
 
 // Runs several apps at once, and returns what each of them did.
 async function runServer(version, trees, plans, random) {
+  usesRealTimers = !HAS_NODE_STREAMS && random(10) === 0;
   const consoleErrors = [];
   const originalError = console.error;
   console.error = (...args) => consoleErrors.push(args.join(' '));
@@ -748,6 +803,7 @@ async function runServer(version, trees, plans, random) {
       partialHTML: html,
       marks,
       log: session.log,
+      headers: session.headers,
       problems: session.problems,
       consoleErrors: i === 0 ? consoleErrors : [],
       didFail: session.didFail,
@@ -765,6 +821,7 @@ async function runServer(version, trees, plans, random) {
 }
 
 module.exports = {
+  AVAILABLE_MODES,
   MODES,
   SlowDestination,
   loadServerVersion,

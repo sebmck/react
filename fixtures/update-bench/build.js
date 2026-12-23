@@ -12,6 +12,7 @@
 //   DEV=1            Make a development build, with the runtime of Fast Refresh.
 //   SERVER=1         Also build react-dom/server and Server Components for Node, for
 //                    compare-hydration.js, compare-server.js and compare-flight.js.
+//   SERVER=all       The same for each platform that has files of its own, not only for Node.
 //   COMPLETE=1       Make both, with everything that an app or its tests could use, for
 //                    library-tests.js.
 //   CHANNEL=stable   Build what npm has, instead of the experimental channel.
@@ -36,6 +37,10 @@ const IS_COMPLETE = process.env.COMPLETE === '1';
 const ENTRY_POINTS =
   'react/index,react/jsx,react/compiler-runtime,' +
   'react-dom/index,react-dom/client,scheduler' +
+  (process.env.SERVER === 'all'
+    ? ',react-dom-server,react.react-server,jsx-runtime.react-server,' +
+      'react-dom.react-server,react-server-dom-webpack'
+    : '') +
   (process.env.SERVER === '1'
     ? ',react-dom-server.node,react-dom-server-legacy.node,react.react-server,' +
       'jsx-runtime.react-server,react-dom.react-server,' +

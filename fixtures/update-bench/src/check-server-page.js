@@ -10,7 +10,11 @@
 const {JSDOM, VirtualConsole} = require('jsdom');
 const {createClock, installGlobals} = require('./compare-runs');
 const {findMissing} = require('./final-check');
-const {createServerApp, createServerAppState} = require('./random-server-app');
+const {
+  createServerApp,
+  createServerAppState,
+  forEachNode,
+} = require('./random-server-app');
 
 const EMPTY_PAGE = '<!doctype html><html><head></head><body></body></html>';
 const FRAGMENT_START =
@@ -389,6 +393,19 @@ function hasError(items, canFallbackFail) {
   });
 }
 
+// Whether this component is in the content of the boundary, however deep.
+function isInside(tree, boundaryId, id) {
+  let result = false;
+  forEachNode(tree.children, node => {
+    if (node.id === boundaryId) {
+      forEachNode(node.children, inner => {
+        result = result || inner.id === id;
+      });
+    }
+  });
+  return result;
+}
+
 const FROM_ABORT = 'aborted';
 const FALLBACK = ' fallback';
 
@@ -454,7 +471,9 @@ function compareWithMap(mapItems, allPageItems, path, result) {
               false
             : b.digest === FROM_ABORT
               ? !result.canAbort
-              : !hasError(a.content, true)
+              : !hasError(a.content, true) &&
+                // An aborted page can also say what failed inside of this one.
+                !(result.canAbort && isInside(result.tree, a.id, b.digest))
         ) {
           problems.push(
             `${name} shows its fallback for no reason (${b.digest})`
@@ -544,6 +563,7 @@ async function checkServerPage(version, tree, run, options) {
     resources: [],
     finishedPage: null,
     canAbort: run.canAbort,
+    tree,
     // See "What isn't a bug" in compare-server.js.
     canMissFallback:
       run.wasAborted && (run.mode === 'prerender' || run.mode === 'resume'),

@@ -32,11 +32,16 @@
  *
  *   ONLY=resume,pipe  Only render in these ways. The others are "pipe when all is ready",
  *                     "web", "web when all is ready", "prerender" and "string".
+ *   RUNTIME=edge      Use the files for edge functions. Also "browser", which Workers use
+ *                     too. The default is "node", and Bun's files aren't compared.
  *   SHOW=10           Print the first 10 of each problem, instead of 2.
  *   REDUCE=0          Don't make apps with a problem smaller.
  *   VERBOSE=1         Print the app and the HTML of every seed.
  *   DEV=1             The builds are development builds. Their warnings are problems too.
  *   SAME=0            Don't compare the builds.
+ *   EXACT=1           All of the HTML, the headers and the order of callbacks have to be the
+ *                     same. For two builds of almost the same code, such as before and
+ *                     after a planted mistake.
  *
  *   It exits with 1 if build b has a problem that a doesn't have, or if the pages
  *   are different.
@@ -50,116 +55,33 @@
  * What it can't check
  *
  *   - What someone sees while the page arrives, how it looks, and view transitions.
- *   - What's different between Node and the builds for browsers, Bun and other servers.
  *   - Server Components. compare-flight.js has them.
  */
 
 const v8 = require('v8');
 const vm = require('vm');
 const {findBuilds} = require('./builds');
-const {createRandom, loadVersion} = require('./src/compare-runs');
+const {createRandom} = require('./src/compare-runs');
+const {forEachNode} = require('./src/random-server-app');
+const {MODES} = require('./src/run-server');
 const {
-  createRandomServerTree,
-  forEachNode,
-} = require('./src/random-server-app');
-const {checkServerPage} = require('./src/check-server-page');
-const {
-  MODES,
-  createPlan,
-  loadServerVersion,
-  runServer,
-} = require('./src/run-server');
+  createCase,
+  describeCase,
+  findDifference,
+  getKind,
+  hasKind,
+  loadBuild,
+  runCase,
+  shortenHTML,
+} = require('./src/server-cases');
 
 const SEEDS_PER_MEMORY_CHECK = 100;
 const MAX_REDUCTIONS = 400;
 
-const isDevelopment = process.env.DEV === '1';
 const ONLY = process.env.ONLY ? process.env.ONLY.split(',') : null;
 
 v8.setFlagsFromString('--expose-gc');
 const collectGarbage = vm.runInNewContext('gc');
-
-function createCase(seed) {
-  const random = createRandom(seed);
-  const count = random(6) === 0 ? 2 + random(2) : 1;
-  const trees = [];
-  const plans = [];
-  for (let i = 0; i < count; i++) {
-    const tree = createRandomServerTree(random);
-    let plan = createPlan(random, tree);
-    while (ONLY !== null && !ONLY.includes(plan.mode)) {
-      plan = createPlan(random, tree);
-    }
-    trees.push(tree);
-    plans.push(plan);
-  }
-  return {
-    seed,
-    trees,
-    plans,
-    page: {
-      timePerTick: [1, 50, 400, 3000][random(4)],
-      loadsStylesheetsEarly: random(2) === 0,
-      hydrates: random(3) === 0,
-    },
-  };
-}
-
-function hasKind(tree, kind) {
-  let result = false;
-  forEachNode(tree.children, node => {
-    result = result || node.kind === kind;
-  });
-  return result;
-}
-
-// Renders all apps of a case with one build, and checks them.
-async function runCase(version, testCase) {
-  const {trees, plans, page, seed} = testCase;
-  const runs = await runServer(
-    version.server,
-    trees,
-    plans,
-    createRandom(seed + 7)
-  );
-  const results = [];
-  for (let i = 0; i < runs.length; i++) {
-    const run = runs[i];
-    const check = await checkServerPage(version.client, trees[i], run, page);
-    const problems = [...run.problems, ...check.problems];
-    if (run.didFail && !check.mayNotRender && !run.canAbort) {
-      problems.push('it failed, but nothing in the app did');
-    }
-    if (isDevelopment) {
-      problems.push(...run.consoleErrors.map(text => `it logged: ${text}`));
-    }
-    results.push({
-      run,
-      problems,
-      counts: check.counts,
-      finishedPage: check.finishedPage,
-    });
-  }
-  return results;
-}
-
-// The same problem in another app has other names and numbers.
-function getKind(problem) {
-  return (
-    problem
-      .split('\n')[0]
-      .replace(/n\d+/g, 'n')
-      .replace(/\[.*\]/g, '[...]')
-      // Where it is.
-      .replace(/^.*(?= (still waits|shows its|doesn't say))/, 'a boundary')
-      .replace(/^in .*?, there's .* instead of .*$/, 'the page is different')
-      .replace(/there's .* instead of .*/, 'there is something else')
-      .replace(/:[0-9a-f]+/g, ':0')
-      .replace(/_R_\w+/g, '_R_')
-      .replace(/\d+/g, '0')
-      .slice(0, 160)
-  );
-}
 
 // -----------------------------------------------------------------------------
 // Making an app smaller
@@ -311,54 +233,6 @@ async function reduce(testCase, hasProblem) {
   return smallest;
 }
 
-const NODE_DETAILS = [
-  ...['variant', 'isLarge', 'props', 'revealOrder', 'tail', 'isIterable'],
-];
-
-// What React's scripts contain is always the same.
-function shortenHTML(html) {
-  return html
-    .replace(
-      /<script[^>]*>(addEventListener|\$RQ=|\$R[MVB]=)[^]*?(\$R[CR]\(|<\/script>)/g,
-      '<script>...$2'
-    )
-    .replace(/(x{10}|(large ){5})(x|large )*/g, '$1...')
-    .slice(0, 2500);
-}
-
-function describeCase(testCase) {
-  const lines = [];
-  const describeNode = (node, indentation, name = node.kind) => {
-    const details = [];
-    for (const key of NODE_DETAILS) {
-      if (node[key]) {
-        details.push(`${key}=${JSON.stringify(node[key])}`);
-      }
-    }
-    lines.push(`${indentation}${node.id} ${name} ${details.join(' ')}`);
-    node.children.forEach(child => describeNode(child, indentation + '  '));
-    if (node.fallback) {
-      node.fallback.forEach(child =>
-        describeNode(child, indentation + '  ', `(fallback) ${child.kind}`)
-      );
-    }
-  };
-  testCase.trees.forEach((tree, i) => {
-    const {options, ...plan} = testCase.plans[i];
-    const used = Object.fromEntries(
-      [...Object.entries(plan), ...Object.entries(options)].filter(
-        ([, value]) => value && value !== -1 && value.length !== 0
-      )
-    );
-    lines.push(`  ${JSON.stringify(used)}`);
-    lines.push(
-      `  ${tree.isDocument ? `a document (${tree.documentVariant})` : 'a part of a page'}`
-    );
-    tree.children.forEach(node => describeNode(node, '    '));
-  });
-  return lines.join('\n');
-}
-
 // -----------------------------------------------------------------------------
 // The command
 // -----------------------------------------------------------------------------
@@ -392,16 +266,6 @@ function parseArguments() {
   };
 }
 
-async function loadBuild(name, folder) {
-  return {
-    name,
-    server: await loadServerVersion(folder, isDevelopment),
-    client: await loadVersion(name, folder, isDevelopment),
-    // Finished renders, which should be gone after a while.
-    finished: [],
-  };
-}
-
 function addCounts(total, counts) {
   for (const name in counts) {
     total[name] = (total[name] || 0) + counts[name];
@@ -424,26 +288,6 @@ async function findMemoryProblems(version) {
   const left = version.finished.filter(({ref}) => ref.deref() !== undefined);
   version.finished = [];
   return left;
-}
-
-// Builds can do the same work in one step more or less. Then the parts of the page arrive
-// in another way, and it depends on that what an abort still reaches. So this compares the
-// finished pages, and only which callbacks ran.
-function findDifference(a, b) {
-  if ([a, b].some(({run}) => run.wasCanceled || run.wasAborted)) {
-    return null;
-  }
-  const texts = {
-    page: result => String(result.finishedPage),
-    callbacks: result => [...result.run.log].sort().join('\n'),
-  };
-  for (const name in texts) {
-    const [textA, textB] = [a, b].map(texts[name]);
-    if (textA !== textB) {
-      return {name, textA, textB};
-    }
-  }
-  return null;
 }
 
 function printTexts({name, textA, textB}) {
@@ -484,7 +328,7 @@ async function main() {
   };
 
   for (let seed = firstSeed; seed <= lastSeed; seed++) {
-    const testCase = createCase(seed);
+    const testCase = {...createCase(createRandom(seed), seed + 7), seed};
     countKinds(kinds, testCase);
     const resultsA = a === null ? null : await runCase(a, testCase);
     const resultsB = await runCase(b, testCase);
