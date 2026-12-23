@@ -138,7 +138,6 @@ export function markViewTransitionInParents(viewTransition: Fiber): void {
 function moveContent(work: Fiber, permanent: Fiber): void {
   permanent.pendingProps = work.pendingProps;
   permanent.memoizedProps = work.memoizedProps;
-  permanent.index = work.index;
   permanent.flags = work.flags;
   permanent.lanes = work.lanes;
   permanent.alternate = null;
@@ -210,7 +209,7 @@ function settleChildren(
 ): void {
   let child = firstChild;
   if (hasPartialChildren(work)) {
-    // The list of children stays as it is.
+    // The list of children stays as it is, and so does their index.
     while (child !== null) {
       const childPermanent: Fiber = child.alternate as any;
       if (
@@ -235,6 +234,7 @@ function settleChildren(
     if (childPermanent !== null) {
       kept = childPermanent;
       settle(child, childPermanent, depth);
+      kept.index = child.index;
     }
     kept.return = permanent;
     if (previous === null) {

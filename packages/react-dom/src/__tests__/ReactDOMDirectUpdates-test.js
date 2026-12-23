@@ -3934,6 +3934,105 @@ describe('ReactDOMDirectUpdates', () => {
     });
   });
 
+  describe('rows that move while a transition that updates them is paused', () => {
+    let log;
+    let setRows;
+    let setCounts;
+
+    let Row;
+    const createRow = () =>
+      React.memo(({id}) => {
+        const [count, setCount] = React.useState(0);
+        setCounts[id] = () => setCount(previous => previous + 1);
+        Scheduler.log(id);
+        React.useInsertionEffect(() => {
+          log.push(`insertion ${id}`);
+        }, [id, count]);
+        React.useLayoutEffect(() => {
+          log.push(`layout ${id}`);
+        }, [id, count]);
+        return (
+          <li>
+            <b key={count}>{id + count}</b>
+            <Inner />
+          </li>
+        );
+      });
+    // Together with the new element, this makes a render pause inside of a row.
+    const Inner = () => null;
+    // The list has no attribute that changes, so its rows move without a fiber for it.
+    const List = () => {
+      const [rows, _setRows] = React.useState(['a', 'b', 'c', 'd']);
+      setRows = _setRows;
+      return (
+        <ul>
+          {rows.map(id => (
+            <Row key={id} id={id} />
+          ))}
+        </ul>
+      );
+    };
+
+    // Updates some rows in a transition, which pauses inside of the last one. Then the list
+    // changes, and the transition finishes.
+    async function changeWhilePaused(updated, nextRows) {
+      React.startTransition(() => updated.forEach(id => setCounts[id]()));
+      if (updated.length > 0) {
+        await waitFor(updated);
+      }
+      ReactDOM.flushSync(() => setRows(nextRows));
+      Scheduler.unstable_clearLog();
+      await act(() => {});
+      Scheduler.unstable_clearLog();
+    }
+    const getRows = () =>
+      Array.from(container.querySelectorAll('li'), li => li.textContent);
+
+    beforeEach(async () => {
+      log = [];
+      setCounts = {};
+      Row = createRow();
+      await render(<List />);
+      Scheduler.unstable_clearLog();
+    });
+
+    // Afterwards, an update of all rows runs their effects in the order of the list.
+    const updateAll = async rows => {
+      log = [];
+      await act(() => rows.forEach(id => setCounts[id]()));
+      Scheduler.unstable_clearLog();
+    };
+
+    [
+      ['are reversed', ['a', 'b'], ['d', 'c', 'b', 'a']],
+      ['are swapped', ['a', 'c'], ['b', 'a', 'd', 'c']],
+      ['move when others are removed', ['a'], ['d', 'a']],
+      ['follow a new one', ['a'], ['new', 'a']],
+    ].forEach(([name, updated, nextRows]) => {
+      it(`keeps the order of rows that ${name}`, async () => {
+        await changeWhilePaused(updated, nextRows);
+        expect(getRows()).toEqual(
+          nextRows.map(id => id + (updated.includes(id) ? 1 : 0)),
+        );
+        await updateAll(nextRows);
+        expect(log.filter(entry => entry.startsWith('insertion'))).toEqual(
+          nextRows.map(id => `insertion ${id}`),
+        );
+        expect(log.filter(entry => entry.startsWith('layout'))).toEqual(
+          nextRows.map(id => `layout ${id}`),
+        );
+      });
+    });
+
+    // The list was a circle after this, so looking for the next element never ended.
+    it('can move rows again after they moved during a pause', async () => {
+      await changeWhilePaused([], ['c', 'a', 'b']);
+      await changeWhilePaused(['a', 'b'], ['c', 'b', 'd']);
+      await changeWhilePaused(['c', 'b'], ['b', 'c']);
+      expect(getRows()).toEqual(['b2', 'c1']);
+    });
+  });
+
   // A transition removed it and paused. What it had to clean up was decided then.
   it('cleans up an effect that mounts in something while its removal is paused', async () => {
     const log = [];
