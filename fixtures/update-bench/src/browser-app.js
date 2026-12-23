@@ -391,7 +391,42 @@ const cases = {
       )
     );
   },
+  // A root in the page of an iframe that's gone. Its document has no window anymore.
+  removedIframe() {
+    const ref = useRef(null);
+    useEffect(() => {
+      const root = createRoot(ref.current.contentDocument.body);
+      window.inside = ref.current.contentDocument;
+      window.unmountInside = () => root.unmount();
+      flushSync(() => root.render(<InsideOfIframe />));
+    }, []);
+    return <iframe ref={ref} id="frame" />;
+  },
 };
+
+function InsideOfIframe() {
+  const keys = useWindowState('insideKeys', ['a', 'b']);
+  useLayoutEffect(() => {
+    log.push('commit ' + keys);
+  }, [keys]);
+  useEffect(() => () => log.push('cleanup'), []);
+  return (
+    <main onFocus={logEvent} onBlur={logEvent}>
+      {keys.map(key => (
+        <p key={key} onMouseEnter={logCurrent}>
+          <input id={'input-' + key} defaultValue={key} />
+        </p>
+      ))}
+      <input id="controlled" value={keys.join()} onChange={logEvent} />
+      <select value={keys[0]} onChange={logEvent}>
+        {keys.map(key => (
+          <option key={key}>{key}</option>
+        ))}
+      </select>
+      <x-inside keys={keys} />
+    </main>
+  );
+}
 
 function Row({id, count}) {
   const [own] = useState(id);

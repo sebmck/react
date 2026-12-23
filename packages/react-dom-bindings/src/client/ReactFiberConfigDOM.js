@@ -1937,6 +1937,8 @@ function createMeasurement(
     view:
       // If the instance was within the bounds of the viewport. We don't care as
       // much about if it was fully occluded because then it can still pop out.
+      // Nothing is if the iframe around it was removed.
+      ownerWindow !== null &&
       rect.bottom >= 0 &&
       rect.right >= 0 &&
       rect.top <= ownerWindow.innerHeight &&
@@ -2118,7 +2120,8 @@ function waitForImageToLoad(this: HTMLImageElement, resolve: () => void) {
 const MAX_NAMES_TO_OPTIMIZE = 50;
 
 function getPendingNavigation(ownerDocument: any): any {
-  const navigation = ownerDocument.defaultView.navigation;
+  const ownerWindow = ownerDocument.defaultView;
+  const navigation = ownerWindow && ownerWindow.navigation;
   const pendingNavigation = navigation && navigation.transition;
   // Our own loading indicator is a navigation too. It only stops when all transitions
   // are done, and those wait for the view transition that asks this.
@@ -2153,8 +2156,10 @@ export function startViewTransition(
     startedViewTransitionAnimations = [];
     viewTransitionNameCount = 0;
     flushViewTransitionNames();
+    // If its iframe was removed, the page has no window. Then there's nothing to animate,
+    // and this throws, like in a browser without view transitions.
     // $FlowFixMe[prop-missing]
-    const transition = ownerDocument.startViewTransition({
+    const transition = ownerDocument.defaultView.document.startViewTransition({
       update() {
         // Note: We read the existence of a pending navigation before we apply the
         // mutations. That way we're not waiting on a navigation that we spawned
@@ -2189,6 +2194,7 @@ export function startViewTransition(
             if (!suspenseyImage.complete) {
               const rect = suspenseyImage.getBoundingClientRect();
               const inViewport =
+                ownerWindow !== null &&
                 rect.bottom > 0 &&
                 rect.right > 0 &&
                 rect.top < ownerWindow.innerHeight &&
@@ -6272,14 +6278,19 @@ export function suspendOnActiveViewTransition(
   state: SuspendedState,
   rootContainer: Container,
 ): boolean {
-  const ownerDocument =
+  const ownerDocument: any =
     rootContainer.nodeType === DOCUMENT_NODE
       ? rootContainer
       : rootContainer.ownerDocument;
-  state.viewTransitionDocument = ownerDocument as any;
-  // $FlowFixMe[prop-missing]
+  state.viewTransitionDocument = ownerDocument;
+  const {defaultView} = ownerDocument;
   const activeViewTransition = ownerDocument.__reactViewTransition;
-  if (activeViewTransition == null) {
+  if (
+    activeViewTransition == null ||
+    // If the iframe around the page was removed, some browsers never finish it.
+    !defaultView ||
+    !defaultView.document
+  ) {
     return false;
   }
   waitForLoading(state, activeViewTransition.finished);

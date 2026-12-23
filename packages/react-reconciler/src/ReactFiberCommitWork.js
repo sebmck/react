@@ -297,7 +297,7 @@ let offscreenSubtreeWasHidden: boolean = false;
 let offscreenDirectParentIsHidden: boolean = false;
 
 // Used to track if a form needs to be reset at the end of the mutation phase.
-let needsFormReset = false;
+let formsToReset: null | Array<FormInstance> = null;
 
 let nextEffect: Fiber | null = null;
 
@@ -1887,7 +1887,12 @@ function commitMutationEffectsOnFiber(
         }
 
         if (flags & FormReset) {
-          needsFormReset = true;
+          // This doesn't look for them in the tree later. Fibers that this commit didn't
+          // work on keep the flags of an earlier one, so their forms would reset again.
+          if (formsToReset === null) {
+            formsToReset = [];
+          }
+          formsToReset.push(finishedWork.stateNode);
           if (__DEV__) {
             if (finishedWork.type !== 'form') {
               // Paranoid coding. In case we accidentally start using the
@@ -1972,18 +1977,16 @@ function commitMutationEffectsOnFiber(
         }
       }
 
-      if (needsFormReset) {
+      if (formsToReset !== null) {
         // A form component requested to be reset during this commit. We do this
         // after all mutations in the rest of the tree so that `defaultValue`
         // will already be updated. This way you can update `defaultValue` using
         // data sent by the server as a result of the form submission.
-        //
-        // Theoretically we could check finishedWork.subtreeFlags & FormReset,
-        // but the FormReset bit is overloaded with other flags used by other
-        // fiber types. So this extra variable lets us skip traversing the tree
-        // except when a form was actually submitted.
-        needsFormReset = false;
-        recursivelyResetForms(finishedWork);
+        const forms = formsToReset;
+        formsToReset = null;
+        for (let i = 0; i < forms.length; i++) {
+          resetFormInstance(forms[i]);
+        }
       }
 
       if (enableProfilerTimer && enableProfilerCommitHooks) {
@@ -2395,24 +2398,6 @@ function commitReconciliationEffects(
   if (flags & Hydrating) {
     commitUninsertedPlacement(finishedWork);
     finishedWork.flags &= ~Hydrating;
-  }
-}
-
-function recursivelyResetForms(parentFiber: Fiber) {
-  if (parentFiber.subtreeFlags & FormReset) {
-    let child = parentFiber.child;
-    while (child !== null) {
-      resetFormOnFiber(child);
-      child = child.sibling;
-    }
-  }
-}
-
-function resetFormOnFiber(fiber: Fiber) {
-  recursivelyResetForms(fiber);
-  if (fiber.tag === HostComponent && fiber.flags & FormReset) {
-    const formInstance: FormInstance = fiber.stateNode;
-    resetFormInstance(formInstance);
   }
 }
 

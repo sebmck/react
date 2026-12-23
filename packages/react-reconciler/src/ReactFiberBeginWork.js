@@ -2234,7 +2234,12 @@ function mountLazyComponent(
     }
   }
 
-  const loggedComponent = getComponentNameFromType(Component) || Component;
+  // In production, this says which kind of thing it is, like Symbol(react.portal). It isn't
+  // worth it to know the names of all kinds of types for one mistake.
+  const loggedComponent = __DEV__
+    ? getComponentNameFromType(Component) || Component
+    : // eslint-disable-next-line react-internal/safe-string-coercion
+      String((Component && Component.$$typeof) || Component);
 
   // This message intentionally doesn't mention ForwardRef or MemoComponent
   // because the fact that it's a separate type of work is an

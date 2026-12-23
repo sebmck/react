@@ -68,7 +68,9 @@ import {
   Layout as HookLayout,
   Insertion as HookInsertion,
   Passive as HookPassive,
+  Store as HookStore,
 } from './ReactHookEffectTags';
+import {updateStoreInstance} from './ReactFiberHooks';
 import {didWarnAboutReassigningProps} from './ReactFiberBeginWork';
 import {
   markComponentPassiveEffectMountStarted,
@@ -178,7 +180,18 @@ export function commitHookEffectListMount(
           if ((flags & HookInsertion) !== NoHookEffect) {
             willRunCallback();
           }
-          if (__DEV__) {
+          if ((effect.tag & HookStore) !== NoHookEffect) {
+            if (__DEV__) {
+              runWithFiberInDEV(
+                finishedWork,
+                updateStoreInstance,
+                finishedWork,
+                effect,
+              );
+            } else {
+              updateStoreInstance(finishedWork, effect);
+            }
+          } else if (__DEV__) {
             if ((flags & HookInsertion) !== NoHookEffect) {
               setIsRunningInsertionEffect(true);
             }

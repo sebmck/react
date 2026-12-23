@@ -14,7 +14,6 @@ import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {isAttributeValue} from './DOMPropertyOperations';
 import {getToStringValue, toString} from './ToStringValue';
 import {
-  getTrackedValue,
   isCheckable,
   isChanging,
   track,
@@ -100,16 +99,19 @@ function setOrRemoveAttribute(
   node: HTMLInputElement,
   name: 'type' | 'name',
   value: any,
+  isNew: boolean,
 ): void {
   if (!isAttributeValue(value)) {
-    node.removeAttribute(name);
+    if (!isNew) {
+      node.removeAttribute(name);
+    }
     return;
   }
   if (__DEV__) {
     checkAttributeStringCoercion(value, name);
   }
   const stringValue = '' + value;
-  if (node.getAttribute(name) !== stringValue) {
+  if (isNew || node.getAttribute(name) !== stringValue) {
     node[name] = stringValue;
   }
 }
@@ -138,7 +140,7 @@ export function updateInput(
   }
 
   if (isOtherType || type !== lastProps.type) {
-    setOrRemoveAttribute(node, 'type', type);
+    setOrRemoveAttribute(node, 'type', type, false);
     currentType = node.type;
   }
 
@@ -181,6 +183,9 @@ export function updateInput(
   //  2. The defaultValue React property
   //  3. Otherwise there should be no change
   if (value != null) {
+    // Then the default doesn't change the value anymore. It does for a range in WebKit,
+    // because its steps start at the default.
+    const isWritten = canWrite && currentType !== 'range';
     if (
       currentType === 'number' &&
       // We explicitly want to coerce to number here if possible.
@@ -191,14 +196,14 @@ export function updateInput(
       // "0.0" for 0). Mirror what's displayed, like the value setter does.
       // Not redundant with the assignment above: browsers sanitize invalid
       // assigned values to "", in which case we sync the React value below.
-      updateDefaultValue(node, node.value);
+      updateDefaultValue(node, node.value, isWritten);
     } else {
-      updateDefaultValue(node, value);
+      updateDefaultValue(node, value, isWritten);
     }
   } else if (defaultValue != null) {
-    updateDefaultValue(node, defaultValue);
+    updateDefaultValue(node, defaultValue, false);
   } else if (lastProps.defaultValue != null) {
-    updateDefaultValue(node, null);
+    updateDefaultValue(node, null, false);
   }
 
   // The checked attribute only changes when it needs
@@ -219,7 +224,7 @@ export function updateInput(
     node.checked = toChecked(checked);
   }
 
-  setOrRemoveAttribute(node, 'name', name);
+  setOrRemoveAttribute(node, 'name', name, false);
 }
 
 export function initInput(
@@ -229,7 +234,7 @@ export function initInput(
 ) {
   const node: HTMLInputElement = element as any;
 
-  setOrRemoveAttribute(node, 'type', type);
+  setOrRemoveAttribute(node, 'type', type, !isHydrating);
 
   if (value != null || defaultValue != null) {
     const defaultValueStr =
@@ -284,8 +289,8 @@ export function initInput(
   node.defaultChecked = initialChecked;
 
   // Name needs to be set at the end so that it applies atomically to connected radio buttons.
-  setOrRemoveAttribute(node, 'name', name);
-  track(node, getTrackedValue(node));
+  setOrRemoveAttribute(node, 'name', name, !isHydrating);
+  track(node, null);
 }
 
 /** @noinline */

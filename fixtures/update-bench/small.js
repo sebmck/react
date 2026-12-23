@@ -52,8 +52,17 @@ async function main() {
   for (const build of builds) {
     scripts.push((await bundleWithBuild(build, 'src/small-app.js')).text);
   }
-  const allNames = await withNewBrowser(scripts[0], page =>
-    page.evaluate(() => window.caseNames)
+  const namesOfBuilds = [];
+  for (const script of scripts) {
+    namesOfBuilds.push(
+      await withNewBrowser(script, page =>
+        page.evaluate(() => window.caseNames)
+      )
+    );
+  }
+  // React 19 doesn't have everything that newer versions have.
+  const allNames = namesOfBuilds[0].filter(name =>
+    namesOfBuilds.every(names => names.includes(name))
   );
   const names = takePart(
     separator === -1

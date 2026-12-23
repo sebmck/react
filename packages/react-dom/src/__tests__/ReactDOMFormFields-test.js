@@ -1338,6 +1338,54 @@ describe('ReactDOMFormFields', () => {
     expect(log).toEqual(['+1', '+12']);
   });
 
+  it('does not ask other fields with the same state for the event or their value again', async () => {
+    let setValue;
+    function App() {
+      const [value, _setValue] = React.useState('a');
+      setValue = _setValue;
+      return <input id="field" value={value} onChange={() => {}} />;
+    }
+    await act(() => root.render(<App />));
+    // What each of these asks for is slow, and a form can have hundreds of them.
+    let reads = 0;
+    let eventReads = 0;
+    const {prototype} = HTMLInputElement;
+    const valueDescriptor = Object.getOwnPropertyDescriptor(prototype, 'value');
+    const eventDescriptor = Object.getOwnPropertyDescriptor(window, 'event');
+    const node = find('field');
+    const ownDescriptor = Object.getOwnPropertyDescriptor(node, 'value');
+    Object.defineProperty(node, 'value', {
+      ...ownDescriptor,
+      get() {
+        reads++;
+        return valueDescriptor.get.call(this);
+      },
+    });
+    Object.defineProperty(window, 'event', {
+      configurable: true,
+      get() {
+        // Only what the field asks for. React also needs it for the priority.
+        if (/inputValueTracking/.test(new Error().stack)) {
+          eventReads++;
+        }
+        return undefined;
+      },
+    });
+    try {
+      await act(() => setValue('b'));
+    } finally {
+      if (eventDescriptor) {
+        Object.defineProperty(window, 'event', eventDescriptor);
+      } else {
+        delete window.event;
+      }
+    }
+    expect(valueDescriptor.get.call(node)).toBe('b');
+    expect(node.getAttribute('value')).toBe('b');
+    expect(reads).toBe(1);
+    expect(eventReads).toBe(0);
+  });
+
   it('does not call onChange if a script sets a value and dispatches an event', async () => {
     await act(() =>
       root.render(<input id="field" onChange={() => log.push('change')} />),

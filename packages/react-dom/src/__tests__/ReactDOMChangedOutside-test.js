@@ -285,6 +285,31 @@ describe('ReactDOMChangedOutside', () => {
     expect(errors).toEqual([]);
   });
 
+  // Safari puts a text of its own into the container, which we can't tell from one of the app.
+  ['Chrome', 'Edge', 'Firefox'].forEach(name => {
+    it(`removes a portal that ${name} translated along with its component`, async () => {
+      const target = document.createElement('div');
+      function Tooltip() {
+        return ReactDOM.createPortal(
+          <>
+            hello <b>world</b>
+          </>,
+          target,
+        );
+      }
+      await render(
+        <main>
+          <Tooltip />
+        </main>,
+      );
+      translators[name](target);
+      await render(<main />);
+      expect(target.innerHTML).toBe('');
+      await act(() => root.unmount());
+      expect(target.innerHTML).toBe('');
+    });
+  });
+
   it('does not move the nodes of another portal into the same container', async () => {
     const target = document.createElement('div');
     const App = ({shown}) => (
