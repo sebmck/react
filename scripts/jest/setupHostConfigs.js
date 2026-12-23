@@ -3,6 +3,7 @@
 const fs = require('fs');
 const nodePath = require('path');
 const inlinedHostConfigs = require('../shared/inlinedHostConfigs');
+const {checkFiberTree, namesOfFlags} = require('../shared/checkFiberTree');
 
 if (__EXPERIMENTAL__) {
   jest.mock('shared/ReactFeatureFlags', () =>
@@ -182,3 +183,33 @@ if (global.__PERSISTENT__) {
     jest.requireActual('react-noop-renderer/persistent')
   );
 }
+
+// After each commit, once its result is in the permanent tree. A test fails if a parent there
+// forgot something, also if nothing on the page is wrong yet. See setupTests.js.
+jest.mock('react-reconciler/src/ReactFiberPermanentTree', () => {
+  const actual = jest.requireActual(
+    'react-reconciler/src/ReactFiberPermanentTree'
+  );
+  const permanentFiber = jest.requireActual(
+    'react-reconciler/src/ReactFiberPermanentFiber'
+  );
+  const flags = jest.requireActual('react-reconciler/src/ReactFiberFlags');
+  for (const name in namesOfFlags) {
+    if (flags[name] !== namesOfFlags[name]) {
+      throw new Error(
+        `Change ${name} in scripts/shared/checkFiberTree.js too.`
+      );
+    }
+  }
+  return {
+    ...actual,
+    settlePermanentTree() {
+      const work = permanentFiber.unsettledRootFiber;
+      actual.settlePermanentTree();
+      const missing = global.missingInFiberTree;
+      if (work !== null && work.alternate !== null && missing != null) {
+        missing.push(...checkFiberTree(work.stateNode.current).missing);
+      }
+    },
+  };
+});

@@ -50,6 +50,8 @@ describe('ReactDOMPartialChildren', () => {
   }
 
   it('only visits possible readers when a context changes', async () => {
+    // Only React may look at the tree here.
+    global.missingInFiberTree = null;
     const root = ReactDOMClient.createRoot(container);
     const A = React.createContext(0);
     const B = React.createContext(0);
@@ -261,6 +263,8 @@ describe('ReactDOMPartialChildren', () => {
   });
 
   it('visits a few updated rows in tree order without scanning the list', async () => {
+    // Only React may look at the tree here.
+    global.missingInFiberTree = null;
     const root = ReactDOMClient.createRoot(container);
     const setters = [];
     const effects = [];

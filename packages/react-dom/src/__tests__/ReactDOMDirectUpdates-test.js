@@ -3871,6 +3871,8 @@ describe('ReactDOMDirectUpdates', () => {
     });
 
     it('looks only once at what else is around it if a parent needs a fiber', async () => {
+      // Only React may look at the tree here.
+      global.missingInFiberTree = null;
       const Outer = React.createContext('outer');
       const Inner = React.createContext('inner');
       const promise = new Promise(() => {});

@@ -806,7 +806,11 @@ describe('ReactResumingContextFuzz', () => {
         if (app.isGone()) {
           throw STOP;
         }
-        if (difference !== null) {
+        const missing = global.missingInFiberTree;
+        if (missing.length > 0) {
+          failure = {reason: 'missing in the tree', message: missing[0]};
+          global.missingInFiberTree = [];
+        } else if (difference !== null) {
           failure = {reason: 'different', ...difference};
         } else if (internalErrors.length > 0) {
           failure = {reason: internalErrors[0]};

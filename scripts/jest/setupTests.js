@@ -65,6 +65,20 @@ if (process.env.REACT_CLASS_EQUIVALENCE_TEST) {
     }
   });
 
+  // What parents in React's tree have forgotten about their children. A test that counts how
+  // often React looks at something can set this to null, so that nothing else does.
+  beforeEach(() => {
+    global.missingInFiberTree = [];
+  });
+  afterEach(() => {
+    const missing = global.missingInFiberTree;
+    if (missing !== null && missing.length > 0) {
+      throw new Error(
+        'React forgot something in its tree:\n' + missing.slice(0, 5).join('\n')
+      );
+    }
+  });
+
   // Patch the console to assert that all console error/warn/log calls assert.
   patchConsoleMethods({includeLog: !!process.env.CI});
   beforeEach(resetAllUnexpectedConsoleCalls);
