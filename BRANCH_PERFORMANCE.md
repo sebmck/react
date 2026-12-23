@@ -33,7 +33,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 | **Is it faster?** | Small updates and long lists mostly are: in Chrome's engine, 42 of 53 small cases are faster and 6 slower. **An ordinary app mostly isn't:** [opening pages and going to another one](#the-ordinary-app-in-each-browser) take 7 to 18% longer until React is done | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.4x as long](BRANCH.md#known-gaps) |
 | **Does the larger bundle matter?** | [Yes, a little, on each first visit](#does-the-larger-bundle-matter). A page can be used 6 to 25 ms later than with React today on a fast connection, and 50 to 80 ms later on a slow one | In our small app and in tldraw, faster updates never make up for it. In react-admin and antd they may, after 50 to 80 clicks or keys, but we can't say that for sure. For people who come back with the script in their cache, we couldn't measure a difference |
 | **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 59% of the functions for the edge. The small cases are measured in [three browsers](#in-each-browser), and so is an ordinary app. Long lists only in Chrome so far. Real Safari and phones aren't measured at all |
-| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 53 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, this branch needs 4% less time overall in Chrome and 9% less in Firefox. 4 and 7 of its 8 apps are clearly faster, and none is clearly slower. Two of its steps in a social network take 6% longer |
+| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 53 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, this branch needs 4% less time overall in Chrome and 9% less in Firefox, and in Safari's engine there's no clear difference. 4, 7 and 4 of its 8 apps are clearly faster. One is slower, a chat room in Safari's engine. Two of its steps in a social network take 6% longer |
 
 ## How the numbers stay honest
 
@@ -84,7 +84,23 @@ Others made this benchmark, and browsers are compared with it. It has nine apps 
 
 Of the 76 steps in Firefox, 29 are clearly faster. One is slower, scrolling in the chat room, by 4.4% (0.6 to 8.2), which can be chance.
 
-**In Chrome's engine, some steps inside of the apps are slower.** Of 76 that are measured alone, 12 are clearly faster and 7 clearly slower. About two of each would look like that by chance.
+**In Safari's engine, there's no clear difference overall, and one app is slower.** This is WebKit as Playwright brings it for Linux, not Safari itself:
+
+| App | React today | This branch | Difference in time | React today with itself |
+| --- | --- | --- | --- | --- |
+| A chat room | 545 ms | 586 ms | 🔴 7.6% more (4.4 to 10.8) | 3.9% |
+| A news site with Next.js | 232 ms | 235 ms | ⚪ 1.2% more (-1.6 to 4.0) | 3.0% |
+| A social network | 2,348 ms | 2,352 ms | ⚪ 0.2% more (-1.7 to 2.1) | 3.1% |
+| Stormbox | 3,290 ms | 3,246 ms | ⚪ 1.3% less (-1.0 to 3.5) | 1.3% |
+| TodoMVC with react-redux 7 in a large page | 93.7 ms | 87.4 ms | 🟢 6.7% less (0.6 to 12.4) | 0.2% |
+| TodoMVC with react-redux 7 | 86.0 ms | 80.2 ms | 🟢 6.7% less (1.9 to 11.2) | 1.1% |
+| TodoMVC with React in a large page | 87.7 ms | 80.8 ms | 🟢 7.7% less (4.0 to 11.3) | 2.0% |
+| TodoMVC with React | 82.8 ms | 76.3 ms | 🟢 7.9% less (2.6 to 13.0) | 2.5% |
+| **All of them** | **294 ms** | **285 ms** | **⚪ 2.8% less (-0.1 to 5.7)** | **2.1%** |
+
+Of the 76 steps there, 12 are clearly faster and 13 clearly slower. The largest losses are loading older messages in the chat room (73.4 to 84.2 ms, 15% more), changing the order of comments (87.3 to 96.7, 11% more), searching while typing (114 to 125, 9% more) and opening a dialog in the social network (57.8 to 62.9, 9% more). Nearly all of the slower steps create many elements at once. We don't know the reason yet.
+
+**In Chrome's engine, some steps inside of the apps are slower too.** Of 76 that are measured alone, 12 are clearly faster and 7 clearly slower. About two of each would look like that by chance.
 
 | Step | React today | This branch | Difference in time |
 | --- | --- | --- | --- |
@@ -97,10 +113,10 @@ Of the 76 steps in Firefox, 29 are clearly faster. One is slower, scrolling in t
 The other two are frames in the social network, after refreshing its feed and opening a dialog. They take 0.1 and 0.3 ms longer.
 
 - **react-redux was slower before:** with release a225940c1c, its two apps took 12 and 9% longer than with React today.
-- **You can't compare the score with others.** It's 6.07 in Chrome's engine and 4.08 in Firefox, and 5.81 and 3.71 with React today, but only the apps with React ran, without a window, while other measurements ran on the server's other cores.
+- **You can't compare the score with others.** It's 6.07 in Chrome's engine, 4.08 in Firefox and 3.52 in Safari's engine, and 5.81, 3.71 and 3.42 with React today, but only the apps with React ran, without a window, while other measurements ran on the server's other cores.
 - **React-Stockcharts is missing.** Its library needs an API that React 19 removed, so it doesn't run with React today either.
 - **What we changed in the apps:** the start files of two of them, because React 19 needs `createRoot`. It's the same for both.
-- **What's still missing:** Safari's engine and the newest release, which are running.
+- **What's still missing:** newer releases. Release 24 is running in Chrome's engine. Safari itself isn't measured either.
 
 ## How much our tests reach
 
