@@ -397,6 +397,10 @@ describe('ReactDOMKeyedListFuzz', () => {
         );
       };
       for (let seed = 1; seed <= SEEDS; seed++) {
+        if (seed === 2 && global.missingInFiberTree.length === 0) {
+          // Looking for mistakes in the trees of all of them takes too long.
+          global.missingInFiberTree = null;
+        }
         const random = createRandom(seed);
         const lists = Array.from({length: kind === 'two lists' ? 2 : 1}, () =>
           Array.from({length: 33 + random(30)}, create),

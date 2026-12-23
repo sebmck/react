@@ -201,15 +201,16 @@ jest.mock('react-reconciler/src/ReactFiberPermanentTree', () => {
       );
     }
   }
-  return {
-    ...actual,
-    settlePermanentTree() {
-      const work = permanentFiber.unsettledRootFiber;
-      actual.settlePermanentTree();
-      const missing = global.missingInFiberTree;
-      if (work !== null && work.alternate !== null && missing != null) {
-        missing.push(...checkFiberTree(work.stateNode.current).missing);
-      }
-    },
-  };
+  function settlePermanentTree() {
+    const work = permanentFiber.unsettledRootFiber;
+    actual.settlePermanentTree();
+    const missing = global.missingInFiberTree;
+    if (work !== null && work.alternate !== null && missing != null) {
+      missing.push(...checkFiberTree(work.stateNode.current).missing);
+    }
+  }
+  // If a test ends before the passive effects of its last commit have run, that isn't in the
+  // permanent tree yet.
+  global.settleFiberTree = settlePermanentTree;
+  return {...actual, settlePermanentTree};
 });

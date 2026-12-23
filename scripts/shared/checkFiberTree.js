@@ -8,6 +8,7 @@
 // It only knows a tree in which each node has one fiber that stays.
 
 const ContextStatic = 1 << 17;
+const SnapshotStatic = 1 << 21;
 const LayoutStatic = 1 << 22;
 const PassiveStatic = 1 << 23;
 const MaySuspendCommit = 1 << 24;
@@ -16,6 +17,7 @@ const PortalStatic = 1 << 26;
 const ViewTransitionStaticParent = 1 << 30;
 
 const namesOfFlags = {
+  SnapshotStatic,
   LayoutStatic,
   PassiveStatic,
   MaySuspendCommit,

@@ -71,6 +71,9 @@ if (process.env.REACT_CLASS_EQUIVALENCE_TEST) {
     global.missingInFiberTree = [];
   });
   afterEach(() => {
+    if (global.settleFiberTree !== undefined) {
+      global.settleFiberTree();
+    }
     const missing = global.missingInFiberTree;
     if (missing !== null && missing.length > 0) {
       throw new Error(

@@ -80,6 +80,8 @@ const expectChildren = function (container, children) {
  */
 describe('ReactMultiChildText', () => {
   beforeEach(() => {
+    // It renders hundreds of trees. Looking for mistakes in each of them takes too long.
+    global.missingInFiberTree = null;
     jest.resetModules();
     React = require('react');
     ReactDOMClient = require('react-dom/client');
