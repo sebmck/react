@@ -1,5 +1,6 @@
 // Small updates that nearly every app has, for start-functions.js: one component changes an
-// attribute, a text, or what it shows, has effects or a context, or renders a few rows.
+// attribute, a text, or what it shows, has effects or a context, or renders another one or
+// a few rows.
 
 import {
   createContext,
@@ -32,6 +33,28 @@ function Effects() {
   useEffect(() => {}, [value]);
   useLayoutEffect(() => {}, [value]);
   return <p title={value} />;
+}
+
+function PassiveEffect() {
+  const value = useValue('passiveEffect');
+  useEffect(() => {}, [value]);
+  return <p title={value} />;
+}
+
+function Toggled() {
+  return useValue('toggle') % 2 === 0 ? <p>text</p> : null;
+}
+
+function Child({value}) {
+  return <p title={value} />;
+}
+
+function Parent() {
+  return (
+    <div>
+      <Child value={useValue('parent')} />
+    </div>
+  );
 }
 
 function Button() {
@@ -85,6 +108,9 @@ window.start = {
           <Attribute />
           <Text />
           <Effects />
+          <PassiveEffect />
+          <Toggled />
+          <Parent />
           <Button />
           <Rows />
           <Provider />
@@ -93,7 +119,16 @@ window.start = {
     );
   },
 };
-for (const name of ['attribute', 'text', 'effects', 'rows', 'context']) {
+for (const name of [
+  'attribute',
+  'text',
+  'toggle',
+  'parent',
+  'passiveEffect',
+  'effects',
+  'rows',
+  'context',
+]) {
   window.start[name] = () => flushSync(() => setters[name](it => it + 1));
 }
 window.start.click = () => container.querySelector('button').click();

@@ -23,7 +23,7 @@ function join(code, maxAddedCharacters = Infinity) {
   });
   return joinFunctionsIn(
     code,
-    {everyUpdate: calls, someUpdates: {}},
+    {mostUpdates: calls, someUpdates: {}},
     maxAddedCharacters
   );
 }
@@ -180,7 +180,7 @@ function odd(n) {
 }`;
     const joined = joinFunctionsIn(
       code,
-      {everyUpdate: {even: ['odd'], odd: ['even']}, someUpdates: {}},
+      {mostUpdates: {even: ['odd'], odd: ['even']}, someUpdates: {}},
       Infinity
     );
     expect(countCalls(joined, 'even')).toBe(1);
@@ -190,7 +190,7 @@ function odd(n) {
   it('ignores names that do not exist anymore', () => {
     const joined = joinFunctionsIn(
       'function a() {\n  return b();\n}\nfunction b() {\n  return 1;\n}',
-      {everyUpdate: {a: ['gone', 'b'], gone: ['b']}, someUpdates: {old: ['a']}},
+      {mostUpdates: {a: ['gone', 'b'], gone: ['b']}, someUpdates: {old: ['a']}},
       Infinity
     );
     expect(countCalls(joined, 'b')).toBe(0);

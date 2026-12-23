@@ -5,8 +5,8 @@
 //
 // - `start` has all of those. Browsers compile them before they're called, see
 //   scripts/rollup/plugins/start-functions-plugin.js.
-// - `everyUpdate` has which functions call which others in all of the small updates in
-//   src/update-app.js, and `someUpdates` those that only some of them need. The build puts
+// - `mostUpdates` has which functions call which others in at least half of the small updates
+//   in src/update-app.js, and `someUpdates` those that fewer of them need. The build puts
 //   functions into each other with that, see scripts/rollup/plugins/join-functions-plugin.js.
 //
 //   node start-functions.js           Writes the list.
@@ -181,6 +181,9 @@ async function createList(build) {
     const updates = [
       'attribute',
       'text',
+      'toggle',
+      'parent',
+      'passiveEffect',
       'effects',
       'rows',
       'context',
@@ -199,8 +202,8 @@ async function createList(build) {
     );
     return {
       start: [...functionsOfReact].filter(name => called.has(name)).sort(),
-      everyUpdate: selectCalls(counts, count => count === updates.length),
-      someUpdates: selectCalls(counts, count => count < updates.length),
+      mostUpdates: selectCalls(counts, count => count >= updates.length / 2),
+      someUpdates: selectCalls(counts, count => count < updates.length / 2),
     };
   } finally {
     await browser.close();
@@ -235,7 +238,7 @@ async function main() {
   const before = JSON.parse(fs.readFileSync(LIST, 'utf8'));
   const isOutdated = [
     compareNames('start', list.start, before.start),
-    ...['everyUpdate', 'someUpdates'].map(key =>
+    ...['mostUpdates', 'someUpdates'].map(key =>
       compareNames(key, Object.keys(list[key]), Object.keys(before[key]))
     ),
   ].includes(true);

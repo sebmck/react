@@ -10,8 +10,8 @@
 //
 // Closure already does this for most functions with a single caller, because that makes the
 // file smaller. This is for the others. It makes the file larger, so it only takes those
-// that an update needs, up to MAX_ADDED_CHARACTERS: first those that every small update
-// needs, then those that some need, and of both the shortest ones first.
+// that an update needs, up to MAX_ADDED_CHARACTERS: first those that most small updates
+// need, then those that some need, and of both the shortest ones first.
 //
 // Which ones that are is in startFunctions.json. It only has names, and one that doesn't
 // exist anymore does nothing. So an old list only makes this less useful.
@@ -27,7 +27,7 @@ const {
 } = require('@babel/core');
 const LIST = require('../startFunctions.json');
 
-const MAX_ADDED_CHARACTERS = 4000;
+const MAX_ADDED_CHARACTERS = 7000;
 // Closure would put a function that no update needs into one that every update needs, if
 // that's its only caller. Then browsers compile both. So those that are longer stay out.
 const MAX_RARE_CHARACTERS = 300;
@@ -597,13 +597,13 @@ function isRecursive(name, calls) {
 
 function joinFunctionsIn(
   code,
-  {everyUpdate, someUpdates},
+  {mostUpdates, someUpdates},
   maxAddedCharacters = MAX_ADDED_CHARACTERS
 ) {
   const joiner = new FunctionJoiner(code);
   const {functions, references} = joiner;
   const calls = new Map();
-  for (const list of [everyUpdate, someUpdates]) {
+  for (const list of [mostUpdates, someUpdates]) {
     for (const [name, called] of Object.entries(list)) {
       if (functions.has(name)) {
         calls.set(name, [
@@ -613,7 +613,7 @@ function joinFunctionsIn(
       }
     }
   }
-  const functionsInEveryUpdate = new Set(Object.values(everyUpdate).flat());
+  const functionsInMostUpdates = new Set(Object.values(mostUpdates).flat());
   const functionsInUpdates = sortByCalls(calls);
 
   const candidates = [];
@@ -634,7 +634,7 @@ function joinFunctionsIn(
         name,
         inUpdates,
         added,
-        isRare: functionsInEveryUpdate.has(name) ? 0 : 1,
+        isRare: functionsInMostUpdates.has(name) ? 0 : 1,
       });
     }
   }
@@ -700,7 +700,7 @@ function joinFunctions() {
   return {
     name: 'join-functions',
     renderChunk(code) {
-      return Object.keys(LIST.everyUpdate).length === 0
+      return Object.keys(LIST.mostUpdates).length === 0
         ? null
         : {code: joinFunctionsIn(code, LIST)};
     },
