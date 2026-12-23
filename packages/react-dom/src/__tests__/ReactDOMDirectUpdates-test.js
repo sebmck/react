@@ -3790,7 +3790,9 @@ describe('ReactDOMDirectUpdates', () => {
       const {Session} = require('inspector');
       const session = new Session();
       session.connect();
-      // How many bytes this created in the function that takes a lane.
+      // How many bytes this created in the function that takes a lane. If V8 has put that
+      // into the functions that call it, their names are here instead.
+      const names = ['holdLane', 'holdLanes', 'holdRootLanes'];
       const measure = callback => {
         let bytes = 0;
         session.post('HeapProfiler.startSampling', {
@@ -3803,7 +3805,7 @@ describe('ReactDOMDirectUpdates', () => {
           const nodes = [result.profile.head];
           while (nodes.length > 0) {
             const node = nodes.pop();
-            if (node.callFrame.functionName === 'holdLane') {
+            if (names.includes(node.callFrame.functionName)) {
               bytes += node.selfSize;
             }
             nodes.push(...node.children);
@@ -3813,6 +3815,10 @@ describe('ReactDOMDirectUpdates', () => {
       };
       try {
         await render(<Counter>{count => <b>{count}</b>}</Counter>);
+        // V8 also creates something for a function itself, once it has run a few times.
+        for (let i = 0; i < 100; i++) {
+          ReactDOM.flushSync(() => update(-i));
+        }
         ReactDOM.flushSync(() => update(1));
         const bytes = measure(() => {
           ReactDOM.flushSync(() => update(2));
