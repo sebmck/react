@@ -27,7 +27,7 @@ const {
 } = require('@babel/core');
 const LIST = require('../startFunctions.json');
 
-const MAX_ADDED_CHARACTERS = 5000;
+const MAX_ADDED_CHARACTERS = 4000;
 // Closure would put a function that no update needs into one that every update needs, if
 // that's its only caller. Then browsers compile both. So those that are longer stay out.
 const MAX_RARE_CHARACTERS = 300;
@@ -322,6 +322,27 @@ class FunctionJoiner {
     }
   }
 
+  // What a function uses from outside of it has to mean the same at a call. So variables
+  // there that have the same name get another one.
+  renameVariablesAround(call) {
+    const functionPath = this.functions.get(call.node.callee.name);
+    const names = new Set();
+    functionPath.traverse({
+      Identifier({node: {name}, scope}) {
+        const binding = scope.getBinding(name);
+        if (binding === undefined || binding.scope.path.isProgram()) {
+          names.add(name);
+        }
+      },
+    });
+    for (const name of Array.from(names)) {
+      const binding = call.scope.getBinding(name);
+      if (binding !== undefined && !binding.scope.path.isProgram()) {
+        binding.scope.rename(name, this.createName(name));
+      }
+    }
+  }
+
   // Copies a function for a call. All variables get new names, so that none of them means
   // something else there.
   copyFunction(name, call) {
@@ -333,20 +354,6 @@ class FunctionJoiner {
         path.stop();
       },
     });
-    const outside = new Set();
-    copy.traverse({
-      Identifier({node: {name: used}, scope}) {
-        if (!scope.hasBinding(used, true)) {
-          outside.add(used);
-        }
-      },
-    });
-    for (const used of Array.from(outside)) {
-      const binding = call.scope.getBinding(used);
-      if (binding !== undefined && !binding.scope.path.isProgram()) {
-        binding.scope.rename(used, this.createName(used));
-      }
-    }
     // This has to come before arguments are put into the copy. They can have the same name
     // as a variable in it.
     const parameters = copy.node.params.map(({name: parameter}) =>
@@ -370,9 +377,6 @@ class FunctionJoiner {
       const argument = callArguments[i];
       if (argument !== undefined && constant && isConstant(argument)) {
         for (const reference of referencePaths) {
-          if (reference.parentPath.isObjectProperty({shorthand: true})) {
-            reference.parent.shorthand = false;
-          }
           reference.replaceWith(t.cloneNode(argument.node));
         }
         return;
@@ -401,6 +405,8 @@ class FunctionJoiner {
     if (call.node.arguments.some(argument => t.isSpreadElement(argument))) {
       return false;
     }
+    // Before anything else, because this only finds what's still in its place.
+    this.renameVariablesAround(call);
     if (body.length === 1 && t.isReturnStatement(body[0]) && body[0].argument) {
       const {declarations, statements} = this.copyFunction(name, call);
       if (declarations.length === 0) {

@@ -136,7 +136,8 @@ function main(value, other) {
     const state = 5;
     log(read(lanes) + state);
   }
-  return read(other);
+  // This moves in front of what read() does, which means the other variable with that name.
+  return (other || 1) - read(other);
 }
 function read(rest) {
   const lanes = rest * 2;
