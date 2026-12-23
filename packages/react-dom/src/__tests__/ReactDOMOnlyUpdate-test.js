@@ -343,6 +343,44 @@ describe('ReactDOMOnlyUpdate', () => {
     );
   });
 
+  it('updates it while a transition from popstate waits', async () => {
+    let resolve;
+    const promise = new Promise(r => (resolve = r));
+    let setPage;
+    const Page = () => {
+      const [page, _setPage] = React.useState('A');
+      setPage = _setPage;
+      return page === 'B' ? React.use(promise) : page;
+    };
+    await mount(
+      <>
+        <Page />
+        <Updated render={state => <i>{state}</i>} />
+      </>,
+    );
+    const onPopstate = () => {
+      React.startTransition(() => setPage('B'));
+      setState(1);
+    };
+    window.addEventListener('popstate', onPopstate);
+    await act(async () => {
+      const event = new Event('popstate');
+      window.event = event;
+      window.dispatchEvent(event);
+      await null;
+      await null;
+      window.event = undefined;
+    });
+    window.removeEventListener('popstate', onPopstate);
+    expect(getHTML()).toBe('A<i>1</i>');
+    ReactDOM.flushSync(() => setState(2));
+    expect(getHTML()).toBe('A<i>2</i>');
+    await act(() => setState(3));
+    expect(getHTML()).toBe('A<i>3</i>');
+    await act(() => resolve('B'));
+    expect(getHTML()).toBe('B<i>3</i>');
+  });
+
   it('updates it if an effect before had an update too', async () => {
     await mount(
       <Updated
