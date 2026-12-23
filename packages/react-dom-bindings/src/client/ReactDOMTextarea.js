@@ -143,7 +143,7 @@ export function initTextarea(element: Element, props: Object): void {
     }
   }
 
-  track(node as any, node.value);
+  track(node as any, null);
 }
 
 /** @noinline */
