@@ -643,6 +643,93 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
+    it.each(['none', 'auto'])(
+      'animates from one to another that is inside of one that enters with %s',
+      async enter => {
+        const names = [];
+        const start = document.startViewTransition;
+        document.startViewTransition = function ({update}) {
+          return start.call(this, {
+            update() {
+              update();
+              names.push(container.querySelector('p').style.viewTransitionName);
+            },
+          });
+        };
+        const root = ReactDOMClient.createRoot(container);
+        const show = page =>
+          act(() => startTransition(() => root.render(<div>{page}</div>)));
+        const picture = (
+          <ViewTransition name="picture" share="move">
+            <p>Picture</p>
+          </ViewTransition>
+        );
+        await show(<section key="list">{picture}</section>);
+        names.length = 0;
+        await show(
+          <ViewTransition key="page" enter={enter}>
+            <section>{picture}</section>
+          </ViewTransition>,
+        );
+        expect(names).toEqual(['picture']);
+      },
+    );
+
+    it('only animates the root for a portal if something in it changed its size', async () => {
+      const originalGetComputedStyle = window.getComputedStyle;
+      window.getComputedStyle = () => ({
+        position: 'static',
+        clipPath: 'none',
+        overflow: 'visible',
+        filter: 'none',
+        mask: 'none',
+        borderRadius: '0px',
+      });
+      // When the root does not animate, React cancels its name by hiding its group.
+      let isRootAnimated = true;
+      const mockAnimate = Element.prototype.animate;
+      Element.prototype.animate = function (keyframes, options) {
+        if (options.pseudoElement === '::view-transition-group(root)') {
+          isRootAnimated = false;
+        }
+        return mockAnimate.apply(this, arguments);
+      };
+      const {createPortal} = require('react-dom');
+      const portalContainer = document.createElement('div');
+      document.body.appendChild(portalContainer);
+      const root = ReactDOMClient.createRoot(container);
+      const show = text => {
+        isRootAnimated = true;
+        return act(() =>
+          startTransition(() =>
+            root.render(
+              <ViewTransition>
+                <div>
+                  {createPortal(
+                    <ViewTransition>
+                      <p>{text}</p>
+                    </ViewTransition>,
+                    portalContainer,
+                  )}
+                </div>
+              </ViewTransition>,
+            ),
+          ),
+        );
+      };
+      try {
+        await show('one');
+        await show('two');
+        expect(isRootAnimated).toBe(false);
+        await show('three');
+        expect(isRootAnimated).toBe(true);
+      } finally {
+        window.getComputedStyle = originalGetComputedStyle;
+        Element.prototype.animate = mockAnimate;
+        document.body.removeChild(portalContainer);
+      }
+    });
+
     it('keeps the ref of a ViewTransition as long as it has the same name', async () => {
       const refs = [];
       const ref = instance => {
@@ -2969,6 +3056,37 @@ describe('ReactDOMViewTransition', () => {
       await act(() => {
         pendingUpdate();
       });
+    });
+
+    it('does not drop input events after the update that follows a View Transition', async () => {
+      let startUpdate = null;
+      document.startViewTransition = function ({update}) {
+        const updated = new Promise(resolve => {
+          startUpdate = () => {
+            update();
+            resolve();
+          };
+        });
+        return {ready: updated, finished: updated, skipTransition() {}};
+      };
+      const onClick = jest.fn();
+      const root = ReactDOMClient.createRoot(container);
+      const show = text =>
+        root.render(
+          <ViewTransition>
+            <button onClick={onClick}>{text}</button>
+          </ViewTransition>,
+        );
+      await act(() => show('first'));
+      await act(() => startTransition(() => show('second')));
+      expect(container.textContent).toBe('first');
+      await act(() => startUpdate());
+      expect(container.textContent).toBe('second');
+      await act(() => show('third'));
+      expect(container.textContent).toBe('third');
+
+      container.querySelector('button').click();
+      expect(onClick).toHaveBeenCalledTimes(1);
     });
 
     // Regression test for https://github.com/react/react/issues/38452

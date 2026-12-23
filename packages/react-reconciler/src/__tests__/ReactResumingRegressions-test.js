@@ -1197,6 +1197,105 @@ describe('ReactResumingRegressions', () => {
     );
   });
 
+  it('never commits a child with a value from a store that changed before the end of the render', async () => {
+    let storeValue = 0;
+    const subscribe = () => () => {};
+    let setStep;
+    let setOther;
+    function StoreReader({step}) {
+      const value = React.useSyncExternalStore(subscribe, () => storeValue);
+      Scheduler.log('render ' + value);
+      React.useLayoutEffect(() => {
+        Scheduler.log('commit ' + value);
+      });
+      return <b>{value}</b>;
+    }
+    function Parent() {
+      const [step, _setStep] = useState(0);
+      setStep = _setStep;
+      return <StoreReader step={step} />;
+    }
+    function Other() {
+      const [count, _setCount] = useState(0);
+      setOther = _setCount;
+      Scheduler.log('other ' + count);
+      // Like a cache that's filled by a render.
+      storeValue = count;
+      return null;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <Parent />
+          <Other />
+        </>,
+      ),
+    );
+    assertLog(['render 0', 'other 0', 'commit 0']);
+
+    await act(() =>
+      startTransition(() => {
+        setStep(1);
+        setOther(1);
+      }),
+    );
+    assertLog(['render 0', 'other 1', 'render 1', 'commit 1']);
+    expect(root).toMatchRenderedOutput(<b>1</b>);
+  });
+
+  it('does not keep the first state of a new component if its context changed during a pause', async () => {
+    const Context = React.createContext(null);
+    let setValue;
+    let setStep;
+    function Child() {
+      const value = React.useContext(Context);
+      const [first] = useState(value);
+      Scheduler.log('child ' + first + ' ' + value);
+      return first + ' ' + value;
+    }
+    function Parent() {
+      const [step, _setStep] = useState(0);
+      setStep = _setStep;
+      Scheduler.log('parent ' + step);
+      return step > 0 ? <Child /> : null;
+    }
+    const parent = <Parent />;
+    function App() {
+      const [value, _setValue] = useState('a');
+      setValue = _setValue;
+      return <Context value={value}>{parent}</Context>;
+    }
+    function Sibling() {
+      Scheduler.log('sibling');
+      return null;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() =>
+      root.render(
+        <>
+          <App />
+          <Sibling />
+        </>,
+      ),
+    );
+    assertLog(['parent 0', 'sibling']);
+
+    await act(async () => {
+      startTransition(() => {
+        setStep(1);
+      });
+      await waitFor(['parent 1', 'child a a']);
+      startTransition(() => {
+        setStep(2);
+      });
+      await waitFor(['parent 2']);
+      ReactNoop.flushSync(() => setValue('b'));
+      await waitForAll(['child b b']);
+    });
+    expect(root).toMatchRenderedOutput('b b');
+  });
+
   it('continues after a provider with a new value was removed', async () => {
     const Context = React.createContext(0);
     let setValue;
