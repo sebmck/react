@@ -1379,6 +1379,31 @@ describe('ReactDOMOnlyUpdate', () => {
     expect(log).toEqual([]);
   });
 
+  it('only schedules a task for effects that did not run in the commit', async () => {
+    const Scheduler = require('scheduler');
+    await mount(
+      <Updated
+        render={state => {
+          React.useEffect(() => {
+            log.push('effect ' + state);
+          }, [state]);
+          return <i>{state}</i>;
+        }}
+      />,
+    );
+    await act(() => {
+      ReactDOM.flushSync(() => setState(1));
+      expect(log).toEqual(['render 1', 'effect 1']);
+      expect(Scheduler.unstable_hasPendingWork()).toBe(false);
+    });
+    log = [];
+    await act(() => setState(2));
+    expect(log).toEqual(['render 2', 'effect 2']);
+    if (!__DEV__) {
+      expectNoCommitOfRoot();
+    }
+  });
+
   it('ignores an update of a component that was removed', async () => {
     let setRemoved;
     const Removed = () => {
