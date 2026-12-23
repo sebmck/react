@@ -19,17 +19,26 @@
  *
  *   yarn compare-hydration <build a> <build b> [first seed] [last seed] [features]
  *
+ *   yarn compare-hydration --alone <build> [first seed] [last seed] [features]
+ *
+ *   Only checks what can be wrong in one build: it never comes to rest, something
+ *   is there twice or still waits when everything is loaded, or an effect isn't
+ *   cleaned up exactly once. That's for a SuspenseList, because React today often
+ *   doesn't end or shows rows twice if one hydrates.
+ *
  *   A seed is one app with everything that happens to it, and it's always the
  *   same one. The default is seeds 1 to 70. `features` adds more to the apps,
- *   either `all`, or some of these with commas in between: children, editable,
- *   forms, throws and inputs. The top of compare-apps.js says what they are. More
- *   features also change what the app of each seed is.
+ *   some of these with commas in between: children, editable, forms, throws, inputs,
+ *   controls, fallbacks, slow and suspenselist. `all` is only the first five, so that
+ *   its seeds stay the same apps. The top of compare-apps.js says what those are, and
+ *   random-hydration-app.js what the others are. More features also change what the app of each seed is.
  *
  *   One of the builds needs react-dom/server for Node. If both have it, the HTML
  *   comes from the first one.
  *
  *   SERVER=<build>  Render the HTML with another build.
  *   SHOW=10         Print the first 10 differences, instead of 3.
+ *   MAX_SEARCH=20   Search for at most 20 seconds for each app, instead of 180.
  *   VERBOSE=1       Print every step of every app, and which decision explains a
  *                   difference.
  *   DECISIONS=<folder>
@@ -59,7 +68,7 @@
  *   only counted. That's why the first build has to be the one that is known to
  *   be right.
  *
- *   It searches for at most 3 minutes for each app, and says which ones took longer.
+ *   It searches for at most 3 minutes for each app and build, and says which ones took longer.
  *   If only one build has an uncaught error, it doesn't search.
  *
  *   React today sometimes enters an element twice if what the mouse was over is gone.
@@ -88,7 +97,7 @@ const fs = require('fs');
 const path = require('path');
 const {Worker} = require('worker_threads');
 // This comes from the root of the repository.
-const {JSDOM} = require('jsdom');
+const {JSDOM, VirtualConsole} = require('jsdom');
 const {findBuilds} = require('./builds');
 const {
   createClock,
@@ -103,6 +112,7 @@ const {
 } = require('./src/compare-runs');
 const {
   EXTRA_FEATURES,
+  FEATURES_OF_ALL,
   createRandomTree,
   createAppState,
   createComponents,
@@ -119,9 +129,12 @@ const TIME_BETWEEN_ATTEMPTS = 600;
 const MAX_STOP_DISTANCE = 200;
 const MAX_ATTEMPTS = 500;
 // If every app is different, that would take hours. So this ends the search for one app.
-const MAX_SEARCH_TIME = 3 * 60 * 1000;
+const MAX_SEARCH_TIME = Number(process.env.MAX_SEARCH || 180) * 1000;
 // If one step of an app takes this long, it never ends.
 const MAX_STEP_TIME = 60 * 1000;
+// Apps with the feature 'slow' need up to 150 tasks for a step.
+const MAX_TASKS = 600;
+const NEVER_ENDS = 'the work never ends';
 
 const ERROR_MESSAGES = require('../../scripts/error-codes/codes.json');
 
@@ -133,6 +146,8 @@ async function openBrowser() {
   const {window} = new JSDOM('<!doctype html><body></body>', {
     // This allows `window.eval`, for the scripts in the HTML.
     runScripts: 'outside-only',
+    // It doesn't submit forms, and would say so each time.
+    virtualConsole: new VirtualConsole(),
   });
   await new Promise(resolve => window.addEventListener('load', resolve));
   return window;
@@ -206,7 +221,21 @@ function waitForMicrotasks() {
 
 // Does all the work that's left, including what's started by promises and what
 // waits for a while, like retries of Suspense boundaries.
-async function finishAllWork({Scheduler, clock, app}) {
+async function finishAllWork({Scheduler, clock, app, features}) {
+  if (features.includes('slow')) {
+    // A page that never comes to rest can still end each of its tasks.
+    for (let i = 0; Scheduler.unstable_hasPendingWork(); i++) {
+      if (i === MAX_TASKS) {
+        app.log.push(NEVER_ENDS);
+        break;
+      }
+      Scheduler.unstable_flushUntilNextPaint();
+      Scheduler.unstable_advanceTime(6);
+      await waitForMicrotasks();
+      clock.runDueTimers();
+      await waitForMicrotasks();
+    }
+  }
   let idleCount = 0;
   for (let i = 0; i < 100; i++) {
     Scheduler.unstable_flushAllWithoutAsserting();
@@ -221,7 +250,7 @@ async function finishAllWork({Scheduler, clock, app}) {
       return;
     }
   }
-  app.log.push('the work never ends');
+  app.log.push(NEVER_ENDS);
 }
 
 // Lets the browser show HTML that just arrived, and React schedule its work, but
@@ -250,7 +279,18 @@ function workOnComponents(session, componentCount) {
   const renderCountBefore = app.renderCount;
   // It counts from the start of this log.
   Scheduler.unstable_clearLog();
-  Scheduler.unstable_flushNumberOfYields(componentCount);
+  if (session.features.includes('slow')) {
+    for (
+      let i = 0;
+      i < componentCount && Scheduler.unstable_hasPendingWork();
+      i++
+    ) {
+      Scheduler.unstable_flushUntilNextPaint();
+      Scheduler.unstable_advanceTime(6);
+    }
+  } else {
+    Scheduler.unstable_flushNumberOfYields(componentCount);
+  }
   if (
     Scheduler.unstable_hasPendingWork() &&
     app.renderCount > renderCountBefore
@@ -299,6 +339,12 @@ function reportProgress({watcher, name, seed, steps}) {
   watcher.postMessage(`seed ${seed} with build ${name}, step ${steps.length}`);
 }
 
+function getHTMLWithoutLeftovers(root) {
+  const copy = root.cloneNode(true);
+  copy.querySelectorAll('div[hidden][id^="S:"]').forEach(node => node.remove());
+  return copy.innerHTML;
+}
+
 // What's compared after each step. This also empties the logs for the next one.
 function saveStep(session, description) {
   const {app, window, root, reportedErrors, serverElements} = session;
@@ -306,6 +352,8 @@ function saveStep(session, description) {
   const step = {
     description,
     html: window.document.body.innerHTML,
+    // Without HTML from the server that nothing needed anymore.
+    rootHTML: getHTMLWithoutLeftovers(root),
     elements: [...root.querySelectorAll('*')].map(
       element =>
         `${element.localName} ${element.getAttribute('data-path') || ''} ` +
@@ -400,6 +448,14 @@ function pickRootUpdate(session) {
       session.rootValue++;
       session.ReactDOM.flushSync(() => session.renderRoot());
     },
+  };
+}
+
+// Next to everything else, so it only gets in the way.
+function pickOtherUpdate({app, ReactDOM}) {
+  return {
+    description: 'urgently update something else',
+    run: () => ReactDOM.flushSync(() => app.updateTail?.()),
   };
 }
 
@@ -575,6 +631,76 @@ function pickTyping(session) {
   };
 }
 
+// React replaces the setter of a field to know what it has set itself.
+function setLikeBrowser(element, name, value) {
+  Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(element),
+    name
+  ).set.call(element, value);
+}
+
+// Uses one of the fields or buttons of the components for that, with all events that a
+// browser sends. jsdom changes checkboxes and radio buttons itself.
+function pickControl(session) {
+  const {window, random} = session;
+  const picked = pickElement(session, '[data-control]');
+  if (picked === null) {
+    return pickClick(session);
+  }
+  const {element, name} = picked;
+  const kind = element.getAttribute('data-control');
+  const canType = kind.startsWith('text');
+  const withKeys = random(3) === 0;
+  const text = 'typed' + random(100);
+  return {
+    description:
+      `${canType ? 'type ' + text : withKeys ? 'press space' : 'click'} ` +
+      `on ${kind}, ${name}`,
+    run() {
+      const send = (Type, type, options) =>
+        element.isConnected &&
+        dispatch(
+          session,
+          element,
+          new window[Type](type, {bubbles: true, cancelable: true, ...options})
+        );
+      if (!withKeys) {
+        send('MouseEvent', 'mousedown');
+      }
+      if (window.document.activeElement !== element) {
+        element.focus();
+      }
+      if (canType) {
+        send('KeyboardEvent', 'keydown', {key: 'a'});
+        setLikeBrowser(element, 'value', text);
+        send('InputEvent', 'input', {data: text, cancelable: false});
+        send('KeyboardEvent', 'keyup', {key: 'a'});
+        return;
+      }
+      if (element.localName === 'select') {
+        element.selectedIndex = (element.selectedIndex + 1) % 3;
+        send('Event', 'input', {cancelable: false});
+        send('Event', 'change', {cancelable: false});
+        return;
+      }
+      if (withKeys) {
+        send('KeyboardEvent', 'keydown', {key: ' '});
+        send('KeyboardEvent', 'keyup', {key: ' '});
+      } else {
+        send('MouseEvent', 'mouseup');
+      }
+      send('MouseEvent', 'click', {detail: withKeys ? 0 : 1});
+      if (kind === 'submit' && element.isConnected) {
+        dispatch(
+          session,
+          element.form,
+          new window.Event('submit', {bubbles: true, cancelable: true})
+        );
+      }
+    },
+  };
+}
+
 // Either the next HTML from the server, or something that the client loads.
 function takeNextArrival(session) {
   const {random, window, laterHTML, lateOnClient, app} = session;
@@ -604,6 +730,12 @@ function takeNextArrival(session) {
 
 function pickInterruption(session) {
   const {random} = session;
+  if (session.features.includes('controls') && random(2) === 0) {
+    return pickControl(session);
+  }
+  if (session.features.includes('slow') && random(3) === 0) {
+    return pickOtherUpdate(session);
+  }
   const kind = random(17);
   if (kind < 4) {
     return pickUrgentUpdate(session);
@@ -636,6 +768,11 @@ async function runInterruptedStep(session, starts) {
   const interruptions = [pickInterruption(session)];
   if (random(3) === 0) {
     interruptions.push(pickInterruption(session));
+  }
+  if (session.features.includes('slow')) {
+    for (let i = random(5); i > 0; i--) {
+      interruptions.push(pickInterruption(session));
+    }
   }
   const descriptions = starts.map(start => start.description);
   for (const start of starts) {
@@ -753,6 +890,11 @@ async function runSteps(session, App, tree, page) {
   if (random(3) === 0) {
     app.store.value++;
   }
+  if (session.features.includes('controls')) {
+    for (let i = random(4); i > 0; i--) {
+      pickControl(session).run();
+    }
+  }
   saveStep(session, 'before React is there');
 
   await runInterruptedStep(session, [pickHydration(session, App, tree)]);
@@ -774,7 +916,7 @@ async function runSteps(session, App, tree, page) {
     while (session.laterHTML.length + session.lateOnClient.length > 0) {
       takeNextArrival(session).run();
     }
-    await finishStep(session, 'receive and load everything that is left');
+    await finishStep(session, EVERYTHING_LOADED);
   }
   session.unmount();
   await finishStep(session, 'unmount');
@@ -827,6 +969,7 @@ async function runApp(
   Scheduler = react.Scheduler;
   const app = createAppState(false);
   app.lateOnClient = page.lateOnClient;
+  app.hasSuspenseList = page.hasSuspenseList;
   const session = {
     ...react,
     window,
@@ -889,6 +1032,84 @@ async function runApp(
       replayedEvents: app.replayedCount,
     },
   };
+}
+
+const EVERYTHING_LOADED = 'receive and load everything that is left';
+
+// What's wrong with a run without comparing it. Everything has to come to rest, show its
+// content once all of it is there, and be cleaned up exactly once.
+function findWrong({steps, didCrash}) {
+  const wrong = [];
+  const log = steps.flatMap(step => step.log);
+  const busy = steps.find(step => step.log.includes(NEVER_ENDS));
+  if (busy !== undefined) {
+    const loadedAt = steps.findIndex(
+      step => step.description === EVERYTHING_LOADED
+    );
+    wrong.push(
+      loadedAt !== -1 && steps.indexOf(busy) >= loadedAt
+        ? `${NEVER_ENDS}, and everything is loaded`
+        : `${NEVER_ENDS} while something waits, after: ${busy.description}`
+    );
+    return wrong;
+  }
+  if (didCrash || log.some(line => line.startsWith('uncaught '))) {
+    return wrong;
+  }
+  const loaded = steps.find(step => step.description === EVERYTHING_LOADED);
+  if (loaded !== undefined) {
+    const html = loaded.rootHTML;
+    const paths = html.match(/data-path="[^"]*"/g) || [];
+    const twice = paths.find((path, i) => paths.indexOf(path) !== i);
+    if (twice !== undefined) {
+      wrong.push(`everything is loaded, but this is there twice: ${twice}`);
+    }
+    // What an Activity hides may wait.
+    const fallback = html.match(
+      /<s>waiting for (<!-- -->)?([^<]*)<\/s>|<!--\$\?--><template(?![^>]*display: none)/
+    );
+    if (fallback !== null) {
+      wrong.push(
+        `everything is loaded, but a fallback is left: ${fallback[0]}`
+      );
+    }
+  }
+  const active = new Map();
+  const change = (name, by) => active.set(name, (active.get(name) || 0) + by);
+  for (const line of log) {
+    const match =
+      line.match(/^(subscribe|unsubscribe) (\S+)$/) ||
+      line.match(/^content( effect)? (\S+)( is there| is gone)?$/) ||
+      line.match(/^(insertion|layout|effect) (effect |cleanup )?(\S+) \d+$/) ||
+      line.match(/^content effect (cleanup) (\S+)$/);
+    if (match === null) {
+      continue;
+    }
+    if (line.startsWith('subscribe')) {
+      change(`store ${match[2]}`, 1);
+    } else if (line.startsWith('unsubscribe')) {
+      change(`store ${match[2]}`, -1);
+    } else if (line.startsWith('content effect cleanup')) {
+      change(`content effect ${match[2]}`, -1);
+    } else if (line.startsWith('content')) {
+      change(
+        `content${match[1] || ''} ${match[2]}`,
+        match[3] === ' is gone' ? -1 : 1
+      );
+    } else {
+      const isCleanup = / cleanup /.test(line);
+      const kind = line.split(' ')[0];
+      change(`${kind} effect ${match[3]}`, isCleanup ? -1 : 1);
+    }
+  }
+  for (const [name, count] of active) {
+    if (count !== 0) {
+      wrong.push(
+        `${name} was ${count > 0 ? 'never cleaned up' : 'cleaned up twice'}`
+      );
+    }
+  }
+  return wrong;
 }
 
 function hasUncaughtError(run, stepIndex) {
@@ -1020,8 +1241,12 @@ function findServer(folders) {
 }
 
 function parseArguments() {
-  const [folderA, folderB, first = '1', last = '70', text = 'none'] =
-    process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const isAlone = args[0] === '--alone';
+  if (isAlone) {
+    args[0] = args[1];
+  }
+  const [folderA, folderB, first = '1', last = '70', text = 'none'] = args;
   if (folderA === undefined || folderB === undefined) {
     exitWithUsage('It needs the folders of two builds.');
   }
@@ -1034,12 +1259,13 @@ function parseArguments() {
     exitWithUsage('The seeds have to be numbers, from 1, the lowest first.');
   }
   const features =
-    text === 'none' ? [] : text === 'all' ? EXTRA_FEATURES : text.split(',');
+    text === 'none' ? [] : text === 'all' ? FEATURES_OF_ALL : text.split(',');
   const unknown = features.find(name => !EXTRA_FEATURES.includes(name));
   if (unknown !== undefined) {
     exitWithUsage(`There's no feature called "${unknown}".`);
   }
   return {
+    isAlone,
     folders,
     features,
     serverFolder: findServer(folders),
@@ -1141,6 +1367,7 @@ async function main() {
   const seedsWithoutEnd = [];
   const totals = {
     apps: 0,
+    wrong: 0,
     steps: 0,
     logged: 0,
     crashes: 0,
@@ -1154,6 +1381,16 @@ async function main() {
     const random = createRandom(seed);
     const tree = createRandomTree(random, features);
     const page = await renderPage(server, tree, random);
+    if (options.isAlone) {
+      const run = await runApp(watcher, versionB, features, seed, tree, page);
+      const wrong = findWrong(run);
+      totals.apps++;
+      if (wrong.length > 0) {
+        totals.wrong++;
+        console.log(`Seed ${seed}: ${wrong.slice(0, 3).join('\n  ')}`);
+      }
+      continue;
+    }
     const firstRunA = await runApp(
       watcher,
       versionA,
@@ -1225,6 +1462,11 @@ async function main() {
     }
   }
 
+  if (options.isAlone) {
+    console.log(`\napps: ${totals.apps}, wrong: ${totals.wrong}`);
+    process.exitCode = totals.wrong > 0 ? 1 : 0;
+    return;
+  }
   printSummary(totals, differences);
   if (seedsWithoutEnd.length > 0) {
     console.log(
