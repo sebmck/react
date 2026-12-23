@@ -118,6 +118,7 @@ import {
 
 import {createWorkInProgress, resetWorkInProgress} from './ReactFiber';
 import {isRootDehydrated} from './ReactFiberShellHydration';
+import {isCurrentTreeHidden} from './ReactFiberHiddenContext';
 import {
   resetHydrationState,
   getIsHydrating,
@@ -145,6 +146,11 @@ import {
   HostComponent,
   HostHoistable,
   HostSingleton,
+  HostText,
+  Fragment,
+  ContextProvider,
+  ContextConsumer,
+  HostPortal,
 } from './ReactWorkTags';
 import {
   Callback,
@@ -238,8 +244,14 @@ import {
   replayFunctionComponent,
   pushResumedWork,
   updateRootForOnlyComponent,
+  isInRowOfSuspenseList,
 } from './ReactFiberBeginWork';
-import {completeWork} from './ReactFiberCompleteWork';
+import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
+import {
+  completeWork,
+  createInstancesOfAdded,
+  setCreatesInstancesLater,
+} from './ReactFiberCompleteWork';
 import {unwindWork, unwindInterruptedWork} from './ReactFiberUnwindWork';
 import {
   throwException,
@@ -369,6 +381,9 @@ import {
   retryClampTime,
   idleClampTime,
   animatingTask,
+  continueTimer,
+  getProfilerTime,
+  getRunningTimer,
 } from './ReactProfilerTimer';
 
 // DEV stuff
@@ -467,11 +482,13 @@ import {
   keepMemoCache,
   rendersWithKeptHooks,
   rememberSuspended,
+  markRestNotStarted,
 } from './ReactFiberPausedRender';
 import type {ListedUpdate} from './ReactFiberDirectUpdates';
 import {commitDirectEffectEvents} from './ReactFiberCommitHostEffects';
 import {
   Added,
+  canAddElement,
   compareOnlyComponent,
   discardDirectUpdates,
   getFirstUpdate,
@@ -484,6 +501,8 @@ import {
   getEarlyRenderedWork,
   isEarlyRenderedType,
   takeEarlyRender,
+  keepFailure,
+  hasUsableFailure,
 } from './ReactFiberEarlyRender';
 
 type ExecutionContext = number;
@@ -836,7 +855,7 @@ export function requestDeferredLane(): Lane {
 
 // Marks the parent Suspense boundary so it knows to spawn the deferred lane. If something in it
 // suspends, nothing else remembers that lane. A component that rendered before its boundary
-// began does this once it's in there.
+// began, or that was kept, does this once it's in there.
 export function markDeferredWorkInBoundary(lanes: Lanes): void {
   if (!includesSomeLane(lanes, workInProgressDeferredLane)) {
     return;
@@ -3595,7 +3614,10 @@ function performUnitOfWork(unitOfWork: Fiber): void {
   if (resumedRender !== null && continueResumedWork(unitOfWork)) {
     return;
   }
+  continueWith(unitOfWork, beginUnitOfWork(unitOfWork));
+}
 
+function beginUnitOfWork(unitOfWork: Fiber): Fiber | null {
   // The current, flushed, state of this fiber is the alternate. Ideally
   // nothing should rely on this, but relying on it here means that we don't
   // need an additional field on the work in progress.
@@ -3629,8 +3651,7 @@ function performUnitOfWork(unitOfWork: Fiber): void {
       next = beginWork(current, unitOfWork, entangledRenderLanes);
     }
   }
-
-  continueWith(unitOfWork, next);
+  return next;
 }
 
 // Called after a unit of work began. `next` is its first child.
@@ -3920,8 +3941,9 @@ function panicOnRootError(root: FiberRoot, error: mixed) {
 function beginAgain(unitOfWork: Fiber): void {
   const current = unitOfWork.alternate;
   if (
-    current !== null &&
-    getEarlyRenderedWork(current, unitOfWork.pendingProps) === unitOfWork
+    current !== null
+      ? getEarlyRenderedWork(current, unitOfWork.pendingProps) === unitOfWork
+      : hasUsableFailure(unitOfWork)
   ) {
     // It only rendered, and didn't begin yet.
     return;
@@ -3952,6 +3974,123 @@ function completeResumedUnitOfWork(unitOfWork: Fiber): void {
   }
 }
 
+function canRenderAdded(fiber: Fiber, canRenderNow: boolean): boolean {
+  switch (fiber.tag) {
+    case HostText:
+    case ContextProvider:
+      return true;
+    case Fragment:
+      return fiber.ref === null;
+    case HostComponent:
+      return canAddElement();
+    case FunctionComponent:
+    case ClassComponent:
+    case ForwardRef:
+    case ContextConsumer:
+    case MemoComponent:
+    case SimpleMemoComponent:
+      // Components have to wait if one before them does, so that they render in order.
+      return canRenderNow && !shouldPauseRender();
+    case SuspenseComponent:
+      return !canPauseRender() && !isInRowOfSuspenseList(fiber);
+    case OffscreenComponent:
+      return !canPauseRender() && !isCurrentTreeHidden();
+    case HostPortal:
+      // It's often a whole page that another one replaces, see canRemoveTree.
+      return !canPauseRender();
+    default:
+      return false;
+  }
+}
+
+// Renders something that an update adds, while its parent is compared. Returns false if it
+// needs a parent with a fiber. It's like the normal loop, but nothing in here can pause, so
+// only this function has to know where it is.
+export function renderAdded(
+  added: Fiber,
+  parent: Fiber,
+  canRenderNow: boolean,
+): boolean {
+  const isProfiling =
+    enableProfilerTimer && (added.mode & ProfileMode) !== NoMode;
+  const timerOfOwner = isProfiling ? getRunningTimer() : -1;
+  const startTime = isProfiling ? getProfilerTime() : 0;
+  let unit: Fiber = added;
+  // The closest one that began and isn't complete.
+  let begun: Fiber | null = null;
+  setCreatesInstancesLater(true);
+  try {
+    while (true) {
+      if (!canRenderAdded(unit, canRenderNow)) {
+        begun = unit.return as any;
+        markRestNotStarted(unit, parent);
+        break;
+      }
+      const child = beginUnitOfWork(unit);
+      unit.memoizedProps = unit.pendingProps;
+      if (child !== null) {
+        unit = child;
+        continue;
+      }
+      completeFiber(unit);
+      while (unit !== added && unit.sibling === null) {
+        unit = unit.return as any;
+        completeFiber(unit);
+      }
+      if (unit === added) {
+        break;
+      }
+      unit = unit.sibling as any;
+    }
+  } catch (thrownValue) {
+    begun = unit;
+    markRestNotStarted(unit, parent);
+    keepFailure(unit, thrownValue);
+    resetHooksAfterThrow();
+    resetSuspendedWorkLoopOnUnwind(unit);
+  }
+  setCreatesInstancesLater(false);
+  const didRender = begun === null;
+  while (begun !== null && begun !== parent) {
+    unwindInterruptedWork(null, begun, workInProgressRootRenderLanes);
+    begun = begun.return;
+  }
+  const isComplete = createInstancesOfAdded(
+    added,
+    getHostContext(),
+    getRootHostContainer(),
+  );
+  if (isProfiling) {
+    continueTimer(timerOfOwner, startTime);
+  }
+  return didRender && isComplete;
+}
+
+function completeFiber(completedWork: Fiber): Fiber | null {
+  // The current, flushed, state of this fiber is the alternate. Ideally
+  // nothing should rely on this, but relying on it here means that we don't
+  // need an additional field on the work in progress.
+  const current = completedWork.alternate;
+  let next;
+  startProfilerTimer(completedWork);
+  if (__DEV__) {
+    next = runWithFiberInDEV(
+      completedWork,
+      completeWork,
+      current,
+      completedWork,
+      entangledRenderLanes,
+    );
+  } else {
+    next = completeWork(current, completedWork, entangledRenderLanes);
+  }
+  if (enableProfilerTimer && (completedWork.mode & ProfileMode) !== NoMode) {
+    // Update render duration assuming we didn't error.
+    stopProfilerTimerIfRunningAndRecordIncompleteDuration(completedWork);
+  }
+  return next;
+}
+
 function completeUnitOfWork(unitOfWork: Fiber): void {
   // Attempt to complete the current unit of work, then move to the next
   // sibling. If there are no more siblings, return to the parent fiber.
@@ -3969,29 +4108,8 @@ function completeUnitOfWork(unitOfWork: Fiber): void {
       return;
     }
 
-    // The current, flushed, state of this fiber is the alternate. Ideally
-    // nothing should rely on this, but relying on it here means that we don't
-    // need an additional field on the work in progress.
-    const current = completedWork.alternate;
     const returnFiber = completedWork.return;
-
-    let next;
-    startProfilerTimer(completedWork);
-    if (__DEV__) {
-      next = runWithFiberInDEV(
-        completedWork,
-        completeWork,
-        current,
-        completedWork,
-        entangledRenderLanes,
-      );
-    } else {
-      next = completeWork(current, completedWork, entangledRenderLanes);
-    }
-    if (enableProfilerTimer && (completedWork.mode & ProfileMode) !== NoMode) {
-      // Update render duration assuming we didn't error.
-      stopProfilerTimerIfRunningAndRecordIncompleteDuration(completedWork);
-    }
+    const next = completeFiber(completedWork);
     if (next !== null) {
       // Completing this fiber spawned new work. Work on that next.
       workInProgress = next;

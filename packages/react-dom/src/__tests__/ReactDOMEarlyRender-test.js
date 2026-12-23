@@ -3076,6 +3076,273 @@ describe('ReactDOMEarlyRender', () => {
     },
   );
 
+  // Each of these is a page that a transition changes. While it's paused, `interrupt` changes
+  // something else, and only the components that depend on that render again.
+  const interruptedPages = {
+    'what was added next to a component that got an update': {
+      render: ({page}, Row, Counter) => (
+        <section>
+          <ul>
+            <Counter />
+            {page === 1 ? <Row text="new" /> : null}
+          </ul>
+        </section>
+      ),
+      interrupt: ({setCount}) => React.startTransition(() => setCount(1)),
+      rows: 'new',
+      html: '<section><ul><li>1</li><li>new</li></ul></section>',
+    },
+    'what is in an added component that got other props': {
+      render: ({page, label}, Row, Counter, Frame) => (
+        <section>{page === 1 ? <Frame label={label} /> : null}</section>
+      ),
+      interrupt: ({setLabel}) => setLabel('b'),
+      rows: 'inside',
+      html: '<section><div title="b"><li>inside</li></div></section>',
+    },
+    'what was added in an element that got other props': {
+      render: ({page, label}, Row) => (
+        <section title={label}>
+          <ul>{page === 1 ? <Row text="new" /> : null}</ul>
+        </section>
+      ),
+      interrupt: ({setLabel}) => setLabel('b'),
+      rows: 'new',
+      html: '<section title="b"><ul><li>new</li></ul></section>',
+    },
+  };
+
+  Object.keys(interruptedPages).forEach(name => {
+    it(`does not render ${name} again after a pause`, async () => {
+      const {render, interrupt, rows, html} = interruptedPages[name];
+      const Row = React.memo(function Row({text}) {
+        Scheduler.log(text);
+        return <li>{text}</li>;
+      });
+      // Enough for only some of the children to get a fiber.
+      const others = Array.from({length: 40}, (_, i) => <i key={i} />);
+      const inside = <Row text="inside" />;
+      const Frame = ({label}) => <div title={label}>{inside}</div>;
+      let setCount;
+      let setText;
+      function Input() {
+        const [text, _setText] = React.useState('');
+        setText = _setText;
+        return <b>{text}</b>;
+      }
+      function Counter() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return <li>{count}</li>;
+      }
+      const setLabel = label => setApp(app => ({...app, label}));
+      await mount(
+        app => (
+          <>
+            <main>
+              {render(app, Row, Counter, Frame)}
+              {others}
+            </main>
+            <p>
+              <Row text={'A' + app.page} />
+              <Row text={'B' + app.page} />
+              <Row text={'C' + app.page} />
+            </p>
+            <Input />
+          </>
+        ),
+        {page: 0, label: 'a'},
+      );
+      Scheduler.unstable_clearLog();
+      await act(async () => {
+        React.startTransition(() => setApp(app => ({...app, page: 1})));
+        await waitFor([rows, 'A1']);
+        await waitFor(['B1']);
+        ReactDOM.flushSync(() => {
+          interrupt({setCount, setLabel});
+          setText('typed');
+        });
+        await waitForAll(['C1']);
+      });
+      expect(container.innerHTML).toBe(
+        `<main>${html}${'<i></i>'.repeat(40)}</main><p><li>A1</li><li>B1</li><li>C1</li></p><b>typed</b>`,
+      );
+    });
+  });
+
+  it('keeps the state of an added component whose key changed during a pause', async () => {
+    let setKey;
+    let setCount;
+    const Row = React.memo(function Row() {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      Scheduler.log('Row');
+      return <b>{count}</b>;
+    });
+    function Page({page}) {
+      const [key, _setKey] = React.useState('a');
+      setKey = _setKey;
+      return <p>{page > 0 ? <Row key={key} /> : null}</p>;
+    }
+    function Text({text}) {
+      Scheduler.log(text);
+      return text;
+    }
+    await mount(
+      page => (
+        <main>
+          <Page page={page} />
+          <Text text={'A' + page} />
+          <Text text={'B' + page} />
+        </main>
+      ),
+      0,
+    );
+    assertLog(['A0', 'B0']);
+    await act(async () => {
+      React.startTransition(() => setApp(1));
+      await waitFor(['Row', 'A1']);
+      ReactDOM.flushSync(() => setKey('b'));
+      // It's another component now.
+      await waitForAll(['Row', 'B1']);
+    });
+    await act(() => setCount(5));
+    assertLog(['Row']);
+    expect(container.innerHTML).toBe('<main><p><b>5</b></p>A1B1</main>');
+    await act(() => setApp(2));
+    assertLog(['A2', 'B2']);
+    expect(container.innerHTML).toBe('<main><p><b>5</b></p>A2B2</main>');
+  });
+
+  ['flushSync', 'an update', 'a transition'].forEach(priority => {
+    ['alone', 'next to others', 'next to what waits too'].forEach(place => {
+      it(`shows a deferred value of what is added if its first value waits, with ${priority}, ${place}`, async () => {
+        const never = new Promise(() => {});
+        const Wait = () => React.use(never);
+        function Preview() {
+          const text = React.useDeferredValue('full', 'preview');
+          return <p>{text === 'preview' ? <Wait /> : text}</p>;
+        }
+        const Next = ({isWaiting}) => (isWaiting ? <Wait /> : 'next');
+        await mount(
+          isNew => (
+            <React.Suspense fallback="loading">
+              {place === 'alone' ? null : (
+                <Next isWaiting={isNew && place === 'next to what waits too'} />
+              )}
+              {isNew ? <Preview /> : null}
+            </React.Suspense>
+          ),
+          false,
+        );
+        await act(() => {
+          if (priority === 'flushSync') {
+            ReactDOM.flushSync(() => setApp(true));
+            expect(container.textContent).toContain('loading');
+          } else if (priority === 'an update') {
+            setApp(true);
+          } else {
+            React.startTransition(() => setApp(true));
+          }
+        });
+        if (place === 'next to what waits too') {
+          expect(container.textContent).toBe(
+            priority === 'a transition' ? 'next' : 'loading',
+          );
+        } else {
+          expect(container.innerHTML).toBe(
+            place === 'alone' ? '<p>full</p>' : 'next<p>full</p>',
+          );
+        }
+      });
+    });
+  });
+
+  it('creates a page with a form, an SVG and a portal in it, and focuses its field', async () => {
+    const other = document.createElement('div');
+    document.body.append(container, other);
+    const Icon = () => (
+      <svg>
+        <title>icon</title>
+        <foreignObject>
+          <i />
+        </foreignObject>
+      </svg>
+    );
+    const Page = () => (
+      <main>
+        <Icon />
+        <form>
+          <p>
+            <input autoFocus={true} name="first" />
+          </p>
+        </form>
+        {ReactDOM.createPortal(
+          <b>
+            <Icon />
+          </b>,
+          other,
+        )}
+      </main>
+    );
+    await mount(isOpen => <div>{isOpen ? <Page /> : null}</div>, false);
+    await act(() => setApp(true));
+    expect(document.activeElement).toBe(container.querySelector('input'));
+    [container, other].forEach(parent => {
+      const namespaces = Array.from(
+        parent.querySelectorAll('svg, svg *'),
+        node => node.namespaceURI.slice(-4),
+      );
+      expect(namespaces).toEqual(['/svg', '/svg', '/svg', 'html']);
+    });
+    expect(other.innerHTML).toBe(
+      '<b><svg><title>icon</title><foreignObject><i></i></foreignObject></svg></b>',
+    );
+    await act(() => setApp(false));
+    expect(other.innerHTML).toBe('');
+    container.remove();
+    other.remove();
+  });
+
+  it('does not render what is next to an element that cannot be created again', async () => {
+    class Boundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error !== null ? 'failed' : this.props.children;
+      }
+    }
+    function Row({text}) {
+      Scheduler.log(text);
+      return <i>{text}</i>;
+    }
+    const Invalid = 'not a name';
+    const page = Name => (
+      <main>
+        <Row text="A" />
+        <p>
+          <Name>
+            <Row text="B" />
+          </Name>
+        </p>
+        <Row text="C" />
+      </main>
+    );
+    await mount(
+      name => <Boundary>{name !== null ? page(name) : null}</Boundary>,
+      null,
+    );
+    await act(() => setApp('b'));
+    assertLog(['A', 'B', 'C']);
+    await act(() => setApp(null));
+    await act(() => setApp(Invalid));
+    expect(container.innerHTML).toBe('failed');
+    // React tries again without pausing before it reports the error.
+    assertLog(['A', 'B', 'C', 'A', 'B']);
+  });
+
   it('does not render a component again because it got an update while it rendered', async () => {
     let setRow;
     let setNext;

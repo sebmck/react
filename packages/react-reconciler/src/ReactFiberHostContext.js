@@ -82,33 +82,23 @@ function pushHostContainer(fiber: Fiber, nextRootInstance: Container): void {
   push(contextStackCursor, nextRootContext, fiber);
 }
 
-// For a render that starts below the root. What's inside of the root can be on the stack
-// already, so this doesn't use the stack.
-function setRootHostContainer(container: Container | null): void {
-  rootInstanceStackCursor.current = container;
-  contextStackCursor.current =
-    container !== null ? getRootHostContext(container) : null;
-}
-
-// While something is created in a portal that has no fiber, this is the container.
-type ReplacedHostContainer = {
+// What the stack has here is replaced while something is added, because its parents have no
+// fiber in this render.
+export type HostPosition = {
   container: Container | null,
   context: HostContext | null,
 };
 
-/** @noinline */
-export function replaceHostContainer(portal: Fiber): ReplacedHostContainer {
-  const replaced = {
+export function getHostPosition(): HostPosition {
+  return {
     container: rootInstanceStackCursor.current,
     context: contextStackCursor.current,
   };
-  setRootHostContainer(portal.stateNode.containerInfo);
-  return replaced;
 }
 
-export function restoreHostContainer(replaced: ReplacedHostContainer): void {
-  rootInstanceStackCursor.current = replaced.container;
-  contextStackCursor.current = replaced.context;
+export function setHostPosition({container, context}: HostPosition): void {
+  rootInstanceStackCursor.current = container;
+  contextStackCursor.current = context;
 }
 
 function popHostContainer(fiber: Fiber) {
@@ -194,7 +184,6 @@ function popHostContext(fiber: Fiber): void {
 
 export {
   contextStackCursor,
-  setRootHostContainer,
   getHostContext,
   getCurrentRootHostContainer,
   getRootHostContainer,

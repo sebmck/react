@@ -8,7 +8,6 @@
  */
 
 import type {ReactElement} from 'shared/ReactElementType';
-import type {TypeOfMode} from './ReactTypeOfMode';
 import type {
   Thenable,
   ReactDebugInfo,
@@ -78,7 +77,6 @@ import {
 } from './ReactTypeOfMode';
 import {
   canHaveDirectUpdates,
-  discardDirectUpdates,
   hasSameAttributes,
   rendersNothing,
   markStructureChanged,
@@ -97,8 +95,6 @@ import {
   getEarlyRenderedWork,
   isEarlyRenderedType,
   releaseWork,
-  mountedEarly,
-  takeMount,
 } from './ReactFiberEarlyRender';
 import {hasChangedProvider, mayReadContext} from './ReactFiberNewContext';
 import is from 'shared/objectIs';
@@ -456,20 +452,6 @@ function warnOnSymbolType(returnFiber: Fiber, invalidChild: symbol) {
   }
 }
 
-// What was kept from before the render was interrupted, or a new fiber to work on.
-// A component may have rendered already, before its parent needed a fiber.
-function createOrTakeFiber(
-  element: ReactElement,
-  mode: TypeOfMode,
-  lanes: Lanes,
-): Fiber {
-  return (
-    // This is for each child, and usually nothing was kept.
-    (mountedEarly !== null && takeMount(element, mode, lanes)) ||
-    createFiberFromElement(element, mode, lanes)
-  );
-}
-
 export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
   const earlyWork = getEarlyRenderedWork(current, pendingProps);
   if (earlyWork !== null) {
@@ -808,7 +790,7 @@ function updateChild(
         work._debugOwner = child._owner;
       }
     } else {
-      work = createOrTakeFiber(child, returnFiber.mode, lanes);
+      work = createFiberFromElement(child, returnFiber.mode, lanes);
     }
     coerceRef(work, child);
   } else if (child.$$typeof === REACT_PORTAL_TYPE) {
@@ -1324,18 +1306,6 @@ function disconnectUnusedWork(child: Fiber, workInProgress: Fiber): void {
   }
 }
 
-// Creates what the list adds. Returns false if that failed, and the children have to be
-// compared again. What's around those that failed gets fibers then.
-function finishChildren(current: Fiber, workInProgress: Fiber): boolean {
-  if (finishDirectUpdates(workInProgress)) {
-    return true;
-  }
-  workInProgress.child = current.child;
-  workInProgress.mode &= ~PartialChildrenMode;
-  discardDirectUpdates(workInProgress);
-  return false;
-}
-
 // Works on the children that have work, and leaves out the others.
 function cloneChildrenWithWork(
   current: Fiber,
@@ -1410,8 +1380,8 @@ function cloneChildrenWithWork(
     previous.sibling = null;
     workInProgress.mode |= PartialChildrenMode;
   }
-  if (canUpdateDirectly && !finishChildren(current, workInProgress)) {
-    cloneChildrenWithWork(current, workInProgress, renderLanes, null);
+  if (canUpdateDirectly) {
+    finishDirectUpdates(workInProgress);
   }
 }
 
@@ -1764,8 +1734,6 @@ export function reconcileChildrenInPlace(
   if (previous !== null) {
     workInProgress.mode |= PartialChildrenMode;
   }
-  return (
-    finishChildren(current, workInProgress) ||
-    reconcileChildrenInPlace(current, workInProgress, children, lanes)
-  );
+  finishDirectUpdates(workInProgress);
+  return true;
 }

@@ -632,6 +632,19 @@ export function getProfilerTime(): number {
   return now();
 }
 
+// The timer that's running, for while something else renders.
+export function getRunningTimer(): number {
+  return enableProfilerTimer ? profilerStartTime : -1;
+}
+
+// It goes on without the time that the other one took.
+export function continueTimer(previousStart: number, start: number): void {
+  if (enableProfilerTimer) {
+    profilerStartTime =
+      previousStart >= 0 ? previousStart + now() - start : previousStart;
+  }
+}
+
 // Something else rendered while this timer was running, and has its own duration.
 export function excludeFromProfilerTimer(duration: number): void {
   if (enableProfilerTimer && profilerStartTime >= 0) {

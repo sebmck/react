@@ -41,6 +41,16 @@
       "finishEventHandler",
       "runEventHandlers"
     ],
+    "beginUnitOfWork": [
+      "beginWork"
+    ],
+    "beginWork": [
+      "getIsHydrating",
+      "updateHostComponent$1"
+    ],
+    "bubbleProperties": [
+      "hasPartialChildren"
+    ],
     "canAddElement": [
       "shouldPauseComparing"
     ],
@@ -49,6 +59,9 @@
       "canRemoveTree",
       "getFlagsOfTree",
       "isOptimisticKey"
+    ],
+    "canRenderAdded": [
+      "canAddElement"
     ],
     "checkIfContextChanged": [
       "objectIs",
@@ -67,7 +80,6 @@
     ],
     "commitAdded": [
       "commitDirectPlacement",
-      "finishMount",
       "getChildBefore",
       "getFlagsOfTree",
       "setPreviousSibling"
@@ -230,7 +242,6 @@
     "compareOnlyComponent": [
       "canGoInside",
       "compareUnchanged",
-      "leaveContainer",
       "markSkippedUpdateLanes",
       "startDirectUpdates"
     ],
@@ -243,26 +254,29 @@
       "markSkippedUpdateLanes",
       "mayReadContext"
     ],
+    "completeFiber": [
+      "completeWork"
+    ],
+    "completeWork": [
+      "bubbleProperties",
+      "maySuspendCommit",
+      "popHostContext",
+      "popHydrationState",
+      "popTreeContext",
+      "preloadInstanceAndSuspendIfNeeded"
+    ],
     "countNestedUpdates": [
       "includesSomeLane"
     ],
     "create": [
-      "createDirectly",
-      "enterContainer",
-      "getHostContextInside"
-    ],
-    "createAddedInstances": [
-      "createInstances",
-      "getFlagsOfTree",
-      "getHostContextInside",
-      "getRootHostContainer"
-    ],
-    "createDirectly": [
       "createFiberFromElement",
-      "getRootHostContainer",
+      "getFlagsOfTree",
+      "getHostPosition",
+      "getPositionInside",
       "isText",
-      "mount",
-      "takeMount"
+      "renderAdded",
+      "setHostPosition",
+      "takeAdded"
     ],
     "createFiber": [
       "addDevelopmentFields"
@@ -281,16 +295,15 @@
       "precacheFiberNode",
       "updateFiberProps"
     ],
-    "createInstances": [
+    "createInstancesOfAdded": [
+      "createOwnInstance",
+      "getChildHostContext"
+    ],
+    "createOwnInstance": [
       "appendAllChildren",
       "createInstance",
-      "createInstancesOfChildren",
-      "finalizeInitialChildren"
-    ],
-    "createOnlyAdded": [
-      "createAddedInstances",
-      "enterContainer",
-      "leaveContainer"
+      "finalizeInitialChildren",
+      "markCloned"
     ],
     "createUnconnectedWork": [
       "markFiberOwner"
@@ -356,9 +369,6 @@
     "entangleTransitionsOfQueue": [
       "addLaneToQueue"
     ],
-    "enterContainer": [
-      "setRootHostContainer"
-    ],
     "extractEvents": [
       "extractEvents$3",
       "extractEvents$4",
@@ -383,9 +393,6 @@
       "getPlace",
       "isOptimisticKey"
     ],
-    "finishEarlyMount": [
-      "isEarlyRenderedType"
-    ],
     "finishEventHandler": [
       "needsStateRestore"
     ],
@@ -395,9 +402,6 @@
       "includesSomeLane",
       "intersectLanes",
       "removeLanes"
-    ],
-    "finishMount": [
-      "finishEarlyMount"
     ],
     "finishQueueingConcurrentUpdates": [
       "addPendingUpdate",
@@ -480,7 +484,6 @@
     ],
     "getHostContextInside": [
       "getChildHostContext",
-      "getHostContext",
       "getHostContextInside"
     ],
     "getHostParent": [
@@ -528,6 +531,11 @@
     ],
     "getParentFragmentInstances": [
       "forEachParentFragmentInstance"
+    ],
+    "getPositionInside": [
+      "getHostContextInside",
+      "getHostPosition",
+      "getRootHostContext"
     ],
     "getRootForUpdatedFiber": [
       "getPermanentFiber",
@@ -606,9 +614,6 @@
       "includesNonIdleWork",
       "isHigherEventPriority"
     ],
-    "leaveContainer": [
-      "setRootHostContainer"
-    ],
     "markIndicatorHandled": [
       "markIsomorphicIndicatorHandled"
     ],
@@ -651,16 +656,6 @@
     "mayHaveToAnimateOrWait": [
       "startSuspendingCommit",
       "suspendOnActiveViewTransition"
-    ],
-    "mount": [
-      "mountNode"
-    ],
-    "mountNode": [
-      "canAddElement",
-      "isEarlyRenderedType",
-      "isHostHoistableType",
-      "maySuspendCommit",
-      "shouldSetTextContent"
     ],
     "needsFiberAfterRender": [
       "includesDeferredWork",
@@ -765,12 +760,18 @@
       "suspendIfUpdateReadFromEntangledAsyncAction"
     ],
     "pushAdded": [
-      "addUpdate"
+      "addUpdate",
+      "getFlagsOfTree",
+      "getFlagsToRunEffects"
     ],
     "pushEffectOfHook": [
       "areHookInputsEqual",
       "getNextHook",
       "pushSimpleEffect"
+    ],
+    "pushHostContext": [
+      "getChildHostContext",
+      "requiredContext"
     ],
     "pushLayoutEffect": [
       "pushEffectOfHook"
@@ -803,6 +804,15 @@
     "removeChild": [
       "checkTextInPage",
       "rememberFocus"
+    ],
+    "renderAdded": [
+      "beginUnitOfWork",
+      "canRenderAdded",
+      "completeFiber",
+      "createInstancesOfAdded",
+      "getHostContext",
+      "getRootHostContainer",
+      "setCreatesInstancesLater"
     ],
     "renderEarly": [
       "createUnconnectedWork",
@@ -886,9 +896,6 @@
       "trackHostMutation",
       "validateNoContent"
     ],
-    "setRootHostContainer": [
-      "getRootHostContext"
-    ],
     "setValueForAttribute": [
       "isAttributeNameSafe",
       "setValueForKnownAttribute"
@@ -909,10 +916,6 @@
     "startOnlyUpdate": [
       "forgetAttempt",
       "forgetComparisons"
-    ],
-    "takeOnlyUpdates": [
-      "createOnlyAdded",
-      "getFlagsToRunEffects"
     ],
     "unwrapTopLevelFragment": [
       "isFragmentType"
@@ -974,6 +977,12 @@
     ],
     "updateElement": [
       "compareNode"
+    ],
+    "updateHostComponent$1": [
+      "getIsHydrating",
+      "markRef",
+      "pushHostContext",
+      "shouldSetTextContent"
     ],
     "updateInside": [
       "compareUnchanged",

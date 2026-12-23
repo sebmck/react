@@ -701,7 +701,7 @@ function removeLanesExceptHiddenUpdates(
   return remainingLanes;
 }
 
-export function createOffscreenInstance(
+function createOffscreenInstance(
   visibility: OffscreenVisibility,
 ): OffscreenInstance {
   return {
@@ -2085,19 +2085,10 @@ function getRemainingWorkInPrimaryTree(
   return remainingLanes;
 }
 
-// Whether a boundary that's added shows its content first, if nothing in it waits.
-export function startsWithContent(boundary: Fiber): boolean {
-  const {defer, unstable_throttle: throttle} =
-    boundary.pendingProps as SuspenseProps;
-  if (
-    (enableCPUSuspense && defer === true) ||
-    // DevTools can show the fallback, and there's a warning for the wrong kind of value.
-    (__DEV__ && (shouldSuspend(boundary) || throttle !== undefined))
-  ) {
-    return false;
-  }
-  // A list can render its rows a second time, and then this has to show its fallback. Only
-  // the nearest boundary does that, but what's in a fallback doesn't count as inside of one.
+// A list can render its rows a second time, and then a new boundary in it has to show its
+// fallback. Only the nearest boundary does that, but what's in a fallback doesn't count as
+// inside of one.
+export function isInRowOfSuspenseList(boundary: Fiber): boolean {
   let child = boundary;
   let parent = boundary.return;
   while (
@@ -2105,12 +2096,12 @@ export function startsWithContent(boundary: Fiber): boolean {
     !(parent.tag === SuspenseComponent && child.tag === OffscreenComponent)
   ) {
     if (parent.tag === SuspenseListComponent) {
-      return false;
+      return true;
     }
     child = parent;
     parent = parent.return;
   }
-  return true;
+  return false;
 }
 
 function updateSuspenseComponent(

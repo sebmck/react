@@ -7,7 +7,6 @@
  * @flow
  */
 
-import type {HostContext} from './ReactFiberConfig';
 import type {ReactContext} from 'shared/ReactTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {Fiber} from './ReactInternalTypes';
@@ -30,17 +29,21 @@ import {
   isFragmentType,
 } from 'shared/ReactSymbols';
 
+import {
+  createFiberFromElement,
+  createFiberFromPortal,
+  createFiberFromText,
+} from './ReactFiber';
 import {isLazyType} from './ReactFiberThenable';
 import {
   canSkipUpdate,
+  getRootHostContext,
   isSingletonScope,
   maySuspendCommit,
   shouldSetTextContent,
 } from './ReactFiberConfig';
 import {
   canRemoveTree,
-  createAddedInstances,
-  createDirectly,
   getFlagsOfTree,
   getHostContextInside,
   getPortalAround,
@@ -52,7 +55,6 @@ import {
   getEarlyRender,
   getEarlyRenderedProps,
   isEarlyRenderedType,
-  keepMounts,
   keepUpdate,
   needsFiberAfterRender,
   releaseWork,
@@ -65,9 +67,9 @@ import {
 } from './ReactFiberClassComponent';
 import {NoLane, NoLanes, includesSomeLane} from './ReactFiberLane';
 import {
-  replaceHostContainer,
-  restoreHostContainer,
-  setRootHostContainer,
+  type HostPosition,
+  getHostPosition,
+  setHostPosition,
 } from './ReactFiberHostContext';
 import {
   PermanentFiberId,
@@ -87,11 +89,14 @@ import {
   peekDeferredLane,
   canPauseRender,
   markSkippedUpdateLanes,
+  renderAdded,
   shouldPauseRender,
 } from './ReactFiberWorkLoop';
 import {
   compareMemo,
   currentRenderId,
+  keepAdded,
+  takeAdded,
   isPausedRenderId,
   mayAnimateMoves,
 } from './ReactFiberPausedRender';
@@ -106,12 +111,18 @@ import {
   Ref,
   RefStatic,
   MaySuspendCommit,
+  ShouldSuspendCommit,
   Snapshot,
   StaticMask,
   StoreConsistency,
   Update,
 } from './ReactFiberFlags';
-import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
+import {
+  NeedsFiberMode,
+  NeedsFiberOnceMode,
+  NoMode,
+  StrictEffectsMode,
+} from './ReactTypeOfMode';
 import {
   ActivityComponent,
   ClassComponent,
@@ -316,7 +327,6 @@ let staticFlagsOfUpdates: Flags = NoFlags;
 
 // How many portals what's compared now is in, up to the one with the list.
 let portalDepth: number = 0;
-let didAddInPortal: boolean = false;
 
 // What's between here and the node that needed a fiber the last time. The way down gets
 // fibers now, one after the other, and each of them compares its children. Without this,
@@ -400,23 +410,6 @@ function expectFibersUpTo(first: Fiber, root: Fiber): void {
   }
 }
 
-// Only a comparison without a fiber for the root starts without its container.
-let needsContainer = false;
-
-function enterContainer(): void {
-  if (needsContainer) {
-    needsContainer = false;
-    setRootHostContainer(ownerOfList.stateNode.containerInfo);
-  }
-}
-
-function leaveContainer(): void {
-  if (!needsContainer) {
-    setRootHostContainer(null);
-  }
-  needsContainer = false;
-}
-
 let comparedComponent: Fiber | null = null;
 let comparedStatus: DirectUpdateStatus = Unchanged;
 
@@ -491,7 +484,6 @@ export function compareOnlyComponent(
   canRenderNow = true;
   comparedComponent = updated;
   comparedStatus = NeedsFiber;
-  needsContainer = true;
   let entered = providers === null ? 0 : providers.length;
   try {
     // From the outside to the inside.
@@ -503,7 +495,6 @@ export function compareOnlyComponent(
     // The value of a provider around it throws now. It throws again when it renders from the
     // root, so that the right boundary handles it.
   }
-  leaveContainer();
   if (providers !== null) {
     for (let i = entered; i < providers.length; i++) {
       leaveUnchanged(providers[i]);
@@ -529,28 +520,11 @@ export function takeOnlyUpdates(isTransition: boolean): ListedUpdate | null {
   ) {
     return null;
   }
-  let flags = flagsOfUpdates;
-  if (didAddDirectly) {
-    const added = createOnlyAdded();
-    if (added === null || (added & needsRoot) !== NoFlags) {
-      comparedStatus = NeedsFiber;
-      return null;
-    }
-    flags |= getFlagsToRunEffects(added);
-  }
-  flagsOfOnlyUpdates = flags | (didChangeChildren ? Placement : NoFlags);
+  flagsOfOnlyUpdates =
+    flagsOfUpdates | (didChangeChildren ? Placement : NoFlags);
   const first = firstUpdate;
   comparedComponent = firstUpdate = listEnd.update = null;
   return first;
-}
-
-/** @noinline */
-function createOnlyAdded(): Flags | null {
-  needsContainer = true;
-  enterContainer();
-  const added = createAddedInstances(firstUpdate, ownerOfList, didAddInPortal);
-  leaveContainer();
-  return added;
 }
 
 // Otherwise the root needs a fiber, and this gives it what was found. Returns false if
@@ -567,10 +541,7 @@ export function giveOnlyUpdates(workInProgressRoot: Fiber): boolean {
     expectFibersUpTo(component, ownerOfList);
     return false;
   }
-  if (!finishDirectUpdates(workInProgressRoot)) {
-    discardDirectUpdates(workInProgressRoot);
-    return false;
-  }
+  finishDirectUpdates(workInProgressRoot);
   return true;
 }
 
@@ -865,7 +836,6 @@ function pushUpdate(
 // created at once, so if this render can pause, there can't be too many of them.
 const MAX_ADDED_AT_ONCE = 200;
 let addedElements: number = 0;
-let didAddDirectly: boolean = false;
 // Whether a child was added, removed or moved.
 let didChangeChildren: boolean = false;
 
@@ -880,8 +850,10 @@ export function canAddElement(): boolean {
 // Something that's added runs its effects between those of its siblings.
 function pushAdded(added: Fiber, parent: Fiber): void {
   addUpdate(listEnd.update, added, Added, parent, undefined, null);
-  didAddDirectly = didChangeChildren = true;
-  flagsOfUpdates |= HostUpdate;
+  didChangeChildren = true;
+  const flags = getFlagsOfTree(added);
+  flagsOfUpdates |= HostUpdate | getFlagsToRunEffects(flags);
+  staticFlagsOfUpdates |= flags & StaticMask;
 }
 
 // It moves after what's in it changed, and before its own props, ref and effects do.
@@ -1307,10 +1279,6 @@ function isSamePortal(fiber: Fiber, nextChild: any): boolean {
   );
 }
 
-// Creating an element in these failed, for example because its type isn't a valid name.
-// They get a fiber, so that it fails again there, and the right boundary handles the error.
-export const needsFiberToAdd: WeakSet<Fiber> = new WeakSet();
-
 // Whether the permanent tree has everything around the DOM nodes of these children, so that's
 // where to find what comes after them. That's the case in an element that has no fiber.
 // Further up, this commit may have changed it, unless it's only for one component.
@@ -1318,7 +1286,7 @@ function canChangeChildrenDirectly(parent: Fiber): boolean {
   let node: Fiber | null = parent;
   while (node !== null && node !== ownerOfList && node.tag !== HostPortal) {
     if (node.tag === HostComponent) {
-      return !needsFiberToAdd.has(parent);
+      return true;
     }
     node = node.return;
   }
@@ -1326,8 +1294,7 @@ function canChangeChildrenDirectly(parent: Fiber): boolean {
     comparedComponent !== null &&
     node === ownerOfList &&
     // What's added like this isn't kept if something interrupts it.
-    !canPauseRender() &&
-    !needsFiberToAdd.has(parent)
+    !canPauseRender()
   );
 }
 
@@ -1849,35 +1816,75 @@ function updateNode(
 
 // Often, several children are added to the same parent.
 let lastParent: Fiber | null = null;
-let contextInLastParent: HostContext | null = null;
-let portalOfLastParent: Fiber | null = null;
+let positionInLastParent: HostPosition = null as any;
 
-function create(parent: Fiber, nextChild: any, index: number): Fiber | null {
-  if (lastParent !== parent) {
-    enterContainer();
-    lastParent = parent;
-    portalOfLastParent =
-      portalDepth > 0 ? getPortalAround(parent, ownerOfList) : null;
-    contextInLastParent = null;
+function getPositionInside(parent: Fiber): HostPosition {
+  const portal = portalDepth > 0 ? getPortalAround(parent, ownerOfList) : null;
+  // Only a comparison without a fiber for the root starts without its container.
+  const root = portal || (comparedComponent !== null ? ownerOfList : null);
+  const position = getHostPosition();
+  if (root !== null) {
+    position.container = root.stateNode.containerInfo;
+    position.context = getRootHostContext(position.container as any);
   }
-  const portal = portalOfLastParent;
-  const replaced = portal !== null ? replaceHostContainer(portal) : null;
-  if (contextInLastParent === null) {
-    contextInLastParent = getHostContextInside(parent, portal || ownerOfList);
-  }
-  const added = createDirectly(
+  position.context = getHostContextInside(
     parent,
-    nextChild,
-    index,
-    contextInLastParent,
-    renderLanes,
-    canRenderNow,
+    portal || ownerOfList,
+    position.context as any,
   );
-  if (replaced !== null) {
-    restoreHostContainer(replaced);
-    didAddInPortal = true;
+  return position;
+}
+
+// Renders something new, like everything else that mounts. Returns null if it needs a parent
+// with a fiber.
+function create(parent: Fiber, nextChild: any, index: number): Fiber | null {
+  if (
+    // It's attached and runs its effects twice there.
+    (__DEV__ && (parent.mode & StrictEffectsMode) !== NoMode) ||
+    (!isText(nextChild) &&
+      nextChild.$$typeof !== REACT_PORTAL_TYPE &&
+      (nextChild.$$typeof !== REACT_ELEMENT_TYPE ||
+        (__DEV__ && nextChild._debugInfo != null)))
+  ) {
+    return null;
   }
-  return added;
+  if (lastParent !== parent) {
+    lastParent = parent;
+    positionInLastParent = getPositionInside(parent);
+  }
+  const position = getHostPosition();
+  setHostPosition(positionInLastParent);
+  let added;
+  if (isText(nextChild)) {
+    // eslint-disable-next-line react-internal/safe-string-coercion
+    added = createFiberFromText('' + nextChild, parent.mode, NoLanes);
+  } else if (nextChild.$$typeof === REACT_PORTAL_TYPE) {
+    added = createFiberFromPortal(nextChild, parent.mode, NoLanes);
+  } else {
+    added = createFiberFromElement(nextChild, parent.mode, NoLanes);
+    const ref = nextChild.props.ref;
+    added.ref = ref !== undefined ? ref : null;
+  }
+  added.return = parent;
+  added.index = index;
+  const kept = takeAdded(parent, added);
+  const didRender =
+    kept === undefined && renderAdded(added, parent, canRenderNow);
+  setHostPosition(position);
+  if (kept !== undefined) {
+    return kept;
+  }
+  if (
+    didRender &&
+    (added.lanes | added.childLanes) === NoLanes &&
+    // The commit only waits for what has a fiber.
+    (getFlagsOfTree(added) & (MaySuspendCommit | ShouldSuspendCommit)) ===
+      NoFlags
+  ) {
+    return added;
+  }
+  keepAdded(parent, added);
+  return null;
 }
 
 // Called if a child was added, removed or moved. That often happens in every update,
@@ -1918,7 +1925,7 @@ export function startDirectUpdates(
   didContextChange = mayHaveContextChange;
   portalDepth = 0;
   lastParent = null;
-  didAddDirectly = didChangeChildren = didAddInPortal = false;
+  didChangeChildren = false;
   addedElements = 0;
   comparedDepth = 0;
   firstUpdate = null;
@@ -1934,33 +1941,19 @@ export function abandonDirectUpdates(): void {
 // What's added runs its effects between those of its siblings.
 function getFlagsToRunEffects(added: Flags): Flags {
   return (
-    ((added & (Update | Ref)) !== NoFlags ? Callback : NoFlags) |
+    ((added & (Update | Ref | Callback)) !== NoFlags ? Callback : NoFlags) |
     (added & (Passive | StoreConsistency))
   );
 }
 
-// Gives the list to the fiber that updates them when it commits. Returns false if
-// something that was added couldn't be created.
-export function finishDirectUpdates(workInProgress: Fiber): boolean {
+// Gives the list to the fiber that updates them when it commits.
+export function finishDirectUpdates(workInProgress: Fiber): void {
   if (firstUpdate !== null) {
     setFirstUpdate(workInProgress, firstUpdate);
     workInProgress.flags |= DirectUpdate;
   }
   workInProgress.flags |= flagsOfUpdates;
   workInProgress.subtreeFlags |= staticFlagsOfUpdates;
-  if (didAddDirectly) {
-    const added = createAddedInstances(
-      firstUpdate,
-      ownerOfList,
-      didAddInPortal,
-    );
-    if (added === null) {
-      return false;
-    }
-    workInProgress.flags |= getFlagsToRunEffects(added);
-    workInProgress.subtreeFlags |= added & StaticMask;
-  }
-  return true;
 }
 
 // If a child is an element or text that can be updated without a fiber, adds that
@@ -2027,7 +2020,7 @@ function keepEarlyRenders(first: ListedUpdate | null): void {
       keepUpdate(work);
     }
     if (update.change === Added) {
-      keepMounts(update.fiber);
+      keepAdded(update.props, update.fiber);
     }
   }
 }
@@ -2073,6 +2066,10 @@ export function takeOutdatedUpdates(
       }
       if (isThere && work !== null) {
         connectWork(fiber, work);
+      }
+      if (isThere && update.change === Added) {
+        // It's added again, but doesn't have to render again.
+        keepAdded(update.props, fiber);
       }
     } else if (isThere) {
       if (previous === null) {

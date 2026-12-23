@@ -44,6 +44,7 @@ import {
   takeOutdatedUpdates,
   Removed,
   Updated,
+  discardDirectUpdates,
 } from './ReactFiberDirectUpdates';
 import {
   getOwnDuration,
@@ -60,12 +61,12 @@ import {
   hasSameValue,
   providesChangedContext,
 } from './ReactFiberNewContext';
-import type {KeptEarlyRenders} from './ReactFiberEarlyRender';
 import {
   isEarlyRenderedType,
   continueWithEarlyRenders,
   forgetKeptEarlyRenders,
   takeKeptEarlyRenders,
+  getEarlyRender,
 } from './ReactFiberEarlyRender';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {trackKeptBoundary} from './ReactFiberWorkLoop';
@@ -83,6 +84,8 @@ import {
   Snapshot,
   StaticMask,
   StoreConsistency,
+  MaySuspendCommit,
+  ShouldSuspendCommit,
 } from './ReactFiberFlags';
 import {
   DeferredLane,
@@ -189,7 +192,8 @@ export type PausedRender = {
   // node may not. Then nothing leads to them from there, see connectToPermanent.
   replacedWork: Set<Fiber>,
   // Components that rendered, but don't have a fiber in the tree yet.
-  earlyRenders: KeptEarlyRenders | null,
+  earlyRenders: Array<Fiber> | null,
+  added: AddedByParent | null,
   // Components that were mounting when something above them changed. They're called again,
   // but with the hooks that they have, like if they had mounted already.
   mountsWithHooks: WeakSet<Fiber>,
@@ -249,6 +253,74 @@ const mountsToReuse: Map<Fiber, Map<string | number, Fiber>> = new Map();
 // only checked once its parent renders, because that's when it has the right contexts.
 let mountsBehindFallback: MountsByParent = new Map();
 
+// What an update adds is rendered while its parent is compared. If something then needs a
+// fiber, it goes on from there once the parent has one, by the permanent fiber of the parent.
+type AddedByParent = Map<Fiber, Map<string | number, Fiber>>;
+let keptAdded: AddedByParent | null = null;
+
+export function keepAdded(parent: Fiber, added: Fiber): void {
+  if (
+    (added.mode & NotStartedMode) !== NoMode &&
+    getEarlyRender(added) === null
+  ) {
+    // It didn't begin.
+    return;
+  }
+  const allAdded: AddedByParent = keptAdded || new Map();
+  keptAdded = allAdded;
+  let others = allAdded.get(parent);
+  if (others === undefined) {
+    others = new Map();
+    allAdded.set(parent, others);
+  }
+  others.set(getKeyOrIndex(added), added);
+}
+
+// If the parent is compared again before it has a fiber. Returns undefined if nothing was kept,
+// and null if that can only go on with a fiber for the parent.
+export function takeAdded(parent: Fiber, created: Fiber): Fiber | null | void {
+  if (mountsToReuse.size !== 0 && mountsToReuse.has(parent)) {
+    return null;
+  }
+  const allAdded = keptAdded;
+  const others = allAdded !== null ? allAdded.get(parent) : undefined;
+  if (allAdded === null || others === undefined) {
+    return undefined;
+  }
+  const keyOrIndex = getKeyOrIndex(created);
+  const added = others.get(keyOrIndex);
+  if (added === undefined) {
+    return undefined;
+  }
+  const isSame =
+    isSameKindOfMount(created, added) &&
+    (added.child !== null ||
+      rendersTheSame(added, created.pendingProps, created.ref));
+  if (
+    isSame &&
+    // What's in it may still render the same.
+    (!rendersTheSame(added, created.pendingProps, created.ref) ||
+      (added.mode & (IncompleteMode | NotStartedMode)) !== NoMode ||
+      (added.lanes | added.childLanes) !== NoLanes ||
+      ((added.flags | added.subtreeFlags) &
+        (MaySuspendCommit | ShouldSuspendCommit)) !==
+        NoFlags ||
+      // Nothing changes these while it renders.
+      (resumedRender !== null && isMountedTreeOutdated(added, added.return)))
+  ) {
+    return null;
+  }
+  others.delete(keyOrIndex);
+  if (others.size === 0) {
+    allAdded.delete(parent);
+  }
+  if (!isSame) {
+    return undefined;
+  }
+  replaceCreatedChild(created, added);
+  return added;
+}
+
 // Whether the children of a node can continue without the node beginning again.
 // pushResumedWork has to push the same as beginWork did.
 function canContinueInside(fiber: Fiber): boolean {
@@ -300,6 +372,7 @@ export function getAttemptToKeep(): PausedRender {
       didReadStore: false,
       earlyRenders: null,
       behindFallback: null,
+      added: null,
       mustStartOver: false,
     } as any;
     if (enableSuspenseThrottleConfig) {
@@ -519,6 +592,20 @@ export function markUnwound(
   }
 }
 
+// Everything from the next node on wasn't rendered yet, up to a parent.
+export function markRestNotStarted(next: Fiber, end: Fiber | null): void {
+  if (!keptFibers.has(next)) {
+    next.mode |= NotStartedMode;
+  }
+  markNotStarted(next.sibling);
+  let parent = next.return;
+  while (parent !== null && parent !== end) {
+    parent.mode |= IncompleteMode;
+    markNotStarted(parent.sibling);
+    parent = parent.return;
+  }
+}
+
 // To get to a node that has to begin again, its parents are gone through.
 function markParentsIncomplete(
   node: Fiber,
@@ -654,16 +741,7 @@ export function pauseRender(
   createCollections(paused);
   const {deletions, boundaries, boundariesToRestart} = paused;
   if (next !== null) {
-    if (!keptFibers.has(next)) {
-      next.mode |= NotStartedMode;
-    }
-    markNotStarted(next.sibling);
-    let parent = next.return;
-    while (parent !== null) {
-      parent.mode |= IncompleteMode;
-      markNotStarted(parent.sibling);
-      parent = parent.return;
-    }
+    markRestNotStarted(next, null);
   }
   const visited: Set<Fiber | null> = new Set();
   // Go back to before the fallbacks were shown.
@@ -742,6 +820,7 @@ export function pauseRender(
   deletions.clear();
   paused.root.mode |= IncompleteMode;
   paused.earlyRenders = takeKeptEarlyRenders(paused.id);
+  paused.added = keptAdded;
 
   const pausedRenders = root.pausedRenders;
   if (pausedRenders === null) {
@@ -787,6 +866,7 @@ function markDifferentUpdates(root: FiberRoot, lanes: Lanes): void {
 }
 
 function forgetAttempt(): void {
+  keptAdded = null;
   resumedRender = null;
   attempt = null;
   // Usually they're empty. Clearing them creates new storage in V8, also then.
@@ -949,6 +1029,8 @@ function resumePausedRender(
       continueWithEarlyRenders(resumed.earlyRenders);
       resumed.earlyRenders = null;
     }
+    keptAdded = resumed.added;
+    resumed.added = null;
     markOutdatedReads(root, resumed);
     if (resumed.entangledLanes !== entangledLanes) {
       markDifferentUpdates(root, resumed.entangledLanes ^ entangledLanes);
@@ -1365,6 +1447,8 @@ function reuseOnlyChildren(
     // What's below it read the value from before.
     markOutdatedReadsInTree(root, child, new Set([child.type]), true);
   }
+  // The components that it updated without fibers don't have to render again either.
+  discardDirectUpdates(child);
   collectChildrenToReuse(child, parent);
 }
 
@@ -1611,6 +1695,28 @@ function continueBehindFallback(boundary: Fiber): void {
   });
 }
 
+function isMountedNodeOutdated(node: Fiber, top: Fiber | null): boolean {
+  return (
+    hasDifferentContextInTree(node, top) ||
+    readsChangedStore(node) ||
+    gotUpdateBeforeMount(node)
+  );
+}
+
+function isMountedTreeOutdated(node: Fiber, top: Fiber | null): boolean {
+  if (isMountedNodeOutdated(node, top)) {
+    return true;
+  }
+  let child = node.child;
+  while (child !== null) {
+    if (isMountedTreeOutdated(child, top)) {
+      return true;
+    }
+    child = child.sibling;
+  }
+  return false;
+}
+
 // Called when a parent renders that something new was kept in. From here on, this render
 // continues with that.
 /** @noinline */
@@ -1618,9 +1724,11 @@ function continueWithMounts(
   root: FiberRoot,
   parent: Fiber,
   mounted: Array<Fiber>,
+  isBehindFallback: boolean,
 ): void {
   const current = getAttempt();
-  const mounts: Map<string | number, Fiber> = new Map();
+  const mounts: Map<string | number, Fiber> =
+    mountsToReuse.get(parent) || new Map();
   const nodes: Array<Fiber> = [];
   // Up to the parent. What's around it has already begun.
   const top = mounted[0].return;
@@ -1629,19 +1737,24 @@ function continueWithMounts(
     const child = mounted[i];
     // It could be the other fiber of the parent.
     child.return = top;
-    if ((child.mode & NotStartedMode) === NoMode) {
+    if (
+      (child.mode & NotStartedMode) === NoMode ||
+      getEarlyRender(child) !== null
+    ) {
       mounts.set(getKeyOrIndex(child), child);
       nodes.push(child);
     }
   }
-  if (mounts.size === 0) {
+  if (nodes.length === 0) {
     return;
   }
   while (nodes.length > 0) {
     const node: Fiber = nodes.pop() as any;
     node.renderId = currentRenderId;
-    // Its time was reported when the fallback committed.
-    resetDuration(node);
+    if (isBehindFallback) {
+      // Its time was reported when the fallback committed.
+      resetDuration(node);
+    }
     if ((node.flags & StoreConsistency) !== NoFlags) {
       // The store can still change before this commits.
       current.didReadStore = true;
@@ -1664,11 +1777,11 @@ function continueWithMounts(
     if (
       mustRetry ||
       (node.mode & NotStartedMode) !== NoMode ||
-      hasDifferentContextInTree(node, top) ||
-      readsChangedStore(node) ||
+      isMountedNodeOutdated(node, top) ||
       // It handled an error, which may be gone now.
       (node.tag === ClassComponent && (node.flags & DidCapture) !== NoFlags) ||
-      hasWorkBehindFallback(node)
+      // What this render kept itself still has its lanes.
+      (isBehindFallback && hasWorkBehindFallback(node))
     ) {
       node.mode |= NotStartedMode;
       markParentsIncomplete(node, visited);
@@ -1690,6 +1803,7 @@ export function mayReuseMountedChildren(returnFiber: Fiber): boolean {
   return (
     mountsToReuse.size !== 0 ||
     mountsBehindFallback.size !== 0 ||
+    keptAdded !== null ||
     // The content of a boundary can come from behind its last fallback.
     returnFiber.tag === OffscreenComponent
   );
@@ -1724,8 +1838,16 @@ export function reuseMountedChildren(
     if (mounted !== undefined) {
       mountsBehindFallback.delete(permanentParent);
       if (mounted !== null) {
-        continueWithMounts(root, parent, mounted);
+        continueWithMounts(root, parent, mounted, true);
       }
+    }
+  }
+  const allAdded = keptAdded;
+  if (allAdded !== null) {
+    const added = allAdded.get(parent);
+    if (added !== undefined) {
+      allAdded.delete(parent);
+      continueWithMounts(root, parent, Array.from(added.values()), false);
     }
   }
   if (mountsToReuse.size === 0) {

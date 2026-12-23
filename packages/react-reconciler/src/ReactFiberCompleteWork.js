@@ -38,6 +38,7 @@ import {
 } from 'shared/ReactFeatureFlags';
 
 import {now} from './Scheduler';
+import {runWithFiberInDEV} from './ReactCurrentFiber';
 
 import {
   FunctionComponent,
@@ -65,7 +66,13 @@ import {
 } from './ReactWorkTags';
 import {Added, Removed, forEachDirectUpdate} from './ReactFiberDirectUpdates';
 import {continueWithRows} from './ReactFiberPausedRender';
-import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
+import {
+  IncompleteMode,
+  NoMode,
+  NotStartedMode,
+  ProfileMode,
+  SuspenseyImagesMode,
+} from './ReactTypeOfMode';
 import {
   Placement,
   Update,
@@ -108,6 +115,8 @@ import {
   appendChildToContainerChildSet,
   finalizeContainerChildren,
   preparePortalMount,
+  getChildHostContext,
+  getRootHostContext,
   maySuspendCommit,
   maySuspendCommitOnUpdate,
   maySuspendCommitInSyncRender,
@@ -1823,34 +1832,16 @@ function completeWork(
           ) {
             workInProgress.flags |= Hydrating;
           }
-        } else {
-          const rootContainerInstance = getRootHostContainer();
-          const instance = createInstance(
-            type,
-            newProps,
-            rootContainerInstance,
-            currentHostContext,
+        } else if (
+          !createsInstancesLater ||
+          // Whether it's loaded is up to its instance. These have no children.
+          maySuspendCommit(type, newProps)
+        ) {
+          createOwnInstance(
             workInProgress,
+            currentHostContext,
+            getRootHostContainer(),
           );
-          // TODO: For persistent renderers, we should pass children as part
-          // of the initial instance creation
-          markCloned(workInProgress);
-          appendAllChildren(instance, workInProgress, false, false);
-          workInProgress.stateNode = instance;
-
-          // Certain renderers require commit-time effects for initial mount.
-          // (eg DOM renderer supports auto-focus for certain elements).
-          // Make sure such renderers get scheduled for later work.
-          if (
-            finalizeInitialChildren(
-              instance,
-              type,
-              newProps,
-              currentHostContext,
-            )
-          ) {
-            markUpdate(workInProgress);
-          }
         }
       }
       bubbleProperties(workInProgress);
@@ -1888,18 +1879,14 @@ function completeWork(
           }
           // This can happen when we abort work.
         }
-        const rootContainerInstance = getRootHostContainer();
-        const currentHostContext = getHostContext();
         const wasHydrated = popHydrationState(workInProgress);
         if (wasHydrated) {
           hydration.prepareToHydrateHostTextInstance(workInProgress);
-        } else {
-          markCloned(workInProgress);
-          workInProgress.stateNode = createTextInstance(
-            newText,
-            rootContainerInstance,
-            currentHostContext,
+        } else if (!createsInstancesLater) {
+          createOwnInstance(
             workInProgress,
+            getHostContext(),
+            getRootHostContainer(),
           );
         }
       }
@@ -1914,6 +1901,107 @@ function completeWork(
       return null;
     default:
       return completeRareWork(current, workInProgress, renderLanes);
+  }
+}
+
+// While an update adds something, its instances are created once all of it has rendered. Then
+// the processor doesn't go back and forth between the two for each element, which takes up to
+// 14% longer when a whole page is added, with as many instructions.
+let createsInstancesLater = false;
+
+export function setCreatesInstancesLater(createsLater: boolean): void {
+  createsInstancesLater = createsLater;
+}
+
+// Returns false if something in it isn't complete, or can't be created. The normal loop does
+// that again then, and reports the error, but doesn't have to render what's complete.
+export function createInstancesOfAdded(
+  fiber: Fiber,
+  hostContext: HostContext,
+  container: Container,
+): boolean {
+  if ((fiber.mode & NotStartedMode) !== NoMode) {
+    return false;
+  }
+  const {tag} = fiber;
+  let contextInside = hostContext;
+  let containerInside = container;
+  if (tag === HostComponent) {
+    contextInside = getChildHostContext(hostContext, fiber.type);
+  } else if (tag === HostPortal) {
+    containerInside = fiber.stateNode.containerInfo;
+    contextInside = getRootHostContext(containerInside);
+  }
+  let isComplete = (fiber.mode & IncompleteMode) === NoMode;
+  let child = fiber.child;
+  while (child !== null) {
+    if (!createInstancesOfAdded(child, contextInside, containerInside)) {
+      isComplete = false;
+    }
+    fiber.subtreeFlags |= (child.flags | child.subtreeFlags) & Update;
+    child = child.sibling;
+  }
+  if (
+    isComplete &&
+    (tag === HostComponent || tag === HostText) &&
+    fiber.stateNode === null
+  ) {
+    try {
+      if (__DEV__) {
+        runWithFiberInDEV(
+          fiber,
+          createOwnInstance,
+          fiber,
+          hostContext,
+          container,
+        );
+      } else {
+        createOwnInstance(fiber, hostContext, container);
+      }
+    } catch (error) {
+      isComplete = false;
+    }
+  }
+  if (!isComplete) {
+    fiber.mode |= IncompleteMode;
+  }
+  return isComplete;
+}
+
+// Creates the instance of an element or a text. What's in it has to have its own already.
+function createOwnInstance(
+  fiber: Fiber,
+  hostContext: HostContext,
+  container: Container,
+): void {
+  const {tag, type, memoizedProps} = fiber;
+  if (tag === HostText) {
+    markCloned(fiber);
+    fiber.stateNode = createTextInstance(
+      memoizedProps,
+      container,
+      hostContext,
+      fiber,
+    );
+  } else {
+    const instance = createInstance(
+      type,
+      memoizedProps,
+      container,
+      hostContext,
+      fiber,
+    );
+    markCloned(fiber);
+    // TODO: For persistent renderers, we should pass children as part
+    // of the initial instance creation
+    appendAllChildren(instance, fiber, false, false);
+    // Certain renderers require commit-time effects for initial mount.
+    // (eg DOM renderer supports auto-focus for certain elements).
+    // Make sure such renderers get scheduled for later work.
+    if (finalizeInitialChildren(instance, type, memoizedProps, hostContext)) {
+      markUpdate(fiber);
+    }
+    fiber.stateNode = instance;
   }
 }
 

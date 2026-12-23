@@ -456,7 +456,7 @@ Everything that an app could notice when it changes from React today to this bra
 | If data arrives, but nothing on the page changes yet, for example because other data is still missing, no view transition starts. So if only an effect moves something then, that isn't animated | A view transition runs with nothing to animate, or with what the effect moved. The page can't be clicked during that | Nothing, unless an effect moves something: do that with state in a transition instead |
 | An element that React removed still has the properties `__reactFiber$…` and `__reactProps$…`, but with `undefined` in them | They're deleted | Nothing. If a tool looks for them by name, it should check that there's something in them |
 | A `Profiler` only calls `onPostCommit` if something in it rendered, and the `startTime` of a render that continued is when it first began | It also calls it with a duration of 0 | Nothing |
-| If an update adds something that can't be created, like an element with an invalid name, inside of a new portal or `Suspense`, a few more components can render before the error shows | Fewer render before it | Nothing |
+| If an update adds something that can't be created, like an element with an invalid name, inside of a new portal or `Suspense`, a few more components can render before the error shows. React also tries to create it once more for each parent that it's in | Fewer render before it, and it's tried twice | Nothing |
 | In a browser without `Reflect`, such as Safari 9, the stack of a class component has [its name, but not its file](https://github.com/sebmck/react/commit/13f4ff41c5) | It has the file too | Nothing |
 
 **Servers and custom elements**

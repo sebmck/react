@@ -1259,8 +1259,8 @@ describe('ReactDOMDirectUpdates', () => {
       expect(container.innerHTML).toBe(
         '<section>inner failed<b>1</b></section>',
       );
-      // Once in each parent, and then where it's handled, and again without pausing.
-      expect(calls.length).toBeLessThanOrEqual(count + 2);
+      // Once in each parent, and then where it's handled, and both again without pausing.
+      expect(calls.length).toBeLessThanOrEqual(count + 3);
     }
   });
 
