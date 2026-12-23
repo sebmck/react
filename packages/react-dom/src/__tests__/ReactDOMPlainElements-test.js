@@ -72,6 +72,30 @@ describe('ReactDOMPlainElements', () => {
     expect(countFibers(container)).toBe(3);
   });
 
+  it('does not create fibers for elements in what is added later', async () => {
+    const Row = ({name}) => (
+      <li>
+        <b>{name}</b>
+        <i>
+          <u>deep</u> text
+        </i>
+      </li>
+    );
+    const List = ({names}) => (
+      <ul>
+        {names.map(name => (
+          <Row key={name} name={name} />
+        ))}
+      </ul>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<List names={['a']} />));
+    await act(() => root.render(<List names={['a', 'b', 'c']} />));
+    expect(container.textContent).toBe('adeep textbdeep textcdeep text');
+    // The root, the list, the ul, and the component and the li of each row.
+    expect(countFibers(container)).toBe(9);
+  });
+
   it('updates attributes and text of the same nodes', async () => {
     function Row({n}) {
       return (
