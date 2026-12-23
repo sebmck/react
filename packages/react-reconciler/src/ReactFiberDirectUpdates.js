@@ -1144,46 +1144,41 @@ function isSameNode(child: Fiber, nextChild: any): boolean {
   );
 }
 
-type FirstDifference = {
-  // Where the next children differ from the previous ones, and which previous one is there.
-  index: number,
-  child: Fiber | null,
-  before: Fiber | null,
-};
-
-function findDifference(
-  parent: Fiber,
-  nextChildren: any,
-  isList: boolean,
-  count: number,
-): FirstDifference | null {
-  let child = parent.child;
-  let before: Fiber | null = null;
-  let index = 0;
-  for (; index < count; index++) {
-    const nextChild = isList ? nextChildren[index] : nextChildren;
-    if (hasNoNode(nextChild)) {
-      continue;
-    }
-    if (
-      child === null ||
-      child.index !== index ||
-      !isSameNode(child, nextChild)
-    ) {
-      return {index, child, before};
-    }
-    before = child;
-    child = child.sibling;
-  }
-  return child !== null ? {index, child, before} : null;
-}
-
 // What identifies a child: its key, or its index if it has none.
 function getPlace(key: any, index: number): string | number {
   return key === null ? index : key;
 }
 
 const MAX_ADDED_AT_ONCE = 20;
+
+// What's removed, and what has another index now, comes before what changes in the children
+// that were compared already. So the list is cut before those, and continues with them.
+let lastCut: ListedUpdate | null = null;
+
+function cutListAfter(before: ListedUpdate | null): ListedUpdate | null {
+  const first = before === null ? firstUpdate : before.next;
+  lastCut = listEnd.update;
+  listEnd.update = before;
+  if (before === null) {
+    firstUpdate = null;
+  } else {
+    before.next = null;
+  }
+  return first;
+}
+
+function continueList(first: ListedUpdate | null): void {
+  if (first !== null) {
+    const last = listEnd.update;
+    if (last === null) {
+      firstUpdate = first;
+    } else {
+      last.next = first;
+    }
+    listEnd.update = lastCut;
+  }
+  lastCut = null;
+}
 
 // Finds the previous one of each next child from the first difference on, or null for those
 // that are new. What's removed goes in the list before anything in the others
@@ -1194,7 +1189,13 @@ function matchChildren(
   parent: Fiber,
   nextChildren: Array<any>,
   isList: boolean,
-  {index: firstIndex, child: firstChild, before: childBefore}: FirstDifference,
+  // Where the next children differ from the previous ones, which previous one is there, and
+  // the one before that.
+  firstIndex: number,
+  firstChild: Fiber | null,
+  childBefore: Fiber | null,
+  // The last thing in the list that isn't about these children.
+  before: ListedUpdate | null,
 ): Array<Fiber | null> | null {
   if (
     // They animate what enters and exits.
@@ -1215,6 +1216,7 @@ function matchChildren(
         return null;
       }
     }
+    const first = cutListAfter(before);
     for (
       let removed = firstChild;
       removed !== null;
@@ -1222,6 +1224,7 @@ function matchChildren(
     ) {
       pushChange(removed, parent, HostUpdate | ChildDeletion);
     }
+    continueList(first);
     return [];
   }
   // Before the first children, there's nothing to find either.
@@ -1309,6 +1312,7 @@ function matchChildren(
       return null;
     }
   }
+  const first = cutListAfter(before);
   for (let i = 0; i < removed.length; i++) {
     pushChange(removed[i], parent, HostUpdate | ChildDeletion);
   }
@@ -1325,6 +1329,7 @@ function matchChildren(
   } else if (reindexed.length > 0) {
     pushChange(reindexed[0], reindexed, IndexChange);
   }
+  continueList(first);
   return matches;
 }
 
@@ -1556,65 +1561,104 @@ function updateChildren(
   const count = isList ? nextChildren.length : 1;
   const before = listEnd.update;
   let status: DirectUpdateStatus = Unchanged;
-  let matches: Array<Fiber | null> | null = null;
-  // Up to here, they're the same nodes in the same places.
-  let firstMatch = count;
-  const difference: FirstDifference | null =
-    __DEV__ && (hasDuplicateKeys(nextChildren) || needsToRemountChild(parent))
-      ? {index: 0, child: parent.child, before: null}
-      : findDifference(parent, nextChildren, isList, count);
-  if (difference !== null) {
-    matches = matchChildren(
-      parent,
-      isList ? nextChildren : [nextChildren],
-      isList,
-      difference,
-    );
-    if (matches === null) {
-      return compareWithFiber(parent, nextProps, nextRef, earlyWork, before);
-    }
-    status = UpdatedDirectly;
-    firstMatch = difference.index;
-  }
   let parentWork: Fiber | null = null;
-  let hasPushedParents = false;
+  let previous: Fiber | null = null;
   let next: Fiber | null = parent.child;
-  let lastIndex = -1;
-  for (let i = 0; i < count; i++) {
-    const nextChild = isList ? nextChildren[i] : nextChildren;
+  let index = 0;
+  const isDifferent =
+    __DEV__ && (hasDuplicateKeys(nextChildren) || needsToRemountChild(parent));
+  // Usually they're the same nodes in the same places. A list can have thousands of them, so
+  // this looks at each only once.
+  for (; index < count && !isDifferent; index++) {
+    const nextChild = isList ? nextChildren[index] : nextChildren;
     if (hasNoNode(nextChild)) {
       continue;
     }
-    let child = next;
-    if (matches !== null && i >= firstMatch) {
-      child = matches[i - firstMatch];
-      if (child === null) {
-        // Several in a row only need the context of the parent once.
-        hasPushedParents = hasPushedParents || pushParents(parent);
-        if (!hasPushedParents || !addChild(parent, nextChild, i)) {
-          popParents(parent);
-          return compareWithFiber(
-            parent,
-            nextProps,
-            nextRef,
-            earlyWork,
-            before,
-          );
-        }
-        continue;
-      }
-    } else {
-      next = (next as any).sibling;
-    }
-    if (child === null) {
+    if (next === null || next.index !== index || !isSameNode(next, nextChild)) {
       break;
+    }
+    previous = next;
+    next = previous.sibling;
+    const childStatus = updateChild(parent, previous, nextChild);
+    if (childStatus === HasFiber) {
+      newWork.index = index;
+      parentWork = addWork(parent, nextProps, nextRef, earlyWork, newWork);
+    } else if (childStatus === UpdatedDirectly) {
+      status = UpdatedDirectly;
+    }
+  }
+  if (index < count || next !== null || isDifferent) {
+    return updateDifferentChildren(
+      parent,
+      isList ? nextChildren : [nextChildren],
+      isList,
+      nextProps,
+      nextRef,
+      earlyWork,
+      index,
+      next,
+      previous,
+      before,
+      parentWork,
+    );
+  }
+  if (parentWork === null) {
+    return status;
+  }
+  newWork = parentWork;
+  return HasFiber;
+}
+
+// Goes on from the first child that isn't the same node as before.
+function updateDifferentChildren(
+  parent: Fiber,
+  nextChildren: Array<any>,
+  isList: boolean,
+  nextProps: any,
+  nextRef: any,
+  earlyWork: Fiber | null,
+  firstIndex: number,
+  firstChild: Fiber | null,
+  childBefore: Fiber | null,
+  before: ListedUpdate | null,
+  workOfParent: Fiber | null,
+): DirectUpdateStatus {
+  const matches = matchChildren(
+    parent,
+    nextChildren,
+    isList,
+    firstIndex,
+    firstChild,
+    childBefore,
+    before,
+  );
+  if (matches === null) {
+    return compareWithFiber(parent, nextProps, nextRef, earlyWork, before);
+  }
+  let parentWork = workOfParent;
+  let hasPushedParents = false;
+  let lastIndex = -1;
+  for (let i = firstIndex; i < nextChildren.length; i++) {
+    const nextChild = nextChildren[i];
+    if (hasNoNode(nextChild)) {
+      continue;
+    }
+    const child = matches[i - firstIndex];
+    if (child === null) {
+      // Several in a row only need the context of the parent once.
+      hasPushedParents = hasPushedParents || pushParents(parent);
+      if (!hasPushedParents || !addChild(parent, nextChild, i)) {
+        popParents(parent);
+        return compareWithFiber(parent, nextProps, nextRef, earlyWork, before);
+      }
+      continue;
     }
     if (hasPushedParents) {
       popParents(parent);
       hasPushedParents = false;
     }
     const childStatus = updateChild(parent, child, nextChild);
-    const hasMoved = matches !== null && child.index < lastIndex;
+    const hasMoved = child.index < lastIndex;
     if (!hasMoved) {
       lastIndex = child.index;
     } else if (childStatus === HasFiber) {
@@ -1623,20 +1667,15 @@ function updateChildren(
     if (childStatus === HasFiber) {
       newWork.index = i;
       parentWork = addWork(parent, nextProps, nextRef, earlyWork, newWork);
-    } else {
-      if (childStatus === UpdatedDirectly) {
-        status = UpdatedDirectly;
-      }
-      if (hasMoved) {
-        pushChange(child, null, HostUpdate | Move);
-      }
+    } else if (hasMoved) {
+      pushChange(child, null, HostUpdate | Move);
     }
   }
   if (hasPushedParents) {
     popParents(parent);
   }
   if (parentWork === null) {
-    return status;
+    return UpdatedDirectly;
   }
   newWork = parentWork;
   return HasFiber;
