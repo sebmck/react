@@ -304,7 +304,10 @@ let ownerOfList: Fiber = null as any;
 let childOfOwner: Fiber = null as any;
 // The list that's being made.
 let firstUpdate: ListedUpdate | null = null;
-let lastUpdate: ListedUpdate | null = null;
+// Its end is in an object that's as new as the list. V8 has to remember each pointer from
+// something old to something new, and a variable of this file is old. There's one of these for
+// each component that updates.
+let listEnd: {update: ListedUpdate | null} = {update: null};
 // What the one with the list needs for these. The layout phase attaches refs and runs
 // effects if it has Callback. Only a root uses that for something else as well, and both can
 // be done in one commit. The static flags are only those that something has for the first time.
@@ -526,7 +529,7 @@ export function takeOnlyUpdates(isTransition: boolean): ListedUpdate | null {
   }
   flagsOfOnlyUpdates = flags | (didChangeChildren ? Placement : NoFlags);
   const first = firstUpdate;
-  comparedComponent = firstUpdate = lastUpdate = null;
+  comparedComponent = firstUpdate = listEnd.update = null;
   return first;
 }
 
@@ -789,8 +792,8 @@ function addUpdate(
   } else {
     previous.next = update;
   }
-  if (previous === lastUpdate) {
-    lastUpdate = update;
+  if (previous === listEnd.update) {
+    listEnd.update = update;
   }
   return update;
 }
@@ -814,7 +817,7 @@ function pushUpdate(
     }
   }
   addUpdate(
-    lastUpdate,
+    listEnd.update,
     fiber,
     Updated,
     nextProps,
@@ -852,14 +855,14 @@ export function canAddElement(count: number = 1): boolean {
 
 // Something that's added runs its effects between those of its siblings.
 function pushAdded(added: Fiber, parent: Fiber): void {
-  addUpdate(lastUpdate, added, Added, parent, undefined, null);
+  addUpdate(listEnd.update, added, Added, parent, undefined, null);
   didAddDirectly = didChangeChildren = true;
   flagsOfUpdates |= HostUpdate;
 }
 
 // It moves after what's in it changed, and before its own props, ref and effects do.
 function pushMoved(moved: Fiber, parent: Fiber): void {
-  const own = lastUpdate;
+  const own = listEnd.update;
   if (own !== null && own.fiber === moved) {
     const {change, props, ref, plainNodes, work} = own;
     addUpdate(own, moved, change, props, ref, work).plainNodes = plainNodes;
@@ -979,7 +982,7 @@ function updateChangedElement(
       return AlwaysNeedsFiber;
     }
     pushUpdate(UpdatedDirectly, fiber, nextProps, null, nextRef);
-    (lastUpdate as any).plainNodes = plainNodes;
+    (listEnd.update as any).plainNodes = plainNodes;
     if (
       (flagsOfUpdates & HostUpdate) === NoFlags &&
       (mayAnimateMoves || needsHostUpdate(fiber.type, prevProps, nextProps))
@@ -1477,6 +1480,22 @@ function updateRestOfChildren(
 }
 
 function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
+  const onlyChild = parent.child;
+  if (
+    onlyChild !== null &&
+    onlyChild.sibling === null &&
+    onlyChild.index === 0 &&
+    onlyChild.elementType !== null &&
+    typeof children === 'object' &&
+    children !== null &&
+    onlyChild.elementType === children.type &&
+    onlyChild.key === children.key &&
+    !(enableOptimisticKey && isOptimisticKey(onlyChild.key))
+  ) {
+    // Most components return one element, also each row of a list. So this leaves out what's
+    // only needed for several children.
+    return updateChild(onlyChild, children);
+  }
   const nextChildren = unwrapTopLevelFragment(children);
   if (__DEV__ && hasDuplicateKeys(nextChildren)) {
     return NeedsFiber;
@@ -1487,7 +1506,7 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
   let child: Fiber | null = parent.child;
   // What it removes goes right after what's before the parent, and then what has another
   // index now. So what it adds after that can go by the index.
-  const before = lastUpdate;
+  const before = listEnd.update;
   let removed = NONE;
   let reindexed: Array<any> = NONE;
   for (let i = 0; i < count; i++) {
@@ -1813,7 +1832,7 @@ export function markStructureChanged(permanentParent: Fiber): void {
 // Called when a commit is done. These are only for comparing, but what they point to would
 // stay in memory until the next update, even if its root is gone.
 export function releaseComparedFibers(): void {
-  firstUpdate = lastUpdate = null;
+  firstUpdate = listEnd.update = null;
   if (parentsOfFailed.size !== 0) {
     parentsOfFailed.clear();
   }
@@ -1836,7 +1855,8 @@ export function startDirectUpdates(
   didAddDirectly = didChangeChildren = false;
   addedElements = 0;
   comparedDepth = 0;
-  firstUpdate = lastUpdate = null;
+  firstUpdate = null;
+  listEnd = {update: null};
   flagsOfUpdates = staticFlagsOfUpdates = NoFlags;
 }
 
@@ -1884,7 +1904,7 @@ export function updateDirectly(
 ): boolean {
   childOfOwner = child;
   canRenderNow = isBeforeFibers;
-  const previous = lastUpdate;
+  const previous = listEnd.update;
   const prevFlags = flagsOfUpdates;
   const prevStaticFlags = staticFlagsOfUpdates;
   const status = updateNode(child, nextProps, nextRef);
@@ -1895,7 +1915,7 @@ export function updateDirectly(
   }
   if (status > UpdatedDirectly) {
     keepEarlyRenders(previous === null ? firstUpdate : previous.next);
-    lastUpdate = previous;
+    listEnd.update = previous;
     if (previous === null) {
       firstUpdate = null;
     } else {
