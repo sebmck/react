@@ -464,8 +464,13 @@ function createOrTakeFiber(
 }
 
 export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
+  const earlyWork = getEarlyRenderedWork(current, pendingProps);
+  if (earlyWork !== null) {
+    // It can have moved if the render was paused since.
+    earlyWork.index = current.index;
+    return earlyWork;
+  }
   return (
-    getEarlyRenderedWork(current, pendingProps) ||
     reuseChild(current, pendingProps) ||
     createWorkInProgress(current, pendingProps)
   );

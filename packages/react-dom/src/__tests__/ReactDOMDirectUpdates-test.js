@@ -3995,6 +3995,37 @@ describe('ReactDOMDirectUpdates', () => {
       });
     });
 
+    // A portal always has all of its rows. A row that rendered before the pause and that didn't
+    // begin yet is used again then.
+    it('keeps the order of rows in a portal', async () => {
+      const PortalRow = React.memo(({id}) => {
+        const [count, setCount] = React.useState(0);
+        setCounts[id] = () => setCount(previous => previous + 1);
+        Scheduler.log(id);
+        return (
+          <li>
+            {id + count}
+            <Inner />
+          </li>
+        );
+      });
+      const list = document.createElement('ul');
+      const Portal = () => {
+        const [rows, _setRows] = React.useState(['a', 'b']);
+        setRows = _setRows;
+        return ReactDOM.createPortal(
+          rows.map(id => <PortalRow key={id} id={id} />),
+          list,
+        );
+      };
+      await render(<Portal />);
+      Scheduler.unstable_clearLog();
+      await changeWhilePaused(['a', 'b'], ['b', 'a']);
+      expect(list.textContent).toBe('b1a1');
+      await act(() => setRows(['a', 'b']));
+      expect(list.textContent).toBe('a1b1');
+    });
+
     // The list was a circle after this, so looking for the next element never ended.
     it('can move rows again after they moved during a pause', async () => {
       await changeWhilePaused([], ['c', 'a', 'b']);
