@@ -937,4 +937,21 @@ describe('ReactFlightDOMReply', () => {
       }),
     ).rejects.toThrow('Maximum array nesting exceeded.');
   });
+
+  it('#38119: does not lose an object without a prototype if there are temporary references', async () => {
+    const attributes = Object.assign(Object.create(null), {src: 'a.png'});
+    class Position {}
+    const temporaryReferences =
+      ReactServerDOMClient.createTemporaryReferenceSet();
+    await expect(
+      ReactServerDOMClient.encodeReply({attributes}, {temporaryReferences}),
+    ).rejects.toThrow('Classes or null prototypes are not supported.');
+    // Something that's passed through to the client on purpose still works.
+    expect(
+      await ReactServerDOMClient.encodeReply(
+        {position: new Position()},
+        {temporaryReferences},
+      ),
+    ).toBe('{"position":"$T"}');
+  });
 });

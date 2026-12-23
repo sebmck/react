@@ -455,6 +455,7 @@ Everything that an app could notice when it changes from React today to this bra
 | If a form is reset, a `<select>` goes to its newest `defaultValue`, like text fields | It goes back to the first one | Keep passing the first value if you want that one back |
 | A Server Component can send an object under a name with `:` or `%` only once, and it's written differently for that | It's sent twice | Use the same version on the server and in the browser |
 | `{a: undefined}` arrives from a Server Component with its property | The property is missing | Nothing |
+| If an object without a prototype is passed to a Server Function, it throws. Editors like Tiptap make such objects | With temporary references, which Next.js always uses, the server gets something that it can't read, and saving it loses the data without an error | Copy it first, for example with `{...object}` |
 
 **Builds**
 

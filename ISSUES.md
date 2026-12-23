@@ -226,7 +226,7 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#19150](https://github.com/react/react/issues/19150) | Asks for an option to make onChange work like the browser's change event. | 4 | 5 | Open |
 | [#9657](https://github.com/react/react/issues/9657) | Proposes to rename onChange to onInput and to make both work like in browsers. | 4 | 5 | Open |
 | [#3965](https://github.com/react/react/issues/3965) | Move a component to another parent without losing its state. | 4 | 5 | Open |
-| [#38119](https://github.com/react/react/issues/38119) | With temporaryReferences, encodeReply turns an object without a prototype into an opaque reference instead of throwing, so the server silently loses its data. | 3 | 1 | Open |
+| [#38119](https://github.com/react/react/issues/38119) | With temporaryReferences, encodeReply turns an object without a prototype into an opaque reference instead of throwing, so the server silently loses its data. | 3 | 1 | Fixed |
 | [#34217](https://github.com/react/react/issues/34217) | Server rendering adds a preload link for every \<img> that isn't lazy, which makes the HTML larger and surprises people. | 3 | 1 | Open |
 | [#10389](https://github.com/react/react/issues/10389) | \<video muted> gets no muted attribute on the client, only the property. | 3 | 1 | Open |
 | [#34663](https://github.com/react/react/issues/34663) | On custom elements, aria-invalid={true} becomes an empty attribute, and setting a property that only has a getter, like form, throws. | 3 | 2 | Open |

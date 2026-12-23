@@ -845,7 +845,9 @@ export function processReply(
         proto !== ObjectPrototype &&
         (proto === null || getPrototypeOf(proto) !== null)
       ) {
-        if (temporaryReferences === undefined) {
+        // One without a prototype is data that someone wants to send. As a reference, it
+        // would be missing on the server, and nothing would say so.
+        if (proto === null || temporaryReferences === undefined) {
           throw new Error(
             'Only plain objects, and a few built-ins, can be passed to Server Functions. ' +
               'Classes or null prototypes are not supported.' +
