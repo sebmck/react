@@ -1171,6 +1171,47 @@ describe('ReactResumingFallback', () => {
         );
       });
 
+      it('keeps mounts in a later sibling while resuming a nested boundary', async () => {
+        function App({load}) {
+          return (
+            <React.Suspense fallback="outer">
+              <React.Suspense fallback="inner">
+                {load && <Stateful label="inside" />}
+                {load && <Data name="first" />}
+              </React.Suspense>
+              <section>{load && <Stateful label="after" />}</section>
+              {load && <Data name="second" />}
+            </React.Suspense>
+          );
+        }
+        const root = ReactNoop.createRoot();
+        await act(() => root.render(<App load={false} />));
+        await act(() => root.render(<App load={true} />));
+        expect(created).toBe(2);
+        await act(() => resolvers.second());
+        expect(root).toMatchRenderedOutput(
+          <>
+            inner
+            <section>
+              <b>after2</b>
+            </section>
+            <i>second</i>
+          </>,
+        );
+        await act(() => resolvers.first());
+        expect(created).toBe(2);
+        expect(root).toMatchRenderedOutput(
+          <>
+            <b>inside1</b>
+            <i>first</i>
+            <section>
+              <b>after2</b>
+            </section>
+            <i>second</i>
+          </>,
+        );
+      });
+
       it('uses the context of a provider that was there and changed since', async () => {
         const Theme = React.createContext('outside');
         const themed = <Themed />;
