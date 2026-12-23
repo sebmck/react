@@ -391,6 +391,18 @@ module.exports = {
       },
     },
     {
+      files: ['packages/**/__tests__/**/*.js'],
+      excludedFiles: [
+        // These don't run with builds.
+        '**/*-test.internal.js',
+        // DevTools have fields of the same names in what they return.
+        'packages/react-devtools*/**',
+      ],
+      rules: {
+        'react-internal/no-internal-field-names': ERROR,
+      },
+    },
+    {
       // Rules specific to test setup helper files.
       files: [
         '**/setupTests.js',
