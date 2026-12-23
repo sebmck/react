@@ -282,6 +282,7 @@
     "createInstances": [
       "appendAllChildren",
       "createInstance",
+      "createInstancesOfChildren",
       "finalizeInitialChildren"
     ],
     "createOnlyAdded": [
@@ -374,8 +375,7 @@
     ],
     "findInstanceBlockingTarget": [
       "canBeDehydrated",
-      "getClosestInstanceFromNode",
-      "getNearestMountedFiber"
+      "getClosestInstanceFromNode"
     ],
     "findPlaces": [
       "getPlace",
@@ -500,9 +500,6 @@
     ],
     "getListener": [
       "isInteractive"
-    ],
-    "getNearestMountedFiber": [
-      "getPermanentFiber"
     ],
     "getNextHook": [
       "checkIsRendering",
