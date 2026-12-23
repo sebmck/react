@@ -68,7 +68,8 @@ export function createDangerousStringForStyles(styles) {
 // In a form, the field with the name "style" is what form.style returns.
 export function getInlineStyle(node) {
   const style = node.style;
-  return style && style.display === undefined
+  // Reading `display` is slow, and React Aria has nodes whose style is a plain object.
+  return style && !style.setProperty && style.display === undefined
     ? Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'style').get.call(
         node,
       )

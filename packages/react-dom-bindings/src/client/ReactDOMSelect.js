@@ -69,32 +69,36 @@ function getExpectedOptions(
   propValue: any,
 ): Set<HTMLOptionElement> {
   const expected: Set<HTMLOptionElement> = new Set();
-  const values = new Set(
-    (propValue == null
-      ? []
-      : multiple
-        ? Array.from(propValue)
-        : [propValue]
-    ).map(value => toString(getToStringValue(value))),
-  );
   const options = node.options;
-  let firstEnabled = null;
-  for (let i = 0; i < options.length; i++) {
-    const option = options[i];
-    if (values.has(option.value)) {
-      expected.add(option);
-      if (!multiple) {
-        return expected;
+  if (multiple) {
+    const values = new Set(
+      (propValue == null ? [] : Array.from(propValue)).map(value =>
+        toString(getToStringValue(value)),
+      ),
+    );
+    for (let i = 0; i < options.length; i++) {
+      if (values.has(options[i].value)) {
+        expected.add(options[i]);
       }
     }
-    if (firstEnabled === null && !option.disabled) {
-      firstEnabled = option;
+    return expected;
+  }
+  if (propValue != null) {
+    const value = toString(getToStringValue(propValue));
+    for (let i = 0; i < options.length; i++) {
+      if (options[i].value === value) {
+        return expected.add(options[i]);
+      }
     }
   }
   // A dropdown always shows an option. A list, which is what a select with a size
   // looks like, can have none that's selected.
-  if (firstEnabled !== null && !multiple && !(node.size > 1)) {
-    expected.add(firstEnabled);
+  if (!(node.size > 1)) {
+    for (let i = 0; i < options.length; i++) {
+      if (!options[i].disabled) {
+        return expected.add(options[i]);
+      }
+    }
   }
   return expected;
 }
@@ -111,11 +115,20 @@ function selectOptions(
 ) {
   const options = node.options;
   knownOptions.set(node, expected);
+  // These come first. Unless it can have several, that deselects the previous one. Doing that
+  // before would make the browser select another one until then.
+  expected.forEach(option => {
+    if (!option.selected) {
+      option.selected = true;
+    }
+  });
+  if (expected.size === 1 && !node.multiple) {
+    return;
+  }
   for (let i = 0; i < options.length; i++) {
     const option = options[i];
-    const selected = expected.has(option);
-    if (option.selected !== selected) {
-      option.selected = selected;
+    if (option.selected && !expected.has(option)) {
+      option.selected = false;
     }
   }
 }
@@ -321,7 +334,9 @@ export function updateSelect(
     if (!isChanging(node, hasNewValue)) {
       selectOptions(node, getExpectedOptions(node, !!multiple, value));
     }
-    observeOptions(node);
+    if (lastProps !== null && lastProps.value == null) {
+      observeOptions(node);
+    }
   } else if (lastProps !== null) {
     const hasNewMultiple = !!lastProps.multiple !== !!multiple;
     if (
