@@ -11,7 +11,10 @@
 //   TODAY      Builds of React today, in folders called `stable`, `experimental` and
 //              `development`, all made with SERVER=1, and `decisions` from build-decisions.js.
 //              Make them in a checkout of that version, because it needs other packages.
-//   --last     The release before. Without it, what compares with that one is missing.
+//   --last     The release before. Without it, what compares with that one is missing. If
+//              something differs from React today, this also runs that part again with the
+//              release before, so that the table can say what's new. Its old results can't,
+//              because the scripts may have changed since then.
 //   --only     Only these, for example `--only browsers forms`.
 //   --table    Only print the table again.
 //   CORES=32   How many cores it can use. The default is half of them.
@@ -312,13 +315,17 @@ function readJob(check, job, output, code, browser) {
   };
 }
 
-async function runCheck(check, browser, builds, commit, resultFolder) {
-  const name = browser === null ? check.id : `${check.id}-${browser}`;
-  const jobs = check.getJobs(builds);
-  const logFolder = path.join(resultFolder, 'logs');
+const getName = (check, browser) =>
+  browser === null ? check.id : `${check.id}-${browser}`;
+
+// Runs the jobs of a check, or only some of them.
+function runJobs(check, browser, jobs, logFolder, name, isNeeded = () => true) {
   fs.mkdirSync(logFolder, {recursive: true});
-  const results = await Promise.all(
+  return Promise.all(
     jobs.map(async (job, i) => {
+      if (!isNeeded(i)) {
+        return null;
+      }
       const log = path.join(logFolder, `${name}-${i + 1}.log`);
       const code = await run([path.join(__dirname, job.script), ...job.args], {
         env: {...job.env, ...(browser && {BROWSER: browser})},
@@ -330,8 +337,19 @@ async function runCheck(check, browser, builds, commit, resultFolder) {
       return readJob(check, job, output, code, browser);
     })
   );
+}
+
+const writeResult = (file, result) =>
+  fs.writeFileSync(file, JSON.stringify(result, null, 2) + '\n');
+
+async function runCheck(check, browser, builds, commit, resultFolder) {
+  const name = getName(check, browser);
+  const jobs = check.getJobs(builds);
+  const logFolder = path.join(resultFolder, 'logs');
+  const results = await runJobs(check, browser, jobs, logFolder, name);
   const result = {
     ...addUp(check, results, browser),
+    failuresOfJobs: results.map(({failures}) => failures),
     inputs: hashInputs(check, builds.today, builds.last?.commit),
     commit,
     command: jobs.map(({script, args}) =>
@@ -340,10 +358,38 @@ async function runCheck(check, browser, builds, commit, resultFolder) {
     log: path.join(logFolder, `${name}-*.log`),
     finished: new Date().toISOString(),
   };
-  fs.writeFileSync(
-    path.join(resultFolder, `${name}.json`),
-    JSON.stringify(result, null, 2) + '\n'
+  writeResult(path.join(resultFolder, `${name}.json`), result);
+  console.log(`${describe(result)} ${name}`);
+}
+
+// Runs what differs from React today again with the last release, and adds what differs there.
+async function addFailuresOfLast(check, browser, builds, resultFolder) {
+  const name = getName(check, browser);
+  const file = path.join(resultFolder, `${name}.json`);
+  const result = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (
+    result.last?.commit === builds.last.commit ||
+    getOpenFailures(result).length === 0
+  ) {
+    return;
+  }
+  const build = await builds.last.getAll();
+  const results = await runJobs(
+    check,
+    browser,
+    check.getJobs({...builds, build}),
+    path.join(resultFolder, 'logs'),
+    `${name}-last`,
+    i =>
+      result.failuresOfJobs[i].some(
+        failure => findReason(check, failure) === undefined
+      )
   );
+  result.last = {
+    commit: builds.last.commit,
+    failures: results.flatMap(job => job?.failures ?? []),
+  };
+  writeResult(file, result);
   console.log(`${describe(result)} ${name}`);
 }
 
@@ -351,6 +397,26 @@ async function runCheck(check, browser, builds, commit, resultFolder) {
 // can have one, because without that nobody knows if it's the same failure.
 const findReason = (check, failure) =>
   / \[[0-9a-f]{8}\]$/.test(failure) ? accepted[check.id]?.[failure] : undefined;
+
+const getOpenFailures = result =>
+  result.failures.filter(
+    failure => findReason({id: result.check}, failure) === undefined
+  );
+
+// How many of the open failures the last release doesn't have. Only one with the same
+// fingerprint is the same, and each of them only counts once.
+function countNewFailures(result) {
+  const old = result.last.failures.filter(failure =>
+    / \[[0-9a-f]{8}\]$/.test(failure)
+  );
+  return getOpenFailures(result).filter(failure => {
+    const index = old.indexOf(failure);
+    if (index !== -1) {
+      old.splice(index, 1);
+    }
+    return index === -1;
+  }).length;
+}
 
 // What a result depends on, except for the commit. If a check or a script changes, its old
 // result says nothing about the new one. The scripts use each other, so this has all of them.
@@ -402,9 +468,7 @@ const format = number => number.toLocaleString('en-US');
 // Green is only for what passed completely. What failed for a known reason, or didn't run, never
 // looks like that.
 function getState(result) {
-  const isExplained = failure =>
-    findReason({id: result.check}, failure) !== undefined;
-  return !result.failures.every(isExplained)
+  return getOpenFailures(result).length > 0
     ? 'failed'
     : !result.isComplete || result.notCovered?.length > 0
       ? 'unfinished'
@@ -423,13 +487,14 @@ const SYMBOLS = {
 
 function describe(result) {
   const state = getState(result);
-  const isExplained = failure =>
-    findReason({id: result.check}, failure) !== undefined;
-  const open = result.failures.filter(failure => !isExplained(failure)).length;
+  const open = getOpenFailures(result).length;
   const passed = `${format(result.cases - (result.alsoToday ?? 0) - result.failed)} passed`;
   const text =
     state === 'failed'
       ? `${format(open)} of ${format(result.cases)} failed` +
+        (result.last === undefined
+          ? ''
+          : `, ${format(countNewFailures(result))} of them new since the last release`) +
         (result.isComplete ? '' : ', and it didn’t finish')
       : !result.isComplete
         ? `Not finished: ${format(result.cases)} of ${format(result.expected)}`
@@ -596,10 +661,17 @@ async function main() {
           CHANNEL: 'stable',
         })),
     ]);
+    let buildsOfLast;
     const builds = {
       today,
       build: ours,
-      last: stableOfLast && {stable: stableOfLast, commit: lastCommit},
+      last: stableOfLast && {
+        stable: stableOfLast,
+        commit: lastCommit,
+        // Only if something fails, because that takes a while.
+        getAll: () =>
+          (buildsOfLast ??= createBuilds(getFolder(lastCommit), lastCommit)),
+      },
       bundlers: process.env.BUNDLERS,
     };
     // The tests come from this checkout. Other commits on top don't matter, as long as they
@@ -607,6 +679,7 @@ async function main() {
     const hasSamePackages =
       git('diff', '--name-only', commit, '--', 'packages') === '';
     const runs = [];
+    const comparisons = [];
     let needsPackages = false;
     for (const check of CHECKS) {
       if (
@@ -629,8 +702,12 @@ async function main() {
         continue;
       }
       for (const browser of check.browsers ?? [null]) {
-        const name = browser === null ? check.id : `${check.id}-${browser}`;
-        const file = path.join(resultFolder, `${name}.json`);
+        const file = path.join(resultFolder, `${getName(check, browser)}.json`);
+        if (builds.last && check.against === 'React today') {
+          comparisons.push(() =>
+            addFailuresOfLast(check, browser, builds, resultFolder)
+          );
+        }
         if (
           !fs.existsSync(file) ||
           JSON.parse(fs.readFileSync(file, 'utf8')).inputs !==
@@ -651,6 +728,7 @@ async function main() {
       await createPackages(commit, logFolder);
     }
     await Promise.all(runs.map(start => start()));
+    await Promise.all(comparisons.map(start => start()));
   }
 
   const {text, counts} = createTable(

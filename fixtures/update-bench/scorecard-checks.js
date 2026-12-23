@@ -336,7 +336,8 @@ const CHECKS = [
     unit: 'pages',
     blind: 'Layout, and the order in which a real network delivers',
     getJobs: ({today, build}) =>
-      split(1, 2000, 50, (from, to) => ({
+      // On a full server, 50 of them took longer than the 20 minutes that a command has.
+      split(1, 2000, 20, (from, to) => ({
         script: 'compare-hydration.js',
         args: [today.experimental, build.experimentalESM, from, to],
         env: {DECISIONS: today.decisions, PAUSES: 40, SHOW: 1000},

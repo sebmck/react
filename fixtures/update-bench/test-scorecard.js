@@ -105,6 +105,44 @@ check(
   'failed'
 );
 
+// What the last release does too, with the scripts of now, isn't new.
+for (const [title, failures, expected] of [
+  ['the same one', result => result.failures, '0 of them new'],
+  ['nothing', () => [], '1 of them new'],
+  [
+    'the same app in another way',
+    () =>
+      getResult(
+        'apps-today',
+        getApps(49, 1, DIFFERENCE.replace('<p>2</p>', '<p>4</p>')),
+        1,
+        FIFTY
+      ).failures,
+    '1 of them new',
+  ],
+]) {
+  const body = DIFFERENCE.replace('<p>2</p>', '<p>3</p>');
+  const result = getResult('apps-today', getApps(49, 1, body), 1, FIFTY);
+  result.last = {commit: COMMIT, failures: failures(result)};
+  check(`the last release has ${title}`, result, 'failed');
+  const {text} = createTable(
+    [findCheck('apps-today')],
+    new Map([['apps-today', [result]]])
+  );
+  assert(text.includes(expected), text);
+}
+{
+  // Nobody knows which ones these are, so they could be others.
+  const result = getResult('apps-today', getApps(48, 2), 1, FIFTY);
+  result.last = {commit: COMMIT, failures: result.failures};
+  const {text} = createTable(
+    [findCheck('apps-today')],
+    new Map([['apps-today', [result]]])
+  );
+  assert(text.includes('2 of them new'), text);
+  console.log('ok   failures without a fingerprint are always new');
+}
+
 // 2. The exit code.
 check(
   'an explained difference, but an effect was never cleaned up',
