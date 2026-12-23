@@ -296,6 +296,7 @@ function addUp(check, results, browser) {
     onlyPauses: sum('onlyPauses'),
     failed: failures.length,
     skipped: sum('skipped'),
+    repeated: sum('repeated'),
     notCovered: results.flatMap(result => result.notCovered),
     failures,
     isComplete: results.every(({isComplete}) => isComplete),
@@ -320,6 +321,7 @@ function readJob(check, job, output, code, browser) {
     onPurpose: result?.onPurpose ?? 0,
     alsoToday: result?.alsoToday ?? 0,
     skipped: result?.skipped ?? 0,
+    repeated: result?.repeated ?? 0,
     notCovered: result?.notCovered ?? [],
     onlyPauses: result?.onlyPauses ?? 0,
     failures,
@@ -602,9 +604,12 @@ function createTable(checks, results) {
           (result.skipped > 0
             ? `, ${format(result.skipped)} skipped by React itself`
             : '') +
+          (result.repeated > 0
+            ? `, ${format(result.repeated)} needed more than one try`
+            : '') +
           reasons.map(reason => `<br>${reason}`).join('') +
           (result.notCovered?.length > 0
-            ? `, **not run:** ${result.notCovered.join(', ')}`
+            ? `<br>**Not run:**<br>${result.notCovered.join('<br>')}`
             : '')
         );
       });

@@ -18,7 +18,8 @@
 //   read       Gets the output of a command and the command, and returns {cases, onPurpose, alsoToday, failures},
 //              or null if it didn't finish. Each failure has a fingerprint of everything that
 //              was wrong, see describeFailure. Also `alsoToday`, how many React today fails as
-//              well, `skipped`, and `notCovered`, a list of what this machine can't run.
+//              well, `skipped`, `repeated`, how many needed more than one try, and
+//              `notCovered`, a list of what this machine can't run, with the reason.
 //   needsPackages   Whether it needs all packages in the build folder of the repository.
 //   missing    Why there's no check yet. It has no getJobs then.
 
@@ -636,8 +637,13 @@ const CHECKS = [
       return pages === null
         ? null
         : {
-            cases: Number(pages[1]),
+            cases:
+              Number(pages[1]) -
+              Number(output.match(/(\d+) skipped/)?.[1] ?? 0),
             onPurpose: 0,
+            repeated: Number(
+              output.match(/(\d+) needed more than one try/)?.[1] ?? 0
+            ),
             ...readMistakesOfBoth(output),
           };
     },
@@ -769,7 +775,7 @@ const CHECKS = [
             )
               .split('\n')
               .filter(Boolean)
-              .map(line => line.trim().split(': ')[0]),
+              .map(line => line.trim()),
           };
     },
   },
@@ -842,7 +848,14 @@ const CHECKS = [
         it.startsWith('ok')
       )(output);
       const skipped = output.match(/^Not installed, so skipped: (.*)$/m);
-      return result && {...result, notCovered: skipped?.[1].split(', ') ?? []};
+      return (
+        result && {
+          ...result,
+          notCovered: (skipped?.[1].split(', ') ?? []).map(
+            name => `${name}: It isn't installed on this machine.`
+          ),
+        }
+      );
     },
   },
   {

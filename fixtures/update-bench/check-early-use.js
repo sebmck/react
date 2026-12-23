@@ -573,6 +573,7 @@ async function main() {
       };
       let sameCount = 0;
       let slowCount = 0;
+      let repeatedCount = 0;
       let checkboxCount = 0;
       let seed = first;
       const work = async () => {
@@ -586,9 +587,16 @@ async function main() {
           for (
             let tries = 1;
             tries < 5 &&
-            runs.some(([step]) => step.error?.includes(NOT_FINISHED));
+            runs.some(
+              ([{error}]) =>
+                error?.includes(NOT_FINISHED) ||
+                error?.includes(TOO_SLOW.message)
+            );
             tries++
           ) {
+            if (tries === 1) {
+              repeatedCount++;
+            }
             runs = await runBoth();
           }
           if (runs.some(([step]) => step.error?.includes(TOO_SLOW.message))) {
@@ -673,6 +681,9 @@ async function main() {
             : '') +
           (slowCount > 0
             ? `, ${slowCount} skipped because of a slow browser`
+            : '') +
+          (repeatedCount > 0
+            ? `, ${repeatedCount} needed more than one try`
             : '')
       );
       for (const type in totals[0]) {

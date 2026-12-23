@@ -60,6 +60,27 @@ const getApps = (same, different, body = '', lost = 0) =>
   `apps where something was not cleaned up exactly once: 0 in a, ${lost} in b\n`;
 const FIFTY = {expected: 50};
 
+{
+  const early = (pages, more = '') =>
+    getResult(
+      'early-use',
+      `webkit, cut: ${pages} pages, 9 the same${more}\n`,
+      0,
+      {
+        expected: 10,
+      }
+    );
+  check('early use: all pages', early(10), 'passed');
+  check(
+    'early use: a page that was skipped',
+    early(10, ', 1 skipped because of a slow browser'),
+    'unfinished'
+  );
+  const repeated = early(10, ', 1 needed more than one try');
+  check('early use: a page that needed more than one try', repeated, 'passed');
+  assert.strictEqual(repeated.repeated, 1);
+}
+
 // 1. An explained difference has to be exactly the same one. This is one of them, with what
 // compare-apps prints for it. The test doesn't know its text, so it makes up one of its own.
 const DIFFERENCE =
