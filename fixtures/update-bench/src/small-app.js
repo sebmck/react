@@ -494,7 +494,11 @@ const CASES = {
   },
   'remove a root with Suspense and add it again': {
     App: () => null,
-    update(value) {
+    // React forgets a removed root in a microtask, and an app always gets there. Without
+    // waiting for it, each step looks through all roots of its batch, and that was half of
+    // what this measured.
+    isAsync: true,
+    async update(value) {
       root.unmount();
       root = createAppRoot();
       flushSync(() =>
@@ -505,7 +509,6 @@ const CASES = {
         )
       );
     },
-    warmUp: 10000,
     batch: 1000,
   },
   '4,000 rows with their own comparison, all change': {
@@ -630,7 +633,9 @@ window.measureCase = async name => {
     update = updateSync,
     isAsync = false,
     empty = isAsync ? async () => {} : () => {},
-    warmUp = 20000,
+    // V8 still compiles some of this again after 20,000 steps, and in some versions later
+    // than in others.
+    warmUp = 40000,
     // The clock of a browser has steps of 0.1 ms, and some of these take 2 microseconds.
     batch = 2000,
     batches = 10,
