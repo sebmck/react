@@ -894,6 +894,34 @@ const CASES = {
     batch: 20,
   },
 };
+// Two setStates in one event, or two readers of a store. What's around both of them has to be
+// found, and that depends on how far up it is.
+const settersOfTwo = [];
+function OneOfTwo({index}) {
+  const [value, set] = useState(0);
+  settersOfTwo[index] = set;
+  return <p title={value} />;
+}
+function createTwoComponentsCase(depth) {
+  const branches = range(2, index => {
+    let branch = <OneOfTwo key={index} index={index} />;
+    for (let i = 0; i < depth; i++) {
+      branch = <div key={index}>{branch}</div>;
+    }
+    return branch;
+  });
+  return {
+    App: () => <main>{branches}</main>,
+    update: step =>
+      flushSync(() => {
+        settersOfTwo[0](step);
+        settersOfTwo[1](step);
+      }),
+  };
+}
+CASES['two components next to each other'] = createTwoComponentsCase(0);
+CASES['two components 60 levels down in different branches'] =
+  createTwoComponentsCase(60);
 // React 19 doesn't have it.
 const {SuspenseList} = React;
 if (SuspenseList !== undefined) {
@@ -921,6 +949,8 @@ CASES['change the selection in a page with 100 rows'] = createUnusedEventCase(
 for (const name of [
   'one element, flushSync',
   'the text of one element, flushSync',
+  'two components next to each other',
+  'two components 60 levels down in different branches',
   'one element in a parent that renders again, flushSync',
   'one element, setState',
   'one element, startTransition',
