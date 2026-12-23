@@ -226,11 +226,11 @@ function startNextPart() {
 }
 
 // Returns a promise for each of them.
-function runParts(parts) {
+function runParts(parts, isUrgent = false) {
   return parts.map(
     part =>
       new Promise(resolve => {
-        waitingParts.push({part, resolve});
+        waitingParts[isUrgent ? 'unshift' : 'push']({part, resolve});
         startNextPart();
       })
   );
@@ -373,7 +373,9 @@ async function compareWithToday(names, folders) {
           isForToday: true,
           isShrinking: true,
           seeds: [seed],
-        }))
+        })),
+        // The next search is only printed after this.
+        true
       )
     );
     smallest.forEach(([description], i) => {
@@ -393,7 +395,7 @@ function build(folder, patch) {
     [path.join(__dirname, 'build.js'), folder, 'HEAD'],
     {
       stdio: ['ignore', 'ignore', 'inherit'],
-      env: {...process.env, FAST: '1', PATCHES: patch ?? ''},
+      env: {...process.env, FAST: '1', SERVER: '1', PATCHES: patch ?? ''},
     }
   );
 }
@@ -410,6 +412,8 @@ async function checkMistakes(names) {
   try {
     const right = path.join(folder, 'right');
     build(right);
+    // Some mistakes only break pages that come from a server.
+    process.env.SERVER = right;
     let hasFailed = false;
     for (const name of names) {
       const mistakes = getMistakes(name);
