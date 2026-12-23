@@ -12,6 +12,7 @@ const path = require('path');
 const esbuild = require('esbuild');
 // This comes from the root of the repository.
 const babel = require('@babel/core');
+const {getLoadedFiles} = require('./loaded-files');
 
 const BRANCHES = new Set([
   'IfStatement',
@@ -62,6 +63,7 @@ async function loadCountedVersion(name, folder) {
     define: {'process.env.NODE_ENV': '"production"'},
     bundle: true,
     write: false,
+    metafile: true,
     format: 'iife',
     globalName: 'version',
     plugins: [
@@ -90,6 +92,8 @@ async function loadCountedVersion(name, folder) {
   };
   return {
     name,
+    folder,
+    files: getLoadedFiles(result.metafile, folder),
     createReact: () => create(calls, runs),
     reset,
     // The calls and operations of each function, by name. Those with the same name are

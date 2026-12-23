@@ -132,6 +132,7 @@ const {
   printDifferences,
   printEveryStep,
 } = require('./src/compare-runs');
+const {checkLoadedFiles} = require('./src/loaded-files');
 const {
   EXTRA_FEATURES,
   FEATURES_OF_ALL,
@@ -1467,6 +1468,7 @@ async function main() {
   const {folders, serverFolder, firstSeed, lastSeed, features} = options;
   const versionA = await loadVersion('a', folders[0]);
   const versionB = await loadVersion('b', folders[1]);
+  checkLoadedFiles([versionA, versionB]);
   const decisions = await loadDecisions(process.env.DECISIONS, loadVersion);
   const server = await loadServer(serverFolder);
   console.log(`a: ${folders[0]}`);

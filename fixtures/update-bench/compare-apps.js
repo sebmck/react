@@ -163,6 +163,7 @@ const {
   createClock,
   loadDecisions,
 } = require('./src/compare-runs');
+const {checkLoadedFiles, getLoadedFiles} = require('./src/loaded-files');
 const {installViewTransitions} = require('./src/stand-in-view-transitions');
 const {
   createSharedComponents,
@@ -1800,12 +1801,19 @@ async function loadVersion(name, folder) {
     },
     bundle: true,
     write: false,
+    metafile: true,
     format: 'iife',
     banner: STRICT,
     globalName: 'version',
   });
   const code = result.outputFiles[0].text + '\nreturn version;';
-  return {name, folder, code, createReact: new Function(code)};
+  return {
+    name,
+    folder,
+    files: getLoadedFiles(result.metafile, folder),
+    code,
+    createReact: new Function(code),
+  };
 }
 
 // React expects a browser, so this puts the globals it uses in place. Returns a
@@ -2681,6 +2689,7 @@ async function main() {
   versionB.devToolsFile = process.env.DEVTOOLS;
   const decisions = await loadDecisions(options.decisionsFolder, loadVersion);
   printWhatIsCompared([versionA, versionB], options);
+  checkLoadedFiles([versionA, versionB]);
 
   const differences = [];
   const lostCleanups = [];

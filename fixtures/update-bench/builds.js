@@ -5,6 +5,7 @@ const path = require('path');
 const esbuild = require('esbuild');
 const playwright = require('playwright');
 const {FAST_BUILD_MARKER} = require('./build');
+const {getLoadedFiles} = require('./src/loaded-files');
 
 const PACKAGES = ['react', 'react-dom', 'scheduler'];
 
@@ -79,6 +80,7 @@ async function bundleWithBuild(build, file, options) {
     entryPoints: [path.join(__dirname, file)],
     bundle: true,
     write: false,
+    metafile: true,
     format: 'iife',
     banner: STRICT,
     jsx: 'automatic',
@@ -106,7 +108,9 @@ async function bundleWithBuild(build, file, options) {
       },
     ],
   });
-  return result.outputFiles[0];
+  const bundle = result.outputFiles[0];
+  bundle.files = getLoadedFiles(result.metafile, build.root);
+  return bundle;
 }
 
 // Starts Chromium, or the browser in BROWSER. It uses the one that's installed, also if this

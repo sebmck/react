@@ -38,6 +38,7 @@ const {JS_FLAGS, findRendererProcess, startCounters} = require('./counters');
 const compareApps = require('./compare-apps');
 const {installGlobals} = require('./src/compare-runs');
 const {loadCountedVersion} = require('./src/count-calls');
+const {checkLoadedFiles} = require('./src/loaded-files');
 const {
   createApp,
   createComponents,
@@ -344,10 +345,10 @@ async function countInstructions(counters, script, app, html) {
 }
 
 async function checkInstructions(folders, cases) {
-  const scripts = [];
+  const bundles = [];
   for (const folder of folders) {
     const build = findBuilds([folder])[0];
-    const {text} = await bundleWithBuild(build, 'src/slow-app-in-browser.js', {
+    const bundle = await bundleWithBuild(build, 'src/slow-app-in-browser.js', {
       plugins: [
         {
           name: 'mock-scheduler',
@@ -359,8 +360,10 @@ async function checkInstructions(folders, cases) {
         },
       ],
     });
-    scripts.push(text);
+    bundles.push({name: build.name, folder, files: bundle.files, bundle});
   }
+  checkLoadedFiles(bundles);
+  const scripts = bundles.map(({bundle}) => bundle.text);
   const server = await loadServerOf(folders);
   const count = async app => {
     const counters = startCounters();
@@ -435,15 +438,19 @@ const formatRatio = ([today, ours]) =>
 
 async function main() {
   const [today, ours, seeds = '1-400'] = process.argv.slice(2);
-  if (process.env.APP !== undefined) {
-    const app = JSON.parse(process.env.APP);
-    const results = await compareApp(await loadVersions([today, ours]), app);
+  const {APP, CASES, CHECK} = process.env;
+  const versions = CHECK ? null : await loadVersions([today, ours]);
+  if (versions !== null) {
+    checkLoadedFiles([versions.today, versions.ours]);
+  }
+  if (APP !== undefined) {
+    const app = JSON.parse(APP);
+    const results = await compareApp(versions, app);
     results.forEach((result, i) =>
       console.log(describeStep(app.steps[i]), result)
     );
     return;
   }
-  const {CASES, CHECK} = process.env;
   const cases = slowCases.filter(
     ({name}) => CASES === '1' || name.includes(CASES)
   );
@@ -460,7 +467,6 @@ async function main() {
     return;
   }
   if (CASES) {
-    const versions = await loadVersions([today, ours]);
     for (const {name, app} of cases) {
       const {operations, extra} = (await compareApp(versions, app)).at(-1);
       console.log(

@@ -12,6 +12,7 @@ const esbuild = require('esbuild');
 // This comes from the root of the repository.
 const {diff} = require('jest-diff');
 const {createClock} = require('./clock');
+const {getLoadedFiles} = require('./loaded-files');
 
 const MAX_DIFF_LINES = 40;
 
@@ -56,11 +57,17 @@ async function loadVersion(name, folder, isDevelopment = false) {
     },
     bundle: true,
     write: false,
+    metafile: true,
     format: 'iife',
     globalName: 'version',
   });
   const code = result.outputFiles[0].text + '\nreturn version;';
-  return {name, folder, createReact: new Function(code)};
+  return {
+    name,
+    folder,
+    files: getLoadedFiles(result.metafile, folder),
+    createReact: new Function(code),
+  };
 }
 
 // Loads each build that `yarn build-decisions` made.

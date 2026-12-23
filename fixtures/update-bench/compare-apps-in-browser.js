@@ -23,12 +23,13 @@ const {
   printDifference,
 } = require('./compare-apps');
 const {findBuilds, launchBrowser} = require('./builds');
+const {checkLoadedFiles} = require('./src/loaded-files');
 
 const PAGES = Number(process.env.PAGES || 4);
 
 // What only Node needs. The page gets the builds as text.
 const NOT_IN_BROWSER =
-  /^(fs|path|esbuild|jest-diff|\.\/builds|\.\/src\/devtools-backend)$/;
+  /^(fs|path|esbuild|jest-diff|\.\/builds|\.\/src\/devtools-backend|\.\/(src\/)?loaded-files)$/;
 
 async function bundleApps() {
   const result = await esbuild.build({
@@ -93,8 +94,9 @@ async function main() {
   for (const {root} of findBuilds([folderA, folderB], {
     allowFastBuilds: true,
   })) {
-    versions.push(await loadVersion('', root));
+    versions.push(await loadVersion('ab'[versions.length], root));
   }
+  checkLoadedFiles(versions);
   const options = {
     features: parseFeatures(features),
     interruptTwice: process.env.INTERRUPT_TWICE === '1',

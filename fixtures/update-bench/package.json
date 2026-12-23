@@ -48,6 +48,7 @@
     "compare-flight": "node compare-flight.js",
     "test-without": "node test-without.js",
     "trace-app": "node trace-app.js",
-    "test-all": "node test-all.js"
+    "test-all": "node test-all.js",
+    "test-loaded-files": "node test-loaded-files.js"
   }
 }
