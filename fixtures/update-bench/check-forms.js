@@ -642,6 +642,20 @@ const checks = [
     {checkbox: false},
   ],
   [
+    'rangeWithSteps',
+    'WebKit moves it, but no person changed it',
+    async page => {
+      await page.click('#toggle');
+      await settle(page);
+      return page.evaluate(() => {
+        const range = document.querySelector('#range');
+        range.dispatchEvent(new Event('input', {bubbles: true}));
+        return range.title;
+      });
+    },
+    '0',
+  ],
+  [
     'movedEditor',
     'the selection stays, also if it goes backwards',
     page =>

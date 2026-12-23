@@ -10,9 +10,7 @@
 import type {ReactElement} from 'shared/ReactElementType';
 import type {TypeOfMode} from './ReactTypeOfMode';
 import type {
-  ReactPortal,
   Thenable,
-  ReactContext,
   ReactDebugInfo,
   ReactComponentInfo,
   SuspenseListRevealOrder,
@@ -446,13 +444,6 @@ function warnOnSymbolType(returnFiber: Fiber, invalidChild: symbol) {
   }
 }
 
-type ChildReconciler = (
-  returnFiber: Fiber,
-  currentFirstChild: Fiber | null,
-  newChild: any,
-  lanes: Lanes,
-) => Fiber | null;
-
 // What was kept from before the render was interrupted, or a new fiber to work on.
 // A component may have rendered already, before its parent needed a fiber.
 function createOrTakeFiber(
@@ -539,1337 +530,176 @@ function readChildrenOfIterator(iterator: ?Iterator<mixed>): Array<mixed> {
   return children;
 }
 
-function createChildReconciler(
-  shouldTrackSideEffects: boolean,
-): ChildReconciler {
-  function deleteChild(returnFiber: Fiber, childToDelete: Fiber): void {
-    if (!shouldTrackSideEffects) {
-      // Noop.
-      return;
-    }
-    const deletions = returnFiber.deletions;
-    if (deletions === null) {
-      returnFiber.deletions = [childToDelete];
-      returnFiber.flags |= ChildDeletion;
-    } else {
-      deletions.push(childToDelete);
-    }
+// False while something mounts whose parent hasn't mounted either. Then only that parent is
+// inserted, and nothing can be deleted.
+let shouldTrackSideEffects = false;
+
+function deleteChild(returnFiber: Fiber, childToDelete: Fiber): void {
+  if (!shouldTrackSideEffects) {
+    // Noop.
+    return;
   }
+  const deletions = returnFiber.deletions;
+  if (deletions === null) {
+    returnFiber.deletions = [childToDelete];
+    returnFiber.flags |= ChildDeletion;
+  } else {
+    deletions.push(childToDelete);
+  }
+}
 
-  function deleteRemainingChildren(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-  ): null {
-    if (!shouldTrackSideEffects) {
-      // Noop.
-      return null;
-    }
-
-    // TODO: For the shouldClone case, this could be micro-optimized a bit by
-    // assuming that after the first child we've already added everything.
-    let childToDelete = currentFirstChild;
-    while (childToDelete !== null) {
-      deleteChild(returnFiber, childToDelete);
-      childToDelete = childToDelete.sibling;
-    }
+function deleteRemainingChildren(
+  returnFiber: Fiber,
+  currentFirstChild: Fiber | null,
+): null {
+  if (!shouldTrackSideEffects) {
+    // Noop.
     return null;
   }
 
-  function mapRemainingChildren(
-    currentFirstChild: Fiber,
-  ): Map<string | number | ReactOptimisticKey, Fiber> {
-    // Add the remaining children to a temporary map so that we can find them by
-    // keys quickly. Implicit (null) keys get added to this set with their index
-    // instead.
-    const existingChildren: Map<
-      | string
-      | number
-      // This type is only here for the case when enableOptimisticKey is disabled.
-      // Remove it after it ships.
-      | ReactOptimisticKey,
-      Fiber,
-    > = new Map();
+  // TODO: For the shouldClone case, this could be micro-optimized a bit by
+  // assuming that after the first child we've already added everything.
+  let childToDelete = currentFirstChild;
+  while (childToDelete !== null) {
+    deleteChild(returnFiber, childToDelete);
+    childToDelete = childToDelete.sibling;
+  }
+  return null;
+}
 
-    let existingChild: null | Fiber = currentFirstChild;
-    while (existingChild !== null) {
-      if (existingChild.key === null) {
-        existingChildren.set(existingChild.index, existingChild);
-      } else if (
-        enableOptimisticKey &&
-        existingChild.key === REACT_OPTIMISTIC_KEY
-      ) {
-        // For optimistic keys, we store the negative index (minus one) to differentiate
-        // them from the regular indices. We'll look this up regardless of what the new
-        // key is, if there's no other match.
-        existingChildren.set(-existingChild.index - 1, existingChild);
-      } else {
-        existingChildren.set(existingChild.key, existingChild);
-      }
-      existingChild = existingChild.sibling;
+function mapRemainingChildren(
+  currentFirstChild: Fiber,
+): Map<string | number | ReactOptimisticKey, Fiber> {
+  // Add the remaining children to a temporary map so that we can find them by
+  // keys quickly. Implicit (null) keys get added to this set with their index
+  // instead.
+  const existingChildren: Map<
+    | string
+    | number
+    // This type is only here for the case when enableOptimisticKey is disabled.
+    // Remove it after it ships.
+    | ReactOptimisticKey,
+    Fiber,
+  > = new Map();
+
+  let existingChild: null | Fiber = currentFirstChild;
+  while (existingChild !== null) {
+    if (existingChild.key === null) {
+      existingChildren.set(existingChild.index, existingChild);
+    } else if (
+      enableOptimisticKey &&
+      existingChild.key === REACT_OPTIMISTIC_KEY
+    ) {
+      // For optimistic keys, we store the negative index (minus one) to differentiate
+      // them from the regular indices. We'll look this up regardless of what the new
+      // key is, if there's no other match.
+      existingChildren.set(-existingChild.index - 1, existingChild);
+    } else {
+      existingChildren.set(existingChild.key, existingChild);
     }
-    return existingChildren;
+    existingChild = existingChild.sibling;
   }
+  return existingChildren;
+}
 
-  function useFiber(fiber: Fiber, pendingProps: mixed): Fiber {
-    // We currently set sibling to null and index to 0 here because it is easy
-    // to forget to do before returning it. E.g. for the single child case.
-    const clone = reuseOrCreateWork(fiber, pendingProps);
-    clone.index = 0;
-    clone.sibling = null;
-    return clone;
+function useFiber(fiber: Fiber, pendingProps: mixed): Fiber {
+  // We currently set sibling to null and index to 0 here because it is easy
+  // to forget to do before returning it. E.g. for the single child case.
+  const clone = reuseOrCreateWork(fiber, pendingProps);
+  clone.index = 0;
+  clone.sibling = null;
+  return clone;
+}
+
+function placeChild(
+  newFiber: Fiber,
+  lastPlacedIndex: number,
+  newIndex: number,
+): number {
+  newFiber.index = newIndex;
+  if (!shouldTrackSideEffects) {
+    // During hydration, the useId algorithm needs to know which fibers are
+    // part of a list of children (arrays, iterators).
+    newFiber.flags |= Forked;
+    return lastPlacedIndex;
   }
-
-  function placeChild(
-    newFiber: Fiber,
-    lastPlacedIndex: number,
-    newIndex: number,
-  ): number {
-    newFiber.index = newIndex;
-    if (!shouldTrackSideEffects) {
-      // During hydration, the useId algorithm needs to know which fibers are
-      // part of a list of children (arrays, iterators).
-      newFiber.flags |= Forked;
+  const current = newFiber.alternate;
+  if (current !== null) {
+    const oldIndex = current.index;
+    if (oldIndex < lastPlacedIndex) {
+      // This is a move. The fiber already existed, so this is not a new
+      // mount; don't set PlacementDEV, which would cause StrictMode to
+      // re-run the effects in its subtree as if it had remounted.
+      newFiber.flags |= Placement;
       return lastPlacedIndex;
-    }
-    const current = newFiber.alternate;
-    if (current !== null) {
-      const oldIndex = current.index;
-      if (oldIndex < lastPlacedIndex) {
-        // This is a move. The fiber already existed, so this is not a new
-        // mount; don't set PlacementDEV, which would cause StrictMode to
-        // re-run the effects in its subtree as if it had remounted.
-        newFiber.flags |= Placement;
-        return lastPlacedIndex;
-      } else {
-        // This item can stay in place.
-        return oldIndex;
-      }
     } else {
-      // This is an insertion.
-      newFiber.flags |= Placement | PlacementDEV;
-      return lastPlacedIndex;
+      // This item can stay in place.
+      return oldIndex;
     }
+  } else {
+    // This is an insertion.
+    newFiber.flags |= Placement | PlacementDEV;
+    return lastPlacedIndex;
   }
+}
 
-  function placeSingleChild(newFiber: Fiber): Fiber {
-    // This is simpler for the single child case. We only need to do a
-    // placement for inserting new children.
-    if (shouldTrackSideEffects && newFiber.alternate === null) {
-      newFiber.flags |= Placement | PlacementDEV;
-    }
-    return newFiber;
-  }
+function isIterableChild(child: any): boolean {
+  return (
+    isArray(child) ||
+    !!getIteratorFn(child) ||
+    (enableAsyncIterableChildren && typeof child[ASYNC_ITERATOR] === 'function')
+  );
+}
 
-  function updateTextNode(
-    returnFiber: Fiber,
-    current: Fiber | null,
-    textContent: string,
-    lanes: Lanes,
-  ) {
-    if (current === null || current.tag !== HostText) {
-      // Insert
-      const created = createFiberFromText(textContent, returnFiber.mode, lanes);
-      created.return = returnFiber;
-      if (__DEV__) {
-        // We treat the parent as the owner for stack purposes.
-        created._debugOwner = returnFiber;
-        created._debugTask = returnFiber._debugTask;
-        created._debugInfo = currentDebugInfo;
+// What a child really is: a text, an element, a portal, something with more children, or null
+// if it renders nothing. A lazy element, a promise and a context stand for what's in them,
+// and that can be another one. Adds the debug info of those to the current one.
+function resolveChild(
+  returnFiber: Fiber,
+  newChild: any,
+  isTopLevel: boolean,
+): any {
+  let child = newChild;
+  while (typeof child === 'object' && child !== null) {
+    const {$$typeof} = child;
+    if ($$typeof === REACT_ELEMENT_TYPE) {
+      // Handle top level unkeyed fragments without refs
+      // as if they were arrays. This leads to an ambiguity between <>{[...]}</> and <>...</>.
+      // We treat the ambiguous cases above the same. A fragment inside of that one isn't at
+      // the top level anymore, but one that something lazy resolves to is.
+      if (
+        !isTopLevel ||
+        child.type !== REACT_FRAGMENT_TYPE ||
+        child.key !== null ||
+        child.props.ref !== undefined
+      ) {
+        return child;
       }
-      return created;
-    } else {
-      // Update
-      const existing = useFiber(current, textContent);
-      existing.return = returnFiber;
-      if (__DEV__) {
-        existing._debugInfo = currentDebugInfo;
+      validateFragmentProps(child, null, returnFiber);
+      child = child.props.children;
+      if (
+        typeof child === 'object' &&
+        child !== null &&
+        child.$$typeof === REACT_ELEMENT_TYPE
+      ) {
+        return child;
       }
-      return existing;
+      continue;
     }
-  }
-
-  function updateElement(
-    returnFiber: Fiber,
-    current: Fiber | null,
-    element: ReactElement,
-    lanes: Lanes,
-  ): Fiber {
-    const elementType = element.type;
-    if (elementType === REACT_FRAGMENT_TYPE) {
-      const updated = updateFragment(
-        returnFiber,
-        current,
-        element.props.children,
-        lanes,
-        element.key,
-      );
-      coerceRef(updated, element);
-      validateFragmentProps(element, updated, returnFiber);
-      return updated;
-    }
-    if (current !== null) {
-      if (isSameType(current, element)) {
-        // Move based on index
-        const existing = useFiber(current, element.props);
-        if (enableOptimisticKey) {
-          // If the old key was optimistic we need to now save the real one.
-          existing.key = element.key;
-        }
-        coerceRef(existing, element);
-        existing.return = returnFiber;
-        if (__DEV__) {
-          existing._debugOwner = element._owner;
-          existing._debugInfo = currentDebugInfo;
-        }
-        return existing;
-      }
-    }
-    // Insert
-    const created = createOrTakeFiber(element, returnFiber.mode, lanes);
-    coerceRef(created, element);
-    created.return = returnFiber;
-    if (__DEV__) {
-      created._debugInfo = currentDebugInfo;
-    }
-    return created;
-  }
-
-  function updatePortal(
-    returnFiber: Fiber,
-    current: Fiber | null,
-    portal: ReactPortal,
-    lanes: Lanes,
-  ): Fiber {
     if (
-      current === null ||
-      current.tag !== HostPortal ||
-      current.stateNode.containerInfo !== portal.containerInfo ||
-      current.stateNode.implementation !== portal.implementation
+      $$typeof === REACT_PORTAL_TYPE ||
+      ($$typeof !== REACT_LAZY_TYPE && isIterableChild(child))
     ) {
-      // Insert
-      const created = createFiberFromPortal(portal, returnFiber.mode, lanes);
-      created.return = returnFiber;
-      if (__DEV__) {
-        created._debugInfo = currentDebugInfo;
-      }
-      return created;
-    } else {
-      // Update
-      const existing = useFiber(current, portal.children);
-      if (enableOptimisticKey) {
-        // If the old key was optimistic we need to now save the real one.
-        existing.key = portal.key;
-      }
-      existing.return = returnFiber;
-      if (__DEV__) {
-        existing._debugInfo = currentDebugInfo;
-      }
-      return existing;
+      return child;
     }
-  }
-
-  function updateFragment(
-    returnFiber: Fiber,
-    current: Fiber | null,
-    fragment: Iterable<React$Node>,
-    lanes: Lanes,
-    key: ReactKey,
-  ): Fiber {
-    if (current === null || current.tag !== Fragment) {
-      // Insert
-      const created = createFiberFromFragment(
-        fragment,
-        returnFiber.mode,
-        lanes,
-        key,
-      );
-      created.return = returnFiber;
-      if (__DEV__) {
-        // We treat the parent as the owner for stack purposes.
-        created._debugOwner = returnFiber;
-        created._debugTask = returnFiber._debugTask;
-        created._debugInfo = currentDebugInfo;
-      }
-      return created;
-    } else {
-      // Update
-      const existing = useFiber(current, fragment);
-      if (enableOptimisticKey) {
-        // If the old key was optimistic we need to now save the real one.
-        existing.key = key;
-      }
-      existing.return = returnFiber;
-      if (__DEV__) {
-        existing._debugInfo = currentDebugInfo;
-      }
-      return existing;
-    }
-  }
-
-  function createChild(
-    returnFiber: Fiber,
-    newChild: any,
-    lanes: Lanes,
-  ): Fiber | null {
-    if (
-      (typeof newChild === 'string' && newChild !== '') ||
-      typeof newChild === 'number' ||
-      typeof newChild === 'bigint'
-    ) {
-      // Text nodes don't have keys. If the previous node is implicitly keyed
-      // we can continue to replace it without aborting even if it is not a text
-      // node.
-      const created = createFiberFromText(
-        // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
-        '' + newChild,
-        returnFiber.mode,
-        lanes,
-      );
-      created.return = returnFiber;
-      if (__DEV__) {
-        // We treat the parent as the owner for stack purposes.
-        created._debugOwner = returnFiber;
-        created._debugTask = returnFiber._debugTask;
-        created._debugInfo = currentDebugInfo;
-      }
-      return created;
-    }
-
-    if (typeof newChild === 'object' && newChild !== null) {
-      switch (newChild.$$typeof) {
-        case REACT_ELEMENT_TYPE: {
-          const created = createOrTakeFiber(newChild, returnFiber.mode, lanes);
-          coerceRef(created, newChild);
-          created.return = returnFiber;
-          if (__DEV__) {
-            const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-            created._debugInfo = currentDebugInfo;
-            currentDebugInfo = prevDebugInfo;
-          }
-          return created;
-        }
-        case REACT_PORTAL_TYPE: {
-          const created = createFiberFromPortal(
-            newChild,
-            returnFiber.mode,
-            lanes,
-          );
-          created.return = returnFiber;
-          if (__DEV__) {
-            created._debugInfo = currentDebugInfo;
-          }
-          return created;
-        }
-        case REACT_LAZY_TYPE: {
-          const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-          const resolvedChild = resolveLazy(newChild as any);
-          const created = createChild(returnFiber, resolvedChild, lanes);
-          currentDebugInfo = prevDebugInfo;
-          return created;
-        }
-      }
-
-      if (
-        isArray(newChild) ||
-        getIteratorFn(newChild) ||
-        (enableAsyncIterableChildren &&
-          typeof newChild[ASYNC_ITERATOR] === 'function')
-      ) {
-        const created = createFiberFromFragment(
-          newChild,
-          returnFiber.mode,
-          lanes,
-          null,
-        );
-        created.return = returnFiber;
-        if (__DEV__) {
-          // We treat the parent as the owner for stack purposes.
-          created._debugOwner = returnFiber;
-          created._debugTask = returnFiber._debugTask;
-          // Make sure to not push again when handling the Fragment child.
-          const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-          created._debugInfo = currentDebugInfo;
-          currentDebugInfo = prevDebugInfo;
-        }
-        return created;
-      }
-
-      // Usable node types
-      //
-      // Unwrap the inner value and recursively call this function again.
-      if (typeof newChild.then === 'function') {
-        const thenable: Thenable<any> = newChild as any;
-        const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-        const created = createChild(
-          returnFiber,
-          unwrapThenable(thenable),
-          lanes,
-        );
-        currentDebugInfo = prevDebugInfo;
-        return created;
-      }
-
-      // $FlowFixMe[invalid-compare]
-      if (newChild.$$typeof === REACT_CONTEXT_TYPE) {
-        const context: ReactContext<mixed> = newChild as any;
-        return createChild(
-          returnFiber,
-          readContextDuringReconciliation(returnFiber, context),
-          lanes,
-        );
-      }
-
-      throwOnInvalidObjectType(returnFiber, newChild);
-    }
-
-    if (__DEV__) {
-      if (typeof newChild === 'function') {
-        warnOnFunctionType(returnFiber, newChild);
-      }
-      if (typeof newChild === 'symbol') {
-        warnOnSymbolType(returnFiber, newChild);
-      }
-    }
-
-    return null;
-  }
-
-  function updateSlot(
-    returnFiber: Fiber,
-    oldFiber: Fiber | null,
-    newChild: any,
-    lanes: Lanes,
-  ): Fiber | null {
-    // Update the fiber if the keys match, otherwise return null.
-    const key = oldFiber !== null ? oldFiber.key : null;
-
-    if (
-      (typeof newChild === 'string' && newChild !== '') ||
-      typeof newChild === 'number' ||
-      typeof newChild === 'bigint'
-    ) {
-      // Text nodes don't have keys. If the previous node is implicitly keyed
-      // we can continue to replace it without aborting even if it is not a text
-      // node.
-      if (key !== null) {
-        return null;
-      }
-      return updateTextNode(
-        returnFiber,
-        oldFiber,
-        // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
-        '' + newChild,
-        lanes,
-      );
-    }
-
-    if (typeof newChild === 'object' && newChild !== null) {
-      switch (newChild.$$typeof) {
-        case REACT_ELEMENT_TYPE: {
-          if (
-            // If the old child was an optimisticKey, then we'd normally consider that a match,
-            // but instead, we'll bail to return null from the slot which will bail to slow path.
-            // That's to ensure that if the new key has a match elsewhere in the list, then that
-            // takes precedence over assuming the identity of an optimistic slot.
-            newChild.key === key
-          ) {
-            const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-            const updated = updateElement(
-              returnFiber,
-              oldFiber,
-              newChild,
-              lanes,
-            );
-            currentDebugInfo = prevDebugInfo;
-            return updated;
-          } else {
-            return null;
-          }
-        }
-        case REACT_PORTAL_TYPE: {
-          if (
-            // If the old child was an optimisticKey, then we'd normally consider that a match,
-            // but instead, we'll bail to return null from the slot which will bail to slow path.
-            // That's to ensure that if the new key has a match elsewhere in the list, then that
-            // takes precedence over assuming the identity of an optimistic slot.
-            newChild.key === key
-          ) {
-            return updatePortal(returnFiber, oldFiber, newChild, lanes);
-          } else {
-            return null;
-          }
-        }
-        case REACT_LAZY_TYPE: {
-          const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-          const resolvedChild = resolveLazy(newChild as any);
-          const updated = updateSlot(
-            returnFiber,
-            oldFiber,
-            resolvedChild,
-            lanes,
-          );
-          currentDebugInfo = prevDebugInfo;
-          return updated;
-        }
-      }
-
-      if (
-        isArray(newChild) ||
-        getIteratorFn(newChild) ||
-        (enableAsyncIterableChildren &&
-          typeof newChild[ASYNC_ITERATOR] === 'function')
-      ) {
-        if (key !== null) {
-          return null;
-        }
-
-        const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-        const updated = updateFragment(
-          returnFiber,
-          oldFiber,
-          newChild,
-          lanes,
-          null,
-        );
-        currentDebugInfo = prevDebugInfo;
-        return updated;
-      }
-
-      // Usable node types
-      //
-      // Unwrap the inner value and recursively call this function again.
-      if (typeof newChild.then === 'function') {
-        const thenable: Thenable<any> = newChild as any;
-        const prevDebugInfo = pushDebugInfo((thenable as any)._debugInfo);
-        const updated = updateSlot(
-          returnFiber,
-          oldFiber,
-          unwrapThenable(thenable),
-          lanes,
-        );
-        currentDebugInfo = prevDebugInfo;
-        return updated;
-      }
-
-      // $FlowFixMe[invalid-compare]
-      if (newChild.$$typeof === REACT_CONTEXT_TYPE) {
-        const context: ReactContext<mixed> = newChild as any;
-        return updateSlot(
-          returnFiber,
-          oldFiber,
-          readContextDuringReconciliation(returnFiber, context),
-          lanes,
-        );
-      }
-
-      throwOnInvalidObjectType(returnFiber, newChild);
-    }
-
-    if (__DEV__) {
-      if (typeof newChild === 'function') {
-        warnOnFunctionType(returnFiber, newChild);
-      }
-      if (typeof newChild === 'symbol') {
-        warnOnSymbolType(returnFiber, newChild);
-      }
-    }
-
-    return null;
-  }
-
-  function updateFromMap(
-    existingChildren: Map<string | number | ReactOptimisticKey, Fiber>,
-    returnFiber: Fiber,
-    newIdx: number,
-    newChild: any,
-    lanes: Lanes,
-  ): Fiber | null {
-    if (
-      (typeof newChild === 'string' && newChild !== '') ||
-      typeof newChild === 'number' ||
-      typeof newChild === 'bigint'
-    ) {
-      // Text nodes don't have keys, so we neither have to check the old nor
-      // new node for the key. If both are text nodes, they match.
-      const matchedFiber = existingChildren.get(newIdx) || null;
-      return updateTextNode(
-        returnFiber,
-        matchedFiber,
-        // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
-        '' + newChild,
-        lanes,
-      );
-    }
-
-    if (typeof newChild === 'object' && newChild !== null) {
-      switch (newChild.$$typeof) {
-        case REACT_ELEMENT_TYPE: {
-          const matchedFiber =
-            existingChildren.get(
-              newChild.key === null ? newIdx : newChild.key,
-            ) ||
-            (enableOptimisticKey &&
-              // If the existing child was an optimistic key, we may still match on the index.
-              existingChildren.get(-newIdx - 1)) ||
-            null;
-          const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-          const updated = updateElement(
-            returnFiber,
-            matchedFiber,
-            newChild,
-            lanes,
-          );
-          currentDebugInfo = prevDebugInfo;
-          return updated;
-        }
-        case REACT_PORTAL_TYPE: {
-          const matchedFiber =
-            existingChildren.get(
-              newChild.key === null ? newIdx : newChild.key,
-            ) ||
-            (enableOptimisticKey &&
-              // If the existing child was an optimistic key, we may still match on the index.
-              existingChildren.get(-newIdx - 1)) ||
-            null;
-          return updatePortal(returnFiber, matchedFiber, newChild, lanes);
-        }
-        case REACT_LAZY_TYPE: {
-          const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-          const resolvedChild = resolveLazy(newChild as any);
-          const updated = updateFromMap(
-            existingChildren,
-            returnFiber,
-            newIdx,
-            resolvedChild,
-            lanes,
-          );
-          currentDebugInfo = prevDebugInfo;
-          return updated;
-        }
-      }
-
-      if (
-        isArray(newChild) ||
-        getIteratorFn(newChild) ||
-        (enableAsyncIterableChildren &&
-          typeof newChild[ASYNC_ITERATOR] === 'function')
-      ) {
-        const matchedFiber = existingChildren.get(newIdx) || null;
-        const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-        const updated = updateFragment(
-          returnFiber,
-          matchedFiber,
-          newChild,
-          lanes,
-          null,
-        );
-        currentDebugInfo = prevDebugInfo;
-        return updated;
-      }
-
-      // Usable node types
-      //
-      // Unwrap the inner value and recursively call this function again.
-      if (typeof newChild.then === 'function') {
-        const thenable: Thenable<any> = newChild as any;
-        const prevDebugInfo = pushDebugInfo((thenable as any)._debugInfo);
-        const updated = updateFromMap(
-          existingChildren,
-          returnFiber,
-          newIdx,
-          unwrapThenable(thenable),
-          lanes,
-        );
-        currentDebugInfo = prevDebugInfo;
-        return updated;
-      }
-
-      // $FlowFixMe[invalid-compare]
-      if (newChild.$$typeof === REACT_CONTEXT_TYPE) {
-        const context: ReactContext<mixed> = newChild as any;
-        return updateFromMap(
-          existingChildren,
-          returnFiber,
-          newIdx,
-          readContextDuringReconciliation(returnFiber, context),
-          lanes,
-        );
-      }
-
-      throwOnInvalidObjectType(returnFiber, newChild);
-    }
-
-    if (__DEV__) {
-      if (typeof newChild === 'function') {
-        warnOnFunctionType(returnFiber, newChild);
-      }
-      if (typeof newChild === 'symbol') {
-        warnOnSymbolType(returnFiber, newChild);
-      }
-    }
-
-    return null;
-  }
-
-  /**
-   * Warns if there is a duplicate or missing key
-   */
-  function warnOnInvalidKey(
-    returnFiber: Fiber,
-    workInProgress: Fiber,
-    child: mixed,
-    knownKeys: Set<string> | null,
-  ): Set<string> | null {
-    if (__DEV__) {
-      if (typeof child !== 'object' || child === null) {
-        return knownKeys;
-      }
-      switch (child.$$typeof) {
-        case REACT_ELEMENT_TYPE:
-        case REACT_PORTAL_TYPE:
-          warnForMissingKey(returnFiber, workInProgress, child);
-          const key = child.key;
-          if (typeof key !== 'string') {
-            break;
-          }
-          if (knownKeys === null) {
-            knownKeys = new Set();
-            knownKeys.add(key);
-            break;
-          }
-          if (!knownKeys.has(key)) {
-            knownKeys.add(key);
-            break;
-          }
-          runWithFiberInDEV(workInProgress, () => {
-            console.error(
-              'Encountered two children with the same key, `%s`. ' +
-                'Keys should be unique so that components maintain their identity ' +
-                'across updates. Non-unique keys may cause children to be ' +
-                'duplicated and/or omitted — the behavior is unsupported and ' +
-                'could change in a future version.',
-              key,
-            );
-          });
-          break;
-        case REACT_LAZY_TYPE: {
-          const resolvedChild = resolveLazy(child as any);
-          warnOnInvalidKey(
-            returnFiber,
-            workInProgress,
-            resolvedChild,
-            knownKeys,
-          );
-          break;
-        }
-        default:
-          break;
-      }
-    }
-    return knownKeys;
-  }
-
-  function reconcileChildrenArray(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-    newChildren: Array<any>,
-    lanes: Lanes,
-  ): Fiber | null {
-    // This algorithm can't optimize by searching from both ends since we
-    // don't have backpointers on fibers. I'm trying to see how far we can get
-    // with that model. If it ends up not being worth the tradeoffs, we can
-    // add it later.
-
-    // Even with a two ended optimization, we'd want to optimize for the case
-    // where there are few changes and brute force the comparison instead of
-    // going for the Map. It'd like to explore hitting that path first in
-    // forward-only mode and only go for the Map once we notice that we need
-    // lots of look ahead. This doesn't handle reversal as well as two ended
-    // search but that's unusual. Besides, for the two ended optimization to
-    // work on Iterables, we'd need to copy the whole set.
-
-    // In this first iteration, we'll just live with hitting the bad case
-    // (adding everything to a Map) in for every insert/move.
-
-    let knownKeys: Set<string> | null = null;
-
-    let resultingFirstChild: Fiber | null = null;
-    let previousNewFiber: Fiber | null = null;
-
-    let oldFiber = currentFirstChild;
-    let lastPlacedIndex = 0;
-    let newIdx = 0;
-    let nextOldFiber = null;
-    for (; oldFiber !== null && newIdx < newChildren.length; newIdx++) {
-      if (oldFiber.index > newIdx) {
-        nextOldFiber = oldFiber;
-        oldFiber = null;
-      } else {
-        nextOldFiber = oldFiber.sibling;
-      }
-      const newFiber = updateSlot(
-        returnFiber,
-        oldFiber,
-        newChildren[newIdx],
-        lanes,
-      );
-      if (newFiber === null) {
-        // TODO: This breaks on empty slots like null children. That's
-        // unfortunate because it triggers the slow path all the time. We need
-        // a better way to communicate whether this was a miss or null,
-        // boolean, undefined, etc.
-        if (oldFiber === null) {
-          oldFiber = nextOldFiber;
-        }
-        break;
-      }
-
-      if (__DEV__) {
-        knownKeys = warnOnInvalidKey(
-          returnFiber,
-          newFiber,
-          newChildren[newIdx],
-          knownKeys,
-        );
-      }
-
-      if (shouldTrackSideEffects) {
-        if (oldFiber && newFiber.alternate === null) {
-          // We matched the slot, but we didn't reuse the existing fiber, so we
-          // need to delete the existing child.
-          deleteChild(returnFiber, oldFiber);
-        }
-      }
-      lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
-      if (previousNewFiber === null) {
-        // TODO: Move out of the loop. This only happens for the first run.
-        resultingFirstChild = newFiber;
-      } else {
-        // TODO: Defer siblings if we're not at the right index for this slot.
-        // I.e. if we had null values before, then we want to defer this
-        // for each null value. However, we also don't want to call updateSlot
-        // with the previous one.
-        previousNewFiber.sibling = newFiber;
-      }
-      previousNewFiber = newFiber;
-      oldFiber = nextOldFiber;
-    }
-
-    if (newIdx === newChildren.length) {
-      // We've reached the end of the new children. We can delete the rest.
-      deleteRemainingChildren(returnFiber, oldFiber);
-      if (getIsHydrating()) {
-        const numberOfForks = newIdx;
-        pushTreeFork(returnFiber, numberOfForks);
-      }
-      return resultingFirstChild;
-    }
-
-    if (oldFiber === null) {
-      // If we don't have any more existing children we can choose a fast path
-      // since the rest will all be insertions.
-      for (; newIdx < newChildren.length; newIdx++) {
-        const newFiber = createChild(returnFiber, newChildren[newIdx], lanes);
-        if (newFiber === null) {
-          continue;
-        }
-        if (__DEV__) {
-          knownKeys = warnOnInvalidKey(
-            returnFiber,
-            newFiber,
-            newChildren[newIdx],
-            knownKeys,
-          );
-        }
-        lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
-        if (previousNewFiber === null) {
-          // TODO: Move out of the loop. This only happens for the first run.
-          resultingFirstChild = newFiber;
-        } else {
-          previousNewFiber.sibling = newFiber;
-        }
-        previousNewFiber = newFiber;
-      }
-      if (getIsHydrating()) {
-        const numberOfForks = newIdx;
-        pushTreeFork(returnFiber, numberOfForks);
-      }
-      return resultingFirstChild;
-    }
-
-    // Add all children to a key map for quick lookups.
-    const existingChildren = mapRemainingChildren(oldFiber);
-
-    // Keep scanning and use the map to restore deleted items as moves.
-    for (; newIdx < newChildren.length; newIdx++) {
-      const newFiber = updateFromMap(
-        existingChildren,
-        returnFiber,
-        newIdx,
-        newChildren[newIdx],
-        lanes,
-      );
-      if (newFiber !== null) {
-        if (__DEV__) {
-          knownKeys = warnOnInvalidKey(
-            returnFiber,
-            newFiber,
-            newChildren[newIdx],
-            knownKeys,
-          );
-        }
-        if (shouldTrackSideEffects) {
-          const currentFiber = newFiber.alternate;
-          if (currentFiber !== null) {
-            // The new fiber is a work in progress, but if there exists a
-            // current, that means that we reused the fiber. We need to delete
-            // it from the child list so that we don't add it to the deletion
-            // list.
-            if (
-              enableOptimisticKey &&
-              currentFiber.key === REACT_OPTIMISTIC_KEY
-            ) {
-              existingChildren.delete(-newIdx - 1);
-            } else {
-              existingChildren.delete(
-                currentFiber.key === null ? newIdx : currentFiber.key,
-              );
-            }
-          }
-        }
-        lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
-        if (previousNewFiber === null) {
-          resultingFirstChild = newFiber;
-        } else {
-          previousNewFiber.sibling = newFiber;
-        }
-        previousNewFiber = newFiber;
-      }
-    }
-
-    if (shouldTrackSideEffects) {
-      // Any existing children that weren't consumed above were deleted. We need
-      // to add them to the deletion list.
-      existingChildren.forEach(child => deleteChild(returnFiber, child));
-    }
-
-    if (getIsHydrating()) {
-      const numberOfForks = newIdx;
-      pushTreeFork(returnFiber, numberOfForks);
-    }
-    return resultingFirstChild;
-  }
-
-  /** @noinline */
-  function reconcileChildrenIteratable(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-    newChildrenIterable: Iterable<mixed>,
-    lanes: Lanes,
-  ): Fiber | null {
-    const iteratorFn = getIteratorFn(newChildrenIterable);
-
-    if (typeof iteratorFn !== 'function') {
-      throw new Error(
-        'An object is not an iterable. This error is likely caused by a bug in ' +
-          'React. Please file an issue.',
-      );
-    }
-
-    const itemsOfIterator = childrenOfIterators.get(newChildrenIterable);
-    if (itemsOfIterator !== undefined) {
-      return reconcileChildrenArray(
-        returnFiber,
-        currentFirstChild,
-        itemsOfIterator,
-        lanes,
-      );
-    }
-
-    const newChildren = iteratorFn.call(newChildrenIterable);
-
-    if (__DEV__) {
-      if (newChildren === newChildrenIterable) {
-        // We don't support rendering Generators as props because it's a mutation.
-        // See https://github.com/react/react/issues/12995
-        // We do support generators if they were created by a GeneratorFunction component
-        // as its direct child since we can recreate those by rerendering the component
-        // as needed.
-        const isGeneratorComponent =
-          returnFiber.tag === FunctionComponent &&
-          // $FlowFixMe[method-unbinding]
-          Object.prototype.toString.call(returnFiber.type) ===
-            '[object GeneratorFunction]' &&
-          // $FlowFixMe[method-unbinding]
-          Object.prototype.toString.call(newChildren) === '[object Generator]';
-        if (!isGeneratorComponent) {
-          if (!didWarnAboutGenerators) {
-            console.error(
-              'Using Iterators as children is unsupported and will likely yield ' +
-                'unexpected results because enumerating a generator mutates it. ' +
-                'You may convert it to an array with `Array.from()` or the ' +
-                '`[...spread]` operator before rendering. You can also use an ' +
-                'Iterable that can iterate multiple times over the same items.',
-            );
-          }
-          didWarnAboutGenerators = true;
-        }
-      } else if ((newChildrenIterable as any).entries === iteratorFn) {
-        // Warn about using Maps as children
-        if (!didWarnAboutMaps) {
-          console.error(
-            'Using Maps as children is not supported. ' +
-              'Use an array of keyed ReactElements instead.',
-          );
-          didWarnAboutMaps = true;
-        }
-      }
-    }
-
-    const items = readChildrenOfIterator(newChildren);
-    if (newChildren === newChildrenIterable) {
-      childrenOfIterators.set(newChildrenIterable, items);
-    }
-    return reconcileChildrenArray(returnFiber, currentFirstChild, items, lanes);
-  }
-
-  function reconcileChildrenAsyncIteratable(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-    newChildrenIterable: AsyncIterable<mixed>,
-    lanes: Lanes,
-  ): Fiber | null {
-    const newChildren = newChildrenIterable[ASYNC_ITERATOR]();
-
-    if (__DEV__) {
-      if (newChildren === newChildrenIterable) {
-        // We don't support rendering AsyncGenerators as props because it's a mutation.
-        // We do support generators if they were created by a AsyncGeneratorFunction component
-        // as its direct child since we can recreate those by rerendering the component
-        // as needed.
-        const isGeneratorComponent =
-          returnFiber.tag === FunctionComponent &&
-          // $FlowFixMe[method-unbinding]
-          Object.prototype.toString.call(returnFiber.type) ===
-            '[object AsyncGeneratorFunction]' &&
-          // $FlowFixMe[method-unbinding]
-          Object.prototype.toString.call(newChildren) ===
-            '[object AsyncGenerator]';
-        if (!isGeneratorComponent) {
-          if (!didWarnAboutGenerators) {
-            console.error(
-              'Using AsyncIterators as children is unsupported and will likely yield ' +
-                'unexpected results because enumerating a generator mutates it. ' +
-                'You can use an AsyncIterable that can iterate multiple times over ' +
-                'the same items.',
-            );
-          }
-          didWarnAboutGenerators = true;
-        }
-      }
-    }
-
-    if (newChildren == null) {
-      throw new Error('An iterable object provided no iterator.');
-    }
-
-    // To save bytes, we reuse the logic by creating a synchronous Iterable and
-    // reusing that code path.
-    const iterator: Iterator<mixed> = {
-      next(): IteratorResult<mixed, void> {
-        return unwrapThenable(newChildren.next());
-      },
-    } as any;
-
-    return reconcileChildrenArray(
-      returnFiber,
-      currentFirstChild,
-      readChildrenOfIterator(iterator),
-      lanes,
-    );
-  }
-
-  function reconcileSingleTextNode(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-    textContent: string,
-    lanes: Lanes,
-  ): Fiber {
-    // There's no need to check for keys on text nodes since we don't have a
-    // way to define them.
-    if (currentFirstChild !== null && currentFirstChild.tag === HostText) {
-      // We already have an existing node so let's just update it and delete
-      // the rest.
-      deleteRemainingChildren(returnFiber, currentFirstChild.sibling);
-      const existing = useFiber(currentFirstChild, textContent);
-      existing.return = returnFiber;
-      return existing;
-    }
-    // The existing first child is not a text node so we need to create one
-    // and delete the existing ones.
-    deleteRemainingChildren(returnFiber, currentFirstChild);
-    const created = createFiberFromText(textContent, returnFiber.mode, lanes);
-    created.return = returnFiber;
-    if (__DEV__) {
-      // We treat the parent as the owner for stack purposes.
-      created._debugOwner = returnFiber;
-      created._debugTask = returnFiber._debugTask;
-      created._debugInfo = currentDebugInfo;
-    }
-    return created;
-  }
-
-  function reconcileSingleElement(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-    element: ReactElement,
-    lanes: Lanes,
-  ): Fiber {
-    const key = element.key;
-    let child = currentFirstChild;
-    while (child !== null) {
-      // TODO: If key === null and child.key === null, then this only applies to
-      // the first item in the list.
-      if (
-        child.key === key ||
-        (enableOptimisticKey && canHaveKey(child, key))
-      ) {
-        const elementType = element.type;
-        if (elementType === REACT_FRAGMENT_TYPE) {
-          if (child.tag === Fragment) {
-            deleteRemainingChildren(returnFiber, child.sibling);
-            const existing = useFiber(child, element.props.children);
-            if (enableOptimisticKey) {
-              // If the old key was optimistic we need to now save the real one.
-              existing.key = key;
-            }
-            coerceRef(existing, element);
-            existing.return = returnFiber;
-            if (__DEV__) {
-              existing._debugOwner = element._owner;
-              existing._debugInfo = currentDebugInfo;
-            }
-            validateFragmentProps(element, existing, returnFiber);
-            return existing;
-          }
-        } else {
-          if (isSameType(child, element)) {
-            deleteRemainingChildren(returnFiber, child.sibling);
-            const existing = useFiber(child, element.props);
-            if (enableOptimisticKey) {
-              // If the old key was optimistic we need to now save the real one.
-              existing.key = key;
-            }
-            coerceRef(existing, element);
-            existing.return = returnFiber;
-            if (__DEV__) {
-              existing._debugOwner = element._owner;
-              existing._debugInfo = currentDebugInfo;
-            }
-            return existing;
-          }
-        }
-        // Didn't match.
-        deleteRemainingChildren(returnFiber, child);
-        break;
-      } else {
-        deleteChild(returnFiber, child);
-      }
-      child = child.sibling;
-    }
-
-    if (element.type === REACT_FRAGMENT_TYPE) {
-      const created = createFiberFromFragment(
-        element.props.children,
-        returnFiber.mode,
-        lanes,
-        element.key,
-      );
-      coerceRef(created, element);
-      created.return = returnFiber;
-      if (__DEV__) {
-        // We treat the parent as the owner for stack purposes.
-        created._debugOwner = returnFiber;
-        created._debugTask = returnFiber._debugTask;
-        created._debugInfo = currentDebugInfo;
-      }
-      validateFragmentProps(element, created, returnFiber);
-      return created;
-    } else {
-      const created = createOrTakeFiber(element, returnFiber.mode, lanes);
-      coerceRef(created, element);
-      created.return = returnFiber;
-      if (__DEV__) {
-        created._debugInfo = currentDebugInfo;
-      }
-      return created;
-    }
-  }
-
-  /** @noinline */
-  function reconcileSinglePortal(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-    portal: ReactPortal,
-    lanes: Lanes,
-  ): Fiber {
-    const key = portal.key;
-    let child = currentFirstChild;
-    while (child !== null) {
-      // TODO: If key === null and child.key === null, then this only applies to
-      // the first item in the list.
-      if (
-        child.key === key ||
-        (enableOptimisticKey && canHaveKey(child, key))
-      ) {
-        if (
-          child.tag === HostPortal &&
-          child.stateNode.containerInfo === portal.containerInfo &&
-          child.stateNode.implementation === portal.implementation
-        ) {
-          deleteRemainingChildren(returnFiber, child.sibling);
-          const existing = useFiber(child, portal.children);
-          if (enableOptimisticKey) {
-            // If the old key was optimistic we need to now save the real one.
-            existing.key = key;
-          }
-          existing.return = returnFiber;
-          return existing;
-        } else {
-          deleteRemainingChildren(returnFiber, child);
-          break;
-        }
-      } else {
-        deleteChild(returnFiber, child);
-      }
-      child = child.sibling;
-    }
-
-    const created = createFiberFromPortal(portal, returnFiber.mode, lanes);
-    created.return = returnFiber;
-    return created;
-  }
-
-  // This API will tag the children with the side-effect of the reconciliation
-  // itself. They will be added to the side-effect list as we pass through the
-  // children and the parent.
-  function reconcileChildFibersImpl(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-    newChild: any,
-    lanes: Lanes,
-  ): Fiber | null {
-    // This function is only recursive for Usables/Lazy and not nested arrays.
-    // That's so that using a Lazy wrapper is unobservable to the Fragment
-    // convention.
-    // If the top level item is an array, we treat it as a set of children,
-    // not as a fragment. Nested arrays on the other hand will be treated as
-    // fragment nodes. Recursion happens at the normal flow.
-
-    // Handle top level unkeyed fragments without refs
-    // as if they were arrays. This leads to an ambiguity between <>{[...]}</> and <>...</>.
-    // We treat the ambiguous cases above the same.
-    // We don't use recursion here because a fragment inside a fragment
-    // is no longer considered "top level" for these purposes.
-    const isUnkeyedUnrefedTopLevelFragment =
-      typeof newChild === 'object' &&
-      newChild !== null &&
-      newChild.type === REACT_FRAGMENT_TYPE &&
-      newChild.key === null &&
-      newChild.props.ref === undefined;
-
-    if (isUnkeyedUnrefedTopLevelFragment) {
-      validateFragmentProps(newChild, null, returnFiber);
-      newChild = newChild.props.children;
-    }
-
-    // Handle object types
-    if (typeof newChild === 'object' && newChild !== null) {
-      switch (newChild.$$typeof) {
-        case REACT_ELEMENT_TYPE: {
-          const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-          const firstChild = placeSingleChild(
-            reconcileSingleElement(
-              returnFiber,
-              currentFirstChild,
-              newChild,
-              lanes,
-            ),
-          );
-          currentDebugInfo = prevDebugInfo;
-          return firstChild;
-        }
-        case REACT_PORTAL_TYPE:
-          return placeSingleChild(
-            reconcileSinglePortal(
-              returnFiber,
-              currentFirstChild,
-              newChild,
-              lanes,
-            ),
-          );
-        case REACT_LAZY_TYPE: {
-          const prevDebugInfo = pushDebugInfo(newChild._debugInfo);
-          const result = resolveLazy(newChild as any);
-          const firstChild = reconcileChildFibersImpl(
-            returnFiber,
-            currentFirstChild,
-            result,
-            lanes,
-          );
-          currentDebugInfo = prevDebugInfo;
-          return firstChild;
-        }
-      }
-
-      if (isArray(newChild)) {
-        // We created a Fragment for this child with the debug info.
-        // No need to push again.
-        const firstChild = reconcileChildrenArray(
-          returnFiber,
-          currentFirstChild,
-          newChild,
-          lanes,
-        );
-        return firstChild;
-      }
-
-      if (getIteratorFn(newChild)) {
-        // We created a Fragment for this child with the debug info.
-        // No need to push again.
-        const firstChild = reconcileChildrenIteratable(
-          returnFiber,
-          currentFirstChild,
-          newChild,
-          lanes,
-        );
-        return firstChild;
-      }
-
-      if (
-        enableAsyncIterableChildren &&
-        typeof newChild[ASYNC_ITERATOR] === 'function'
-      ) {
-        // We created a Fragment for this child with the debug info.
-        // No need to push again.
-        const firstChild = reconcileChildrenAsyncIteratable(
-          returnFiber,
-          currentFirstChild,
-          newChild,
-          lanes,
-        );
-        return firstChild;
-      }
-
+    if ($$typeof === REACT_LAZY_TYPE) {
+      pushDebugInfo(child._debugInfo);
+      child = resolveLazy(child as any);
+    } else if (typeof child.then === 'function') {
       // Usables are a valid React node type. When React encounters a Usable in
       // a child position, it unwraps it using the same algorithm as `use`. For
       // example, for promises, React will throw an exception to unwind the
       // stack, then replay the component once the promise resolves.
-      //
-      // A difference from `use` is that React will keep unwrapping the value
-      // until it reaches a non-Usable type.
-      //
-      // e.g. Usable<Usable<Usable<T>>> should resolve to T
       //
       // The structure is a bit unfortunate. Ideally, we shouldn't need to
       // replay the entire begin phase of the parent fiber in order to reconcile
@@ -1877,131 +707,548 @@ function createChildReconciler(
       // because reconcilation happens deep within the begin phase, and
       // depending on the type of work, not always at the end. We should
       // consider as an future improvement.
-      if (typeof newChild.then === 'function') {
-        const thenable: Thenable<any> = newChild as any;
-        const prevDebugInfo = pushDebugInfo((thenable as any)._debugInfo);
-        const firstChild = reconcileChildFibersImpl(
-          returnFiber,
-          currentFirstChild,
-          unwrapThenable(thenable),
-          lanes,
-        );
-        currentDebugInfo = prevDebugInfo;
-        return firstChild;
-      }
-
-      // $FlowFixMe[invalid-compare]
-      if (newChild.$$typeof === REACT_CONTEXT_TYPE) {
-        const context: ReactContext<mixed> = newChild as any;
-        return reconcileChildFibersImpl(
-          returnFiber,
-          currentFirstChild,
-          readContextDuringReconciliation(returnFiber, context),
-          lanes,
-        );
-      }
-
-      throwOnInvalidObjectType(returnFiber, newChild);
+      pushDebugInfo(child._debugInfo);
+      child = unwrapThenable(child as Thenable<any>);
+    } else if ($$typeof === REACT_CONTEXT_TYPE) {
+      child = readContextDuringReconciliation(returnFiber, child);
+    } else {
+      throwOnInvalidObjectType(returnFiber, child);
     }
+  }
+  if (__DEV__) {
+    if (typeof child === 'function') {
+      warnOnFunctionType(returnFiber, child);
+    }
+    if (typeof child === 'symbol') {
+      warnOnSymbolType(returnFiber, child);
+    }
+  }
+  if (
+    (typeof child === 'string' && child !== '') ||
+    typeof child === 'number' ||
+    typeof child === 'bigint'
+  ) {
+    // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
+    return '' + child;
+  }
+  return null;
+}
 
+// Makes a fiber for a child, which resolveChild returned. If there's one in the same place, or
+// with the same key, it continues with that if it's of the same kind.
+function updateChild(
+  returnFiber: Fiber,
+  current: Fiber | null,
+  child: any,
+  lanes: Lanes,
+): Fiber {
+  let work;
+  if (typeof child === 'string') {
+    if (current !== null && current.tag === HostText) {
+      work = useFiber(current, child);
+    } else {
+      work = createFiberFromText(child, returnFiber.mode, lanes);
+      if (__DEV__) {
+        // We treat the parent as the owner for stack purposes.
+        work._debugOwner = returnFiber;
+        work._debugTask = returnFiber._debugTask;
+      }
+    }
+  } else if (child.$$typeof === REACT_ELEMENT_TYPE) {
+    pushDebugInfo(child._debugInfo);
     if (
-      (typeof newChild === 'string' && newChild !== '') ||
-      typeof newChild === 'number' ||
-      typeof newChild === 'bigint'
+      current !== null &&
+      (child.type === REACT_FRAGMENT_TYPE
+        ? current.tag === Fragment
+        : isSameType(current, child))
     ) {
-      return placeSingleChild(
-        reconcileSingleTextNode(
-          returnFiber,
-          currentFirstChild,
-          // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
-          '' + newChild,
-          lanes,
-        ),
+      const {props} = child;
+      work = useFiber(
+        current,
+        current.tag === Fragment ? props.children : props,
+      );
+      if (enableOptimisticKey) {
+        // If the old key was optimistic we need to now save the real one.
+        work.key = child.key;
+      }
+      if (__DEV__) {
+        work._debugOwner = child._owner;
+      }
+    } else {
+      work = createOrTakeFiber(child, returnFiber.mode, lanes);
+    }
+    coerceRef(work, child);
+  } else if (child.$$typeof === REACT_PORTAL_TYPE) {
+    if (
+      current !== null &&
+      current.tag === HostPortal &&
+      current.stateNode.containerInfo === child.containerInfo &&
+      current.stateNode.implementation === child.implementation
+    ) {
+      work = useFiber(current, child.children);
+      if (enableOptimisticKey) {
+        // If the old key was optimistic we need to now save the real one.
+        work.key = child.key;
+      }
+    } else {
+      work = createFiberFromPortal(child, returnFiber.mode, lanes);
+    }
+  } else {
+    pushDebugInfo(child._debugInfo);
+    if (current !== null && current.tag === Fragment) {
+      work = useFiber(current, child);
+    } else {
+      work = createFiberFromFragment(child, returnFiber.mode, lanes, null);
+      if (__DEV__) {
+        // We treat the parent as the owner for stack purposes.
+        work._debugOwner = returnFiber;
+        work._debugTask = returnFiber._debugTask;
+      }
+    }
+  }
+  work.return = returnFiber;
+  if (__DEV__) {
+    work._debugInfo = currentDebugInfo;
+  }
+  return work;
+}
+
+/**
+ * Warns if there is a duplicate or missing key
+ */
+function warnOnInvalidKey(
+  returnFiber: Fiber,
+  workInProgress: Fiber,
+  child: mixed,
+  knownKeys: Set<string> | null,
+): Set<string> | null {
+  if (__DEV__) {
+    if (typeof child !== 'object' || child === null) {
+      return knownKeys;
+    }
+    switch (child.$$typeof) {
+      case REACT_ELEMENT_TYPE:
+      case REACT_PORTAL_TYPE:
+        warnForMissingKey(returnFiber, workInProgress, child);
+        const key = child.key;
+        if (typeof key !== 'string') {
+          break;
+        }
+        if (knownKeys === null) {
+          knownKeys = new Set();
+          knownKeys.add(key);
+          break;
+        }
+        if (!knownKeys.has(key)) {
+          knownKeys.add(key);
+          break;
+        }
+        runWithFiberInDEV(workInProgress, () => {
+          console.error(
+            'Encountered two children with the same key, `%s`. ' +
+              'Keys should be unique so that components maintain their identity ' +
+              'across updates. Non-unique keys may cause children to be ' +
+              'duplicated and/or omitted — the behavior is unsupported and ' +
+              'could change in a future version.',
+            key,
+          );
+        });
+        break;
+      case REACT_LAZY_TYPE: {
+        const resolvedChild = resolveLazy(child as any);
+        warnOnInvalidKey(returnFiber, workInProgress, resolvedChild, knownKeys);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return knownKeys;
+}
+
+function reconcileChildrenArray(
+  returnFiber: Fiber,
+  currentFirstChild: Fiber | null,
+  newChildren: Array<any>,
+  lanes: Lanes,
+): Fiber | null {
+  let knownKeys: Set<string> | null = null;
+
+  let resultingFirstChild: Fiber | null = null;
+  let previousNewFiber: Fiber | null = null;
+
+  // The first one that no new child was compared with.
+  let oldFiber = currentFirstChild;
+  // From the first one on that isn't in its place, all that are left.
+  let existingChildren = null;
+  let lastPlacedIndex = 0;
+  for (let newIdx = 0; newIdx < newChildren.length; newIdx++) {
+    const prevDebugInfo = currentDebugInfo;
+    const child = resolveChild(returnFiber, newChildren[newIdx], false);
+    if (child === null) {
+      currentDebugInfo = prevDebugInfo;
+      continue;
+    }
+    let current: Fiber | null = null;
+    const isMounting = oldFiber === null;
+    if (oldFiber !== null) {
+      // Texts and arrays have no key.
+      const isElement =
+        typeof child === 'object' &&
+        (child.$$typeof === REACT_ELEMENT_TYPE ||
+          child.$$typeof === REACT_PORTAL_TYPE);
+      const key = isElement ? child.key : null;
+      if (existingChildren === null) {
+        // An optimistic key could be the same as any key. But if another one has that,
+        // it's that one.
+        if (oldFiber.index === newIdx && oldFiber.key === key) {
+          current = oldFiber;
+          oldFiber = oldFiber.sibling;
+        } else if (key !== null || oldFiber.index <= newIdx) {
+          existingChildren = mapRemainingChildren(oldFiber);
+        }
+        // Otherwise, there was nothing in this place before, so it's a new one.
+      }
+      if (existingChildren !== null) {
+        current =
+          existingChildren.get(key === null ? newIdx : key) ||
+          (enableOptimisticKey &&
+            isElement &&
+            // If the existing child was an optimistic key, we may still match on the index.
+            existingChildren.get(-newIdx - 1)) ||
+          null;
+      }
+    }
+    const newFiber = updateChild(returnFiber, current, child, lanes);
+    currentDebugInfo = prevDebugInfo;
+    if (__DEV__) {
+      // A new list could have many of them, and each one would warn.
+      if (!isMounting && child.type === REACT_FRAGMENT_TYPE) {
+        validateFragmentProps(child, newFiber, returnFiber);
+      }
+      knownKeys = warnOnInvalidKey(
+        returnFiber,
+        newFiber,
+        newChildren[newIdx],
+        knownKeys,
       );
     }
-
-    if (__DEV__) {
-      if (typeof newChild === 'function') {
-        warnOnFunctionType(returnFiber, newChild);
-      }
-      if (typeof newChild === 'symbol') {
-        warnOnSymbolType(returnFiber, newChild);
+    if (current !== null) {
+      if (newFiber.alternate === null) {
+        if (existingChildren === null) {
+          deleteChild(returnFiber, current);
+        }
+      } else if (existingChildren !== null) {
+        // What's left in the end is deleted.
+        existingChildren.delete(
+          enableOptimisticKey && current.key === REACT_OPTIMISTIC_KEY
+            ? -newIdx - 1
+            : current.key === null
+              ? newIdx
+              : current.key,
+        );
       }
     }
+    lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
+    if (previousNewFiber === null) {
+      resultingFirstChild = newFiber;
+    } else {
+      previousNewFiber.sibling = newFiber;
+    }
+    previousNewFiber = newFiber;
+  }
 
-    // Remaining cases are all treated as empty.
+  if (existingChildren !== null) {
+    existingChildren.forEach(child => deleteChild(returnFiber, child));
+  } else {
+    deleteRemainingChildren(returnFiber, oldFiber);
+  }
+  if (getIsHydrating()) {
+    pushTreeFork(returnFiber, newChildren.length);
+  }
+  return resultingFirstChild;
+}
+
+/** @noinline */
+function reconcileChildrenIteratable(
+  returnFiber: Fiber,
+  currentFirstChild: Fiber | null,
+  newChildrenIterable: Iterable<mixed>,
+  lanes: Lanes,
+): Fiber | null {
+  const iteratorFn = getIteratorFn(newChildrenIterable);
+
+  if (typeof iteratorFn !== 'function') {
+    throw new Error(
+      'An object is not an iterable. This error is likely caused by a bug in ' +
+        'React. Please file an issue.',
+    );
+  }
+
+  const itemsOfIterator = childrenOfIterators.get(newChildrenIterable);
+  if (itemsOfIterator !== undefined) {
+    return reconcileChildrenArray(
+      returnFiber,
+      currentFirstChild,
+      itemsOfIterator,
+      lanes,
+    );
+  }
+
+  const newChildren = iteratorFn.call(newChildrenIterable);
+
+  if (__DEV__) {
+    if (newChildren === newChildrenIterable) {
+      // We don't support rendering Generators as props because it's a mutation.
+      // See https://github.com/react/react/issues/12995
+      // We do support generators if they were created by a GeneratorFunction component
+      // as its direct child since we can recreate those by rerendering the component
+      // as needed.
+      const isGeneratorComponent =
+        returnFiber.tag === FunctionComponent &&
+        // $FlowFixMe[method-unbinding]
+        Object.prototype.toString.call(returnFiber.type) ===
+          '[object GeneratorFunction]' &&
+        // $FlowFixMe[method-unbinding]
+        Object.prototype.toString.call(newChildren) === '[object Generator]';
+      if (!isGeneratorComponent) {
+        if (!didWarnAboutGenerators) {
+          console.error(
+            'Using Iterators as children is unsupported and will likely yield ' +
+              'unexpected results because enumerating a generator mutates it. ' +
+              'You may convert it to an array with `Array.from()` or the ' +
+              '`[...spread]` operator before rendering. You can also use an ' +
+              'Iterable that can iterate multiple times over the same items.',
+          );
+        }
+        didWarnAboutGenerators = true;
+      }
+    } else if ((newChildrenIterable as any).entries === iteratorFn) {
+      // Warn about using Maps as children
+      if (!didWarnAboutMaps) {
+        console.error(
+          'Using Maps as children is not supported. ' +
+            'Use an array of keyed ReactElements instead.',
+        );
+        didWarnAboutMaps = true;
+      }
+    }
+  }
+
+  const items = readChildrenOfIterator(newChildren);
+  if (newChildren === newChildrenIterable) {
+    childrenOfIterators.set(newChildrenIterable, items);
+  }
+  return reconcileChildrenArray(returnFiber, currentFirstChild, items, lanes);
+}
+
+function reconcileChildrenAsyncIteratable(
+  returnFiber: Fiber,
+  currentFirstChild: Fiber | null,
+  newChildrenIterable: AsyncIterable<mixed>,
+  lanes: Lanes,
+): Fiber | null {
+  const newChildren = newChildrenIterable[ASYNC_ITERATOR]();
+
+  if (__DEV__) {
+    if (newChildren === newChildrenIterable) {
+      // We don't support rendering AsyncGenerators as props because it's a mutation.
+      // We do support generators if they were created by a AsyncGeneratorFunction component
+      // as its direct child since we can recreate those by rerendering the component
+      // as needed.
+      const isGeneratorComponent =
+        returnFiber.tag === FunctionComponent &&
+        // $FlowFixMe[method-unbinding]
+        Object.prototype.toString.call(returnFiber.type) ===
+          '[object AsyncGeneratorFunction]' &&
+        // $FlowFixMe[method-unbinding]
+        Object.prototype.toString.call(newChildren) ===
+          '[object AsyncGenerator]';
+      if (!isGeneratorComponent) {
+        if (!didWarnAboutGenerators) {
+          console.error(
+            'Using AsyncIterators as children is unsupported and will likely yield ' +
+              'unexpected results because enumerating a generator mutates it. ' +
+              'You can use an AsyncIterable that can iterate multiple times over ' +
+              'the same items.',
+          );
+        }
+        didWarnAboutGenerators = true;
+      }
+    }
+  }
+
+  if (newChildren == null) {
+    throw new Error('An iterable object provided no iterator.');
+  }
+
+  // To save bytes, we reuse the logic by creating a synchronous Iterable and
+  // reusing that code path.
+  const iterator: Iterator<mixed> = {
+    next(): IteratorResult<mixed, void> {
+      return unwrapThenable(newChildren.next());
+    },
+  } as any;
+
+  return reconcileChildrenArray(
+    returnFiber,
+    currentFirstChild,
+    readChildrenOfIterator(iterator),
+    lanes,
+  );
+}
+
+// This API will tag the children with the side-effect of the reconciliation
+// itself. They will be added to the side-effect list as we pass through the
+// children and the parent.
+function reconcileChildFibersImpl(
+  returnFiber: Fiber,
+  currentFirstChild: Fiber | null,
+  newChild: any,
+  lanes: Lanes,
+): Fiber | null {
+  const child = resolveChild(returnFiber, newChild, true);
+  if (child === null) {
     return deleteRemainingChildren(returnFiber, currentFirstChild);
   }
 
-  function reconcileChildFibers(
-    returnFiber: Fiber,
-    currentFirstChild: Fiber | null,
-    newChild: any,
-    lanes: Lanes,
-  ): Fiber | null {
-    const prevDebugInfo = currentDebugInfo;
-    currentDebugInfo = null;
-    try {
-      // This indirection only exists so we can reset `thenableState` at the end.
-      // It should get inlined by Closure.
-      thenableIndexCounter = 0;
-      const firstChildFiber = reconcileChildFibersImpl(
-        returnFiber,
-        currentFirstChild,
-        newChild,
-        lanes,
-      );
-      thenableState = null;
-      // Don't bother to reset `thenableIndexCounter` to 0 because it always gets
-      // set at the beginning.
-      return reuseMountedChildren(returnFiber, firstChildFiber);
-    } catch (x) {
-      if (x === SuspenseException || x === SuspenseActionException) {
-        // Suspense exceptions need to read the current suspended state before
-        // yielding and replay it using the same sequence so this trick doesn't
-        // work here.
-        throw x;
-      }
-      // Something errored during reconciliation but it's conceptually a child that
-      // errored and not the current component itself so we create a virtual child
-      // that throws in its begin phase. That way the current component can handle
-      // the error or suspending if needed.
-      const throwFiber = createFiberFromThrow(x, returnFiber.mode, lanes);
-      throwFiber.return = returnFiber;
-      if (__DEV__) {
-        const debugInfo = (throwFiber._debugInfo = currentDebugInfo);
-        // Conceptually the error's owner should ideally be captured when the
-        // Error constructor is called but we don't override them to capture our
-        // `owner`. So instead, we use the nearest parent as the owner/task of the
-        // error. This is usually the same thing when it's thrown from the same
-        // async component but not if you await a promise started from a different
-        // component/task.
-        // In newer Chrome, Error constructor does capture the Task which is what
-        // is logged by reportError. In that case this debugTask isn't used.
-        throwFiber._debugOwner = returnFiber._debugOwner;
-        throwFiber._debugTask = returnFiber._debugTask;
-        if (debugInfo != null) {
-          for (let i = debugInfo.length - 1; i >= 0; i--) {
-            if (typeof debugInfo[i].stack === 'string') {
-              throwFiber._debugOwner = debugInfo[i] as any;
-              throwFiber._debugTask = debugInfo[i].debugTask;
-              break;
-            }
+  // Without a key, only the first child can be the same as an only one.
+  let current = currentFirstChild;
+  if (typeof child === 'object') {
+    // If the top level item is an array, we treat it as a set of children,
+    // not as a fragment. Nested arrays on the other hand will be treated as
+    // fragment nodes.
+    if (
+      child.$$typeof !== REACT_ELEMENT_TYPE &&
+      child.$$typeof !== REACT_PORTAL_TYPE
+    ) {
+      return (
+        isArray(child)
+          ? reconcileChildrenArray
+          : getIteratorFn(child)
+            ? reconcileChildrenIteratable
+            : reconcileChildrenAsyncIteratable
+      )(returnFiber, current, child, lanes);
+    }
+    const {key} = child;
+    while (
+      current !== null &&
+      current.key !== key &&
+      !(enableOptimisticKey && canHaveKey(current, key))
+    ) {
+      deleteChild(returnFiber, current);
+      current = current.sibling;
+    }
+  }
+  const newFiber = updateChild(returnFiber, current, child, lanes);
+  if (__DEV__ && child.type === REACT_FRAGMENT_TYPE) {
+    validateFragmentProps(child, newFiber, returnFiber);
+  }
+  if (shouldTrackSideEffects) {
+    if (newFiber.alternate === null) {
+      newFiber.flags |= Placement | PlacementDEV;
+    } else if (current !== null) {
+      current = current.sibling;
+    }
+    deleteRemainingChildren(returnFiber, current);
+  }
+  return newFiber;
+}
+
+function createChildFibers(
+  returnFiber: Fiber,
+  currentFirstChild: Fiber | null,
+  newChild: any,
+  lanes: Lanes,
+  trackSideEffects: boolean,
+): Fiber | null {
+  shouldTrackSideEffects = trackSideEffects;
+  const prevDebugInfo = currentDebugInfo;
+  currentDebugInfo = null;
+  try {
+    // This indirection only exists so we can reset `thenableState` at the end.
+    // It should get inlined by Closure.
+    thenableIndexCounter = 0;
+    const firstChildFiber = reconcileChildFibersImpl(
+      returnFiber,
+      currentFirstChild,
+      newChild,
+      lanes,
+    );
+    thenableState = null;
+    // Don't bother to reset `thenableIndexCounter` to 0 because it always gets
+    // set at the beginning.
+    return reuseMountedChildren(returnFiber, firstChildFiber);
+  } catch (x) {
+    if (x === SuspenseException || x === SuspenseActionException) {
+      // Suspense exceptions need to read the current suspended state before
+      // yielding and replay it using the same sequence so this trick doesn't
+      // work here.
+      throw x;
+    }
+    // Something errored during reconciliation but it's conceptually a child that
+    // errored and not the current component itself so we create a virtual child
+    // that throws in its begin phase. That way the current component can handle
+    // the error or suspending if needed.
+    const throwFiber = createFiberFromThrow(x, returnFiber.mode, lanes);
+    throwFiber.return = returnFiber;
+    if (__DEV__) {
+      const debugInfo = (throwFiber._debugInfo = currentDebugInfo);
+      // Conceptually the error's owner should ideally be captured when the
+      // Error constructor is called but we don't override them to capture our
+      // `owner`. So instead, we use the nearest parent as the owner/task of the
+      // error. This is usually the same thing when it's thrown from the same
+      // async component but not if you await a promise started from a different
+      // component/task.
+      // In newer Chrome, Error constructor does capture the Task which is what
+      // is logged by reportError. In that case this debugTask isn't used.
+      throwFiber._debugOwner = returnFiber._debugOwner;
+      throwFiber._debugTask = returnFiber._debugTask;
+      if (debugInfo != null) {
+        for (let i = debugInfo.length - 1; i >= 0; i--) {
+          if (typeof debugInfo[i].stack === 'string') {
+            throwFiber._debugOwner = debugInfo[i] as any;
+            throwFiber._debugTask = debugInfo[i].debugTask;
+            break;
           }
         }
       }
-      return throwFiber;
-    } finally {
-      currentDebugInfo = prevDebugInfo;
     }
+    return throwFiber;
+  } finally {
+    currentDebugInfo = prevDebugInfo;
   }
-
-  return reconcileChildFibers;
 }
 
-export const reconcileChildFibers: ChildReconciler =
-  createChildReconciler(true);
-export const mountChildFibers: ChildReconciler = createChildReconciler(false);
+export function reconcileChildFibers(
+  returnFiber: Fiber,
+  currentFirstChild: Fiber | null,
+  newChild: any,
+  lanes: Lanes,
+): Fiber | null {
+  return createChildFibers(
+    returnFiber,
+    currentFirstChild,
+    newChild,
+    lanes,
+    true,
+  );
+}
+
+export function mountChildFibers(
+  returnFiber: Fiber,
+  currentFirstChild: Fiber | null,
+  newChild: any,
+  lanes: Lanes,
+): Fiber | null {
+  return createChildFibers(
+    returnFiber,
+    currentFirstChild,
+    newChild,
+    lanes,
+    false,
+  );
+}
 
 export function resetChildReconcilerOnUnwind(): void {
   // On unwind, clear any pending thenables that were used.

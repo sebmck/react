@@ -41,15 +41,6 @@ import {
 // They can keep something of their own in `data`.
 export type DevToolsNode = {data: any, ...};
 
-// Only who has a reader can get the fiber of a node.
-const FIBER: any = Symbol('fiber');
-
-// Not a literal, because Babel makes a function call for each symbol in one.
-function NodeOfFiber(this: any, fiber: Fiber) {
-  this.data = undefined;
-  this[FIBER] = fiber;
-}
-
 // What a node is like after a commit. It's the same object for every node, so it's only
 // right until the callback that gets it returns.
 export type DevToolsNodeInfo = {
@@ -133,6 +124,34 @@ const Added = 1;
 
 const NoChildren: Array<DevToolsNode> = [];
 
+// How this version of React calls the fields that it reads here. Production builds have short
+// names for some, see scripts/rollup/shortFieldNames.json. Those that aren't in here have the
+// same name everywhere.
+export type DevToolsFieldNames = {
+  flags: string,
+  memoizedProps: string,
+  updateQueue: string,
+  memoCache: string,
+  index: string,
+  dependencies: string,
+  actualDuration: string,
+  suspenseThrottle: string,
+  pendingRevealThrottleCutoff: string,
+  ...
+};
+
+export const longFieldNames: DevToolsFieldNames = {
+  flags: 'flags',
+  memoizedProps: 'memoizedProps',
+  updateQueue: 'updateQueue',
+  memoCache: 'memoCache',
+  index: 'index',
+  dependencies: 'dependencies',
+  actualDuration: 'actualDuration',
+  suspenseThrottle: 'suspenseThrottle',
+  pendingRevealThrottleCutoff: 'pendingRevealThrottleCutoff',
+};
+
 export function createDevToolsReader(
   forEachDirectUpdate: (
     fiber: Fiber,
@@ -145,7 +164,29 @@ export function createDevToolsReader(
   ) => void,
   getFirstStandIn: (fiber: Fiber) => Fiber | null,
   nodes: DevToolsNodes,
+  fieldNames: DevToolsFieldNames,
 ): DevToolsReader {
+  const {
+    flags: flagsName,
+    memoizedProps: memoizedPropsName,
+    updateQueue: updateQueueName,
+    memoCache: memoCacheName,
+    index: indexName,
+    dependencies: dependenciesName,
+    actualDuration: actualDurationName,
+    suspenseThrottle: suspenseThrottleName,
+    pendingRevealThrottleCutoff: pendingRevealThrottleCutoffName,
+  } = fieldNames;
+
+  // Only who has a reader can get the fiber of a node.
+  const FIBER: any = Symbol('fiber');
+
+  // Not a literal, because Babel makes a function call for each symbol in one.
+  function NodeOfFiber(this: any, fiber: Fiber) {
+    this.data = undefined;
+    this[FIBER] = fiber;
+  }
+
   function getNode(fiber: Fiber): DevToolsNode {
     const permanent = getPermanentFiber(fiber);
     let node = nodes.get(permanent);
@@ -211,7 +252,7 @@ export function createDevToolsReader(
       tag === FunctionComponent ||
       tag === ForwardRef ||
       tag === SimpleMemoComponent;
-    const updateQueue: any = fiber.updateQueue;
+    const updateQueue: any = (fiber as any)[updateQueueName];
     info.node = node;
     info.children = children;
     info.didRender = didRender;
@@ -221,16 +262,18 @@ export function createDevToolsReader(
     info.type = fiber.type;
     info.elementType = fiber.elementType;
     info.key = fiber.key;
-    info.index = fiber.index;
+    info.index = (fiber as any)[indexName];
     info.ref = fiber.ref;
-    info.props = fiber.memoizedProps;
+    info.props = (fiber as any)[memoizedPropsName];
     info.state = fiber.memoizedState;
     // Function components can have a list of updates there.
     info.instance = isFunction || tag === HostRoot ? null : fiber.stateNode;
-    info.dependencies = fiber.dependencies;
+    info.dependencies = (fiber as any)[dependenciesName];
     info.memoCache =
-      isFunction && updateQueue !== null ? updateQueue.memoCache : null;
-    info.didCatch = (fiber.flags & DidCapture) !== 0;
+      isFunction && updateQueue !== null
+        ? (updateQueue as any)[memoCacheName]
+        : null;
+    info.didCatch = ((fiber as any)[flagsName] & DidCapture) !== 0;
     info.isStrict = (mode & (StrictLegacyMode | StrictEffectsMode)) !== NoMode;
     info.canSuspendForImages = (mode & SuspenseyImagesMode) !== NoMode;
     info.root = tag === HostRoot ? describeRoot(fiber.stateNode) : null;
@@ -250,8 +293,9 @@ export function createDevToolsReader(
   function describeRoot(root: FiberRoot): DevToolsRootInfo {
     const updaters = root.memoizedUpdaters;
     return {
-      suspenseThrottle: root.suspenseThrottle,
-      hasBoundaryThrottles: root.pendingRevealThrottleCutoff !== undefined,
+      suspenseThrottle: (root as any)[suspenseThrottleName],
+      hasBoundaryThrottles:
+        (root as any)[pendingRevealThrottleCutoffName] !== undefined,
       updaters: updaters ? Array.from(updaters, getNode) : null,
       type: (root as any)._debugRootType || null,
     };
@@ -272,7 +316,7 @@ export function createDevToolsReader(
       const fiber: Fiber = pending.pop() as any;
       const node: DevToolsNode = pendingNodes.pop() as any;
       let children: Array<DevToolsNode> = NoChildren;
-      let selfDuration: any = fiber.actualDuration;
+      let selfDuration: any = (fiber as any)[actualDurationName];
       let child =
         getFirstChildInFinishedTree(fiber) ||
         (withContent ? getFirstStandIn(fiber) : null);
@@ -287,7 +331,7 @@ export function createDevToolsReader(
         pending.push(child);
         pendingNodes.push(childNode);
         if (selfDuration !== undefined) {
-          selfDuration -= child.actualDuration as any;
+          selfDuration -= (child as any)[actualDurationName] as any;
         }
         child = getSiblingInFinishedTree(child, fiber);
       }
@@ -296,7 +340,7 @@ export function createDevToolsReader(
           node,
           fiber,
           children,
-          didRender && (fiber.flags & PerformedWork) !== 0,
+          didRender && ((fiber as any)[flagsName] & PerformedWork) !== 0,
           selfDuration,
         ),
       );
@@ -335,7 +379,10 @@ export function createDevToolsReader(
   // Whether a fiber may have other children than before. The ones without fibers come from
   // the props.
   function mayHaveOtherContent(fiber: Fiber, previousProps: any): boolean {
-    return fiber.child === null && fiber.memoizedProps !== previousProps;
+    return (
+      fiber.child === null &&
+      (fiber as any)[memoizedPropsName] !== previousProps
+    );
   }
 
   // Calls back with a fiber that was worked on, and with what's in its list of changes.
@@ -355,7 +402,7 @@ export function createDevToolsReader(
 
     let didOwnChildrenChange =
       !hasPartialChildren(fiber) && fiber.child !== permanent.child;
-    let selfDuration: any = fiber.actualDuration;
+    let selfDuration: any = (fiber as any)[actualDurationName];
     let child = fiber.child;
     while (child !== null) {
       if (!isKnown(getNode(child))) {
@@ -363,7 +410,7 @@ export function createDevToolsReader(
       }
       // The others are only next to something that was worked on.
       if (child.renderId === fiber.renderId) {
-        selfDuration -= child.actualDuration as any;
+        selfDuration -= (child as any)[actualDurationName] as any;
         if (child.alternate !== null) {
           pending.push(child);
         }
@@ -385,13 +432,13 @@ export function createDevToolsReader(
       if (change !== null) {
         addChangedParent(previousProps);
         if (change === Added) {
-          selfDuration -= updated.actualDuration as any;
+          selfDuration -= (updated as any)[actualDurationName] as any;
           readAll(updated, true, withContent, callback);
         }
         return;
       }
       if (work !== null) {
-        selfDuration -= work.actualDuration as any;
+        selfDuration -= (work as any)[actualDurationName] as any;
       }
       if (!isKnown(getNode(updated))) {
         addChangedParent(updated);
@@ -407,10 +454,10 @@ export function createDevToolsReader(
             : null,
           work !== null
             ? // It's the one that has the previous state now, but not other flags.
-              (work.flags & PerformedWork) !== 0
+              ((work as any)[flagsName] & PerformedWork) !== 0
             : // It's not in the list if its component didn't render.
               updated.tag === MemoComponent,
-          work !== null ? work.actualDuration : 0,
+          work !== null ? (work as any)[actualDurationName] : 0,
         ),
       );
     });
@@ -434,10 +481,11 @@ export function createDevToolsReader(
         getNode(fiber),
         fiber,
         didOwnChildrenChange ||
-          (withContent && mayHaveOtherContent(fiber, permanent.memoizedProps))
+          (withContent &&
+            mayHaveOtherContent(fiber, (permanent as any)[memoizedPropsName]))
           ? readChildren(fiber, isKnown, withContent, callback)
           : null,
-        (fiber.flags & PerformedWork) !== 0,
+        ((fiber as any)[flagsName] & PerformedWork) !== 0,
         selfDuration,
       ),
     );

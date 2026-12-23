@@ -28,6 +28,7 @@ import {
   DefaultLane,
   getNextLanes,
   includesSyncLane,
+  includesTransitionLane,
   markStarvedLanesAsExpired,
   claimNextTransitionUpdateLane,
   getLaneOfTask,
@@ -183,7 +184,7 @@ export function flushSyncWorkOnAllRoots() {
   flushSyncWorkAcrossRoots_impl(NoLanes);
 }
 
-function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
+function flushSyncWorkAcrossRoots_impl(lanesToForceSync: Lanes | Lane) {
   if (isFlushingWork) {
     // Prevent reentrancy.
     // TODO: Is this overly defensive? The callers must check the execution
@@ -198,6 +199,7 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
 
   // There may or may not be synchronous work scheduled. Let's check.
   let didPerformSomeWork;
+  let syncTransitionLanes = lanesToForceSync;
   isFlushingWork = true;
   do {
     didPerformSomeWork = false;
@@ -208,7 +210,15 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
         if (nextLanes !== NoLanes) {
           // This root has pending sync work. Flush it now.
           didPerformSomeWork = true;
-          performSyncWorkOnRoot(root, nextLanes, true);
+          const didFinish = performSyncWorkOnRoot(
+            root,
+            nextLanes,
+            includesTransitionLane(nextLanes & syncTransitionLanes),
+          );
+          if (!didFinish) {
+            // The same transitions wait in every root.
+            syncTransitionLanes = NoLanes;
+          }
         }
       } else {
         const workInProgressRoot = getWorkInProgressRoot();
@@ -664,20 +674,20 @@ function performSyncWorkOnRoot(
   root: FiberRoot,
   lanes: Lanes,
   areTransitionsEager: boolean,
-) {
+): boolean {
   // This is the entry point for synchronous tasks that don't go
   // through Scheduler.
   const didFlushPassiveEffects = flushPendingEffects();
   if (didFlushPassiveEffects) {
     // If passive effects were flushed, exit to the outer work loop in the root
     // scheduler, so we can recompute the priority.
-    return null;
+    return true;
   }
   if (enableProfilerTimer && enableProfilerNestedUpdatePhase) {
     syncNestedUpdateFlag();
   }
   const forceSync = true;
-  performWorkOnRoot(root, lanes, forceSync, areTransitionsEager);
+  return performWorkOnRoot(root, lanes, forceSync, areTransitionsEager);
 }
 
 const fakeActCallbackNode = {};
