@@ -1,13 +1,15 @@
-diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
-index 99136a153a..2ef4a7a2de 100644
---- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
-+++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
-@@ -4018,7 +4018,7 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
-       // the Incomplete flag because unwinding to the nearest boundary will
-       // happen synchronously.
-       returnFiber.flags |= Incomplete;
--      forgetFlagsOfChildren(returnFiber);
-+      returnFiber.subtreeFlags = NoFlags;
-       if (
-         returnFiber.tag !== SuspenseListComponent ||
-         (returnFiber.flags & ShouldCapture) === NoFlags
+diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
+index a91f70e454..0978a297a8 100644
+--- a/packages/react-reconciler/src/ReactFiberPausedRender.js
++++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
+@@ -2243,9 +2243,7 @@ export function getResumedWorkStatus(
+   );
+   // It may have completed before. What its children did then doesn't count if they begin
+   // again, only what's in the list. The rest is found out when it completes.
+-  workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
+-    ? StaticMask | Snapshot
+-    : NoFlags;
++  workInProgress.subtreeFlags = NoFlags;
+   while (child !== null) {
+     keptFibers.add(child);
+     if (lastRendered !== undefined && !renderedAt.has(child)) {

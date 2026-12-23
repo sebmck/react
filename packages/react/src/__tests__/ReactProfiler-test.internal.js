@@ -779,6 +779,58 @@ describe(`onRender`, () => {
       expect(outerCall[5]).toBe(87); // commit time
     });
 
+    it.each(['no boundary', 'a boundary around both'])(
+      'counts what rendered once if something next to it waits for data, with %s',
+      async boundary => {
+        const callback = jest.fn();
+        const createData = () => {
+          let resolve;
+          const promise = new Promise(r => (resolve = r));
+          return {promise, resolve};
+        };
+        const data = [createData(), createData()];
+        const Waits = ({isWaiting}) => {
+          Scheduler.unstable_advanceTime(1);
+          if (isWaiting) {
+            data.forEach(({promise}) => React.use(promise));
+          }
+          return null;
+        };
+        const root = ReactNoop.createRoot();
+        const renderApp = isWaiting => {
+          const content = (
+            <>
+              <div>
+                <AdvanceTime byAmount={5}>
+                  <AdvanceTime byAmount={isWaiting ? 11 : 10} />
+                </AdvanceTime>
+              </div>
+              <Waits isWaiting={isWaiting} />
+            </>
+          );
+          root.render(
+            <React.Profiler id="test" onRender={callback}>
+              {boundary === 'no boundary' ? (
+                content
+              ) : (
+                <React.Suspense fallback={null}>{content}</React.Suspense>
+              )}
+            </React.Profiler>,
+          );
+        };
+        await act(() => renderApp(false));
+        callback.mockClear();
+
+        await act(() => React.startTransition(() => renderApp(true)));
+        await act(() => data[0].resolve());
+        await act(() => data[1].resolve());
+        expect(callback).toHaveBeenCalledTimes(1);
+        const [, , actualDuration, baseDuration] = callback.mock.calls[0];
+        expect(actualDuration).toBe(17);
+        expect(baseDuration).toBe(17);
+      },
+    );
+
     it('should report the expected times when a high-pri update replaces a mount in-progress', async () => {
       const callback = jest.fn();
 

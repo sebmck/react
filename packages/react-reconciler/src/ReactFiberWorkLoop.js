@@ -299,6 +299,8 @@ import {
 import {
   resetDuration,
   resetToOwnDuration,
+  rememberOwnDuration,
+  transferActualDuration,
   blockingClampTime,
   blockingUpdateTime,
   blockingUpdateTask,
@@ -470,7 +472,6 @@ import {
   Added,
   compareOnlyComponent,
   discardDirectUpdates,
-  forgetFlagsOfChildren,
   getFirstUpdate,
   releaseComparedFibers,
   takeOnlyUpdates,
@@ -4020,16 +4021,9 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
     if (enableProfilerTimer && (incompleteWork.mode & ProfileMode) !== NoMode) {
       // Record the render duration for the fiber that errored.
       stopProfilerTimerIfRunningAndRecordIncompleteDuration(incompleteWork);
-
+      rememberOwnDuration(incompleteWork);
       // Include the time spent working on failed children before continuing.
-      let actualDuration = incompleteWork.actualDuration;
-      let child = incompleteWork.child;
-      while (child !== null) {
-        // $FlowFixMe[unsafe-addition] addition with possible null/undefined value
-        actualDuration += child.actualDuration;
-        child = child.sibling;
-      }
-      incompleteWork.actualDuration = actualDuration;
+      transferActualDuration(incompleteWork);
     }
 
     // TODO: Once we stop prerendering siblings, instead of resetting the parent
@@ -4038,12 +4032,12 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
     markUnwound(incompleteWork, skipSiblings);
     const returnFiber = incompleteWork.return;
     if (returnFiber !== null) {
-      // Mark the parent fiber as incomplete and clear its subtree flags.
+      // Mark the parent fiber as incomplete. If it goes on after a pause, its subtree flags
+      // are reset then. The list that it may have is kept, and needs its own.
       // TODO: Once we stop prerendering siblings, we may be able to get rid of
       // the Incomplete flag because unwinding to the nearest boundary will
       // happen synchronously.
       returnFiber.flags |= Incomplete;
-      forgetFlagsOfChildren(returnFiber);
       if (
         returnFiber.tag !== SuspenseListComponent ||
         (returnFiber.flags & ShouldCapture) === NoFlags

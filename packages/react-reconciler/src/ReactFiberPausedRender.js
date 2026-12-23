@@ -40,12 +40,16 @@ import {
 import {
   Added,
   forEachDirectUpdate,
-  forgetFlagsOfChildren,
   hasDirectUpdates,
   takeOutdatedUpdates,
   Removed,
   Updated,
 } from './ReactFiberDirectUpdates';
+import {
+  getOwnDuration,
+  rememberOwnDuration,
+  resetDuration,
+} from './ReactProfilerTimer';
 import {isFallbackForced} from './ReactFiberSuspenseContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
 import {getIsHydrating} from './ReactFiberHydrationContext';
@@ -75,6 +79,8 @@ import {
   PlacementDEV,
   ScheduleRetry,
   ShouldCapture,
+  Snapshot,
+  StaticMask,
   StoreConsistency,
 } from './ReactFiberFlags';
 import {
@@ -202,7 +208,7 @@ type SuspenseBoundaryCheckpoint = {
   primaryChild: Fiber,
   flags: Flags,
   childLanes: Lanes,
-  actualDuration: number | void,
+  ownDuration: number | void,
 };
 
 export let lastChange: number = 0;
@@ -629,7 +635,7 @@ export function markCaptured(boundary: Fiber, canPause: boolean): void {
       primaryChild,
       flags: boundary.flags,
       childLanes: boundary.childLanes,
-      actualDuration: boundary.actualDuration,
+      ownDuration: getOwnDuration(boundary),
     });
   } else {
     getAttempt().boundariesToRestart.add(boundary);
@@ -688,7 +694,8 @@ export function pauseRender(
     fiber.subtreeFlags = NoFlags;
     fiber.childLanes = checkpoint.childLanes;
     if (enableProfilerTimer) {
-      fiber.actualDuration = checkpoint.actualDuration;
+      fiber.actualDuration = checkpoint.ownDuration;
+      rememberOwnDuration(fiber);
     }
     // These were set so that it would begin again and show the fallback.
     fiber.lanes = NoLanes;
@@ -1617,11 +1624,8 @@ function continueWithMounts(
   while (nodes.length > 0) {
     const node: Fiber = nodes.pop() as any;
     node.renderId = currentRenderId;
-    if (enableProfilerTimer) {
-      // This was reported when the fallback committed.
-      node.actualDuration = -0;
-      node.actualStartTime = -1.1;
-    }
+    // Its time was reported when the fallback committed.
+    resetDuration(node);
     if ((node.flags & StoreConsistency) !== NoFlags) {
       // The store can still change before this commits.
       current.didReadStore = true;
@@ -2237,8 +2241,11 @@ export function getResumedWorkStatus(
     // The lanes that this marked in the current tree may be gone.
     (DidPropagateContext | Incomplete | ShouldCapture)
   );
-  // It may have completed before.
-  forgetFlagsOfChildren(workInProgress);
+  // It may have completed before. What its children did then doesn't count if they begin
+  // again, only what's in the list. The rest is found out when it completes.
+  workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
+    ? StaticMask | Snapshot
+    : NoFlags;
   while (child !== null) {
     keptFibers.add(child);
     if (lastRendered !== undefined && !renderedAt.has(child)) {

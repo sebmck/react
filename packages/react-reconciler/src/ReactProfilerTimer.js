@@ -595,14 +595,18 @@ export function startProfilerTimer(fiber: Fiber): void {
   }
 }
 
-// How long a fiber itself took, without what completing it added for its children. If
-// it completes again after a pause, they are added again.
+// How long a fiber itself took, without what was added for its children when it completed, or
+// when one of them suspended. If it goes on after a pause, they are added again.
 const ownDurations: WeakMap<Fiber, number> = new WeakMap();
 
 export function rememberOwnDuration(fiber: Fiber): void {
   if (enableProfilerTimer) {
     ownDurations.set(fiber, fiber.actualDuration as any);
   }
+}
+
+export function getOwnDuration(fiber: Fiber): number | void {
+  return ownDurations.get(fiber);
 }
 
 export function resetToOwnDuration(fiber: Fiber): void {
@@ -615,7 +619,7 @@ export function resetToOwnDuration(fiber: Fiber): void {
   }
 }
 
-// What it rendered before the pause isn't used, so that time doesn't count.
+// What it rendered before the pause isn't used, or was reported already.
 export function resetDuration(fiber: Fiber): void {
   if (enableProfilerTimer) {
     fiber.actualDuration = -0;

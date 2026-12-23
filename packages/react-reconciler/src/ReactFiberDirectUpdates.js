@@ -2099,15 +2099,6 @@ export function discardDirectUpdates(workInProgress: Fiber): void {
   clearDirectUpdates(workInProgress);
 }
 
-// Called if the children begin again, or if one of them suspended or threw. What they did
-// doesn't count then, and is found out again when the parent completes. But nothing goes
-// through the list again if it's kept.
-export function forgetFlagsOfChildren(parent: Fiber): void {
-  parent.subtreeFlags &= hasDirectUpdates(parent)
-    ? StaticMask | Snapshot
-    : NoFlags;
-}
-
 export function clearDirectUpdates(workInProgress: Fiber): void {
   if (hasDirectUpdates(workInProgress)) {
     setFirstUpdate(workInProgress, null);

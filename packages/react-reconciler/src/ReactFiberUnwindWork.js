@@ -41,7 +41,10 @@ import {getRetryQueueOfBoundary} from './ReactFiberThrow';
 import {popHiddenContext} from './ReactFiberHiddenContext';
 import {resetHydrationState} from './ReactFiberHydrationContext';
 import {popProvider} from './ReactFiberNewContext';
-import {transferActualDuration} from './ReactProfilerTimer';
+import {
+  rememberOwnDuration,
+  transferActualDuration,
+} from './ReactProfilerTimer';
 import {popTreeContext} from './ReactFiberTreeContext';
 function transferRetryQueueToCapturingBoundary(unwoundBoundary: Fiber): void {
   // This boundary is being unwound without capturing, so it is not going to
@@ -126,6 +129,7 @@ function unwindWork(
     tag !== HostRoot &&
     (workInProgress.mode & ProfileMode) !== NoMode
   ) {
+    rememberOwnDuration(workInProgress);
     transferActualDuration(workInProgress);
   }
   return workInProgress;
