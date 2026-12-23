@@ -537,6 +537,50 @@ describe('ReactDOMActivity', () => {
     expect(fakeDocument.children.map(it => it.isHidden)).toEqual([false]);
   });
 
+  it('calls the callback of a class that was updated while it was hidden only once', async () => {
+    let instance;
+    const Effect = () => {
+      React.useLayoutEffect(() => {}, []);
+      return <b />;
+    };
+    class Counter extends React.Component {
+      state = {count: 0};
+      // This one always gets a fiber.
+      UNSAFE_componentWillUpdate() {}
+      render() {
+        instance = this;
+        return [
+          <i key="count">{this.state.count}</i>,
+          this.props.hasEffect ? <Effect key="effect" /> : null,
+        ];
+      }
+    }
+    const root = ReactDOMClient.createRoot(container);
+    const show = (mode, hasEffect) =>
+      act(() =>
+        ReactDOM.flushSync(() =>
+          root.render(
+            <Activity mode={mode}>
+              <Counter hasEffect={hasEffect} />
+            </Activity>,
+          ),
+        ),
+      );
+    await show('visible', false);
+    await show('hidden', false);
+    await act(() =>
+      instance.setState({count: 1}, () => Scheduler.log('callback')),
+    );
+    assertLog([]);
+    await show('visible', false);
+    assertLog(['callback']);
+    // What's added has an effect, so the commit looks at the class for that phase.
+    await show('visible', true);
+    await show('hidden', false);
+    await show('visible', true);
+    assertLog([]);
+  });
+
   // Trees without anything like this are skipped, so each kind has to say that it's there.
   it('finds everything that has effects deep inside of elements', async () => {
     class OnlyUnmount extends React.Component {

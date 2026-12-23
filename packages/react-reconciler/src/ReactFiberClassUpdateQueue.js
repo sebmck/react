@@ -381,6 +381,8 @@ export function deferHiddenCallbacks(updateQueue: ClassUpdateQueue<any>): void {
   // be fired until/unless the component is made visible again. Stash the
   // callback on the shared queue object so it can be fired later.
   const newHiddenCallbacks = updateQueue.callbacks;
+  // The next render can go on with the same queue, and they shouldn't be called again.
+  updateQueue.callbacks = null;
   if (newHiddenCallbacks !== null) {
     const existingHiddenCallbacks = updateQueue.queue.hiddenCallbacks;
     if (existingHiddenCallbacks === null) {
