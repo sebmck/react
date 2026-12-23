@@ -1044,6 +1044,11 @@ export function performWorkOnRoot(
     // even for regular pings.
     checkIfRootIsPrerendering(root, lanes);
 
+  // Not if it's only added below, after an error. An urgent update that doesn't work without
+  // the transition can't leave it out, or it would fail again right away, forever.
+  const isEagerTransition =
+    areTransitionsEager && includesTransitionLane(lanes);
+
   let exitStatus: RootExitStatus = shouldTimeSlice
     ? renderRoot(root, lanes, true, false)
     : renderRoot(root, lanes, false, true);
@@ -1201,7 +1206,7 @@ export function performWorkOnRoot(
       }
 
       if (
-        areTransitionsEager &&
+        isEagerTransition &&
         includesTransitionLane(lanes) &&
         (exitStatus === RootSuspendedWithDelay ||
           exitStatus === RootSuspendedAtTheShell)
