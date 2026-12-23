@@ -1913,8 +1913,12 @@ export function setCreatesInstancesLater(createsLater: boolean): void {
   createsInstancesLater = createsLater;
 }
 
-// Returns false if something in it isn't complete, or can't be created. The normal loop does
-// that again then, and reports the error, but doesn't have to render what's complete.
+// What an element threw when it was created below. The normal loop throws it again instead of
+// trying again. Otherwise nobody would hear of an error that only happens once.
+let creationErrors: WeakMap<Fiber, {error: mixed}> | null = null;
+
+// Returns false if something in it isn't complete, or can't be created. The normal loop goes
+// on with that then, but doesn't have to render what's complete.
 export function createInstancesOfAdded(
   fiber: Fiber,
   hostContext: HostContext,
@@ -1960,6 +1964,10 @@ export function createInstancesOfAdded(
       }
     } catch (error) {
       isComplete = false;
+      if (creationErrors === null) {
+        creationErrors = new WeakMap();
+      }
+      creationErrors.set(fiber, {error});
     }
   }
   if (!isComplete) {
@@ -1974,6 +1982,11 @@ function createOwnInstance(
   hostContext: HostContext,
   container: Container,
 ): void {
+  const failure =
+    creationErrors !== null ? creationErrors.get(fiber) : undefined;
+  if (failure !== undefined) {
+    throw failure.error;
+  }
   const {tag, type, memoizedProps} = fiber;
   if (tag === HostText) {
     markCloned(fiber);

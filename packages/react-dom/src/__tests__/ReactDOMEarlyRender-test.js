@@ -3304,6 +3304,59 @@ describe('ReactDOMEarlyRender', () => {
     other.remove();
   });
 
+  [1, 9].forEach(times => {
+    it(`reports the error of a custom element that throws ${times === 1 ? 'once' : 'each time'}`, async () => {
+      let calls = 0;
+      const name = 'throws-' + times;
+      customElements.define(
+        name,
+        class extends HTMLElement {
+          set data(value) {
+            if (calls++ < times) {
+              throw new Error('Oops');
+            }
+          }
+          get data() {
+            return null;
+          }
+        },
+      );
+      class Boundary extends React.Component {
+        state = {error: null};
+        static getDerivedStateFromError(error) {
+          return {error};
+        }
+        render() {
+          return this.state.error !== null ? 'failed' : this.props.children;
+        }
+      }
+      container = document.createElement('div');
+      root = ReactDOMClient.createRoot(container, {
+        onCaughtError: error => Scheduler.log('caught ' + error.message),
+        onRecoverableError: error =>
+          Scheduler.log('recovered from ' + error.cause.message),
+      });
+      const Tag = name;
+      await mount(
+        isOpen => (
+          <Boundary>
+            <main>
+              <p>{isOpen ? <Tag data={{}} /> : null}</p>
+            </main>
+          </Boundary>
+        ),
+        false,
+      );
+      await act(() => setApp(true));
+      // The same as when the whole page mounts.
+      expect(calls).toBe(2);
+      assertLog([times === 1 ? 'recovered from Oops' : 'caught Oops']);
+      expect(container.innerHTML).toBe(
+        times === 1 ? `<main><p><${name}></${name}></p></main>` : 'failed',
+      );
+    });
+  });
+
   it('does not render what is next to an element that cannot be created again', async () => {
     class Boundary extends React.Component {
       state = {error: null};
