@@ -520,6 +520,45 @@ describe('ReactResumingFallback', () => {
       expect(log).toEqual(['mount']);
     });
 
+    it('compares what is kept with the provider that was kept around it', async () => {
+      const Theme = React.createContext('outside');
+      const Themed = () => <b>{React.useContext(Theme)}</b>;
+      // Nothing in here has to render again, except for the theme.
+      const shared = (
+        <p>
+          <Themed />
+        </p>
+      );
+      const App = ({theme}) => (
+        <React.Suspense fallback="loading">
+          <Theme value={theme}>
+            <Data name="data" />
+            {shared}
+            <Data name="more" />
+          </Theme>
+        </React.Suspense>
+      );
+      const root = ReactNoop.createRoot();
+      const render = theme =>
+        act(() =>
+          ReactNoop.flushSync(() => root.render(<App theme={theme} />)),
+        );
+      await render('outside');
+      await render('dark');
+      await render('dark');
+      await act(() => resolvers.data());
+      await act(() => resolvers.more());
+      expect(root).toMatchRenderedOutput(
+        <>
+          <i>data</i>
+          <p>
+            <b>dark</b>
+          </p>
+          <i>more</i>
+        </>,
+      );
+    });
+
     // The first value is the same as outside of the provider, or another one.
     it.each([
       ['outside', 'urgent'],
