@@ -645,10 +645,8 @@ function setBuiltInProp(
     // other props.
     case ControlProp:
       if (isControlValue(tag, key)) {
-        // If one was removed, the control keeps what it has.
-        if (props.hasOwnProperty(key)) {
-          trackHostMutation();
-        }
+        // setChangedProps skips removed control values.
+        trackHostMutation();
         return;
       }
       if (key === 'defaultValue' || key === 'defaultChecked') {
@@ -1032,10 +1030,6 @@ function setChangedProps(
       (isCustom || nextProp != null || lastProp != null) &&
       hasOwnProperty.call(nextProps, propKey)
     ) {
-      if (isControlValue(tag, propKey)) {
-        trackHostMutation();
-        continue;
-      }
       // Existing React listeners read the latest handler from the props.
       if (
         typeof nextProp === 'function' &&
