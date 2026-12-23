@@ -451,7 +451,25 @@ Measured on [`d83f6d0`](https://github.com/sebmck/react/commit/d83f6d0fae) and [
 
 ## What the extra size buys
 
-An app that uses `hydrateRoot` is about 12 KB larger than with React today. We took out one part after the other and built it again, to see what each costs and what gets slower without it. "Work" is the number of instructions, not time. The parts share code, so they don't add up exactly.
+**Where it is.** This is a small app with `createRoot`, bundled with esbuild and gzipped, with release 3e6c119b69. Gzip makes everything smaller together, so each part gets its share by its length:
+
+| Part of React | React today | This branch | Difference | |
+| --- | --- | --- | --- | --- |
+| Updates without fibers | 1.0 KB | 9.0 KB | 🔴 +7.9 KB | Only what changed is compared and updated |
+| Scheduling and the render loop | 9.1 KB | 14.0 KB | 🔴 +4.8 KB | Also goes on after a pause, and has a short way for the update of one component |
+| Pausing renders | 0 | 3.9 KB | 🔴 +3.9 KB | An interrupted render goes on later instead of starting over |
+| Elements without fibers | 0 | 1.4 KB | 🔴 +1.4 KB | Plain elements need less memory |
+| One tree instead of two | 0.8 KB | 1.3 KB | 🔴 +0.4 KB | Each component has one permanent fiber |
+| Events, forms and properties | 19.6 KB | 19.3 KB | 🟢 -0.3 KB | With all the fixes for forms |
+| React, the scheduler and shared code | 2.8 KB | 1.7 KB | 🟢 -1.0 KB | Bundlers leave out more of what an app doesn't use |
+| Hooks and state | 6.4 KB | 4.4 KB | 🟢 -2.0 KB | One way for mounting and updating, instead of two |
+| Hydration | 2.5 KB | 0.1 KB | 🟢 -2.4 KB | Only apps that hydrate load it |
+| The rest of the core | 26.8 KB | 23.1 KB | 🟢 -3.7 KB | |
+| **All of it** | **69.1 KB** | **78.1 KB** | **🔴 +9.0 KB** | |
+
+**It didn't grow because of leftovers.** We left out one condition, branch, call or statement of the core at a time, 8,437 in all, and random apps looked for a difference. The largest one that nobody missed is 138 bytes, and it's there for speed. So React only gets clearly smaller if a feature goes.
+
+**What each part is worth.** An app that uses `hydrateRoot` is about 12 KB larger than with React today. We took out one part after the other and built it again, to see what each costs and what gets slower without it. "Work" is the number of instructions, not time. The parts share code, so they don't add up exactly.
 
 | Part | Size | Without it |
 | --- | --- | --- |
