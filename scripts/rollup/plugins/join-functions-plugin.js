@@ -252,7 +252,7 @@ class FunctionJoiner {
         case 'SwitchStatement':
         case 'ThrowStatement': {
           const {type} = parentPath.parent;
-          return type === 'BlockStatement' || type === 'IfStatement'
+          return /^(BlockStatement|IfStatement|SwitchCase)$/.test(type)
             ? {statement: parentPath, steps}
             : null;
         }
