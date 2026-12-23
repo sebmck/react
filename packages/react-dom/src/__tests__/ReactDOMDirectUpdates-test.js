@@ -16,6 +16,7 @@ let Scheduler;
 let act;
 let waitFor;
 let waitForAll;
+let waitForPaint;
 
 // Elements whose props or text change are updated without fibers. See
 // ReactFiberDirectUpdates.
@@ -31,7 +32,7 @@ describe('ReactDOMDirectUpdates', () => {
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     Scheduler = require('scheduler');
-    ({act, waitFor, waitForAll} = require('internal-test-utils'));
+    ({act, waitFor, waitForAll, waitForPaint} = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
     root = ReactDOMClient.createRoot(container);
@@ -3951,5 +3952,36 @@ describe('ReactDOMDirectUpdates', () => {
     expect(errors).toEqual([]);
     expect(page.innerHTML).toBe('<main><i>A</i>text</main>');
     expect(portal.innerHTML).toBe('<i>A</i>');
+  });
+
+  it('does not render again after a component that reads a store in a boundary was updated', async () => {
+    const Store = ({value}) => (
+      <b>
+        {React.useSyncExternalStore(
+          () => () => {},
+          () => 'store',
+        ) + value}
+      </b>
+    );
+    // This one can't be updated without a fiber.
+    class NeedsFiber extends React.Component {
+      UNSAFE_componentWillReceiveProps() {}
+      render() {
+        return <i>{this.props.value}</i>;
+      }
+    }
+    const App = ({value}) => (
+      <React.Suspense fallback="Loading">
+        <Store value={value} />
+        <NeedsFiber value={value} />
+      </React.Suspense>
+    );
+    await render(<App value={0} />);
+    React.startTransition(() => root.render(<App value={1} />));
+    await waitForPaint([]);
+    expect(container.textContent).toBe('store11');
+    // The hidden content of a boundary would render in this lane.
+    expect(root._internalRoot.pendingLanes).toBe(0);
+    await waitForAll([]);
   });
 });
