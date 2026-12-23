@@ -12,11 +12,10 @@
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 
 import assign from 'shared/assign';
+import noop from 'shared/noop';
 import getEventCharCode from './getEventCharCode';
 
-type EventInterfaceType = {
-  [propName: string]: 0 | ((event: {[propName: string]: mixed, ...}) => mixed),
-};
+type NormalizerType = (event: any, nativeEvent: any) => void;
 
 function functionThatReturnsTrue() {
   return true;
@@ -26,22 +25,52 @@ function functionThatReturnsFalse() {
   return false;
 }
 
+const baseMethods = {
+  // $FlowFixMe[missing-this-annot]
+  preventDefault: function () {
+    this.defaultPrevented = true;
+    const event = this.nativeEvent;
+    if (!event) {
+      return;
+    }
+
+    event.preventDefault();
+    this.isDefaultPrevented = functionThatReturnsTrue;
+  },
+
+  // $FlowFixMe[missing-this-annot]
+  stopPropagation: function () {
+    const event = this.nativeEvent;
+    if (!event) {
+      return;
+    }
+
+    event.stopPropagation();
+    this.isPropagationStopped = functionThatReturnsTrue;
+  },
+
+  /**
+   * We release all dispatched `SyntheticEvent`s after each event loop, adding
+   * them back into the pool. This allows a way to hold onto a reference that
+   * won't be added back into the pool.
+   */
+  persist: noop,
+
+  /**
+   * Checks if this event should be released back into the pool.
+   *
+   * @return {boolean} True if this should not be released, false otherwise.
+   */
+  isPersistent: functionThatReturnsTrue,
+};
+
 // This is intentionally a factory so that we have different returned constructors.
 // If we had a single constructor, it would be megamorphic and engines would deopt.
-function createSyntheticEvent(Interface: EventInterfaceType) {
-  /**
-   * Synthetic events are dispatched by event plugins, typically in response to a
-   * top-level event delegation handler.
-   *
-   * These systems should generally use pooling to reduce the frequency of garbage
-   * collection. The system should check `isPersistent` to determine whether the
-   * event should be released into the pool after being dispatched. Users that
-   * need a persisted event should invoke `persist`.
-   *
-   * Synthetic events (and subclasses) implement the DOM Level 3 Events API by
-   * normalizing browser quirks. Subclasses do not necessarily have to implement a
-   * DOM interface; custom application-specific events can also subclass this.
-   */
+function createSyntheticEvent(
+  props: Array<string>,
+  normalize?: NormalizerType,
+  hasModifierState?: boolean,
+) {
   // $FlowFixMe[missing-this-annot]
   function SyntheticBaseEvent(
     reactName: string | null,
@@ -56,93 +85,45 @@ function createSyntheticEvent(Interface: EventInterfaceType) {
     this.nativeEvent = nativeEvent;
     this.target = nativeEventTarget;
     this.currentTarget = null;
+    this.timeStamp = nativeEvent.timeStamp || Date.now();
 
-    for (const propName in Interface) {
-      if (!Interface.hasOwnProperty(propName)) {
-        continue;
-      }
-      const normalize = Interface[propName];
-      if (normalize) {
-        this[propName] = normalize(nativeEvent);
-      } else {
-        this[propName] = nativeEvent[propName];
-      }
+    for (let i = 0; i < props.length; i++) {
+      const propName = props[i];
+      this[propName] = nativeEvent[propName];
     }
 
-    this.isDefaultPrevented = nativeEvent.defaultPrevented
+    if (normalize !== undefined) {
+      normalize(this, nativeEvent);
+    }
+
+    this.isDefaultPrevented = this.defaultPrevented
       ? functionThatReturnsTrue
       : functionThatReturnsFalse;
     this.isPropagationStopped = functionThatReturnsFalse;
     return this;
   }
 
-  // $FlowFixMe[prop-missing] found when upgrading Flow
-  assign(SyntheticBaseEvent.prototype, {
-    // $FlowFixMe[missing-this-annot]
-    preventDefault: function () {
-      this.defaultPrevented = true;
-      const event = this.nativeEvent;
-      if (!event) {
-        return;
-      }
-
-      event.preventDefault();
-      this.isDefaultPrevented = functionThatReturnsTrue;
-    },
-
-    // $FlowFixMe[missing-this-annot]
-    stopPropagation: function () {
-      const event = this.nativeEvent;
-      if (!event) {
-        return;
-      }
-
-      event.stopPropagation();
-      this.isPropagationStopped = functionThatReturnsTrue;
-    },
-
-    /**
-     * We release all dispatched `SyntheticEvent`s after each event loop, adding
-     * them back into the pool. This allows a way to hold onto a reference that
-     * won't be added back into the pool.
-     */
-    persist: function () {
-      // Modern event system doesn't use pooling.
-    },
-
-    /**
-     * Checks if this event should be released back into the pool.
-     *
-     * @return {boolean} True if this should not be released, false otherwise.
-     */
-    isPersistent: functionThatReturnsTrue,
-  });
+  assign(SyntheticBaseEvent.prototype, baseMethods);
+  if (hasModifierState) {
+    SyntheticBaseEvent.prototype.getModifierState = modifierStateGetter;
+  }
   return SyntheticBaseEvent;
+}
+
+function extendProps(base: Array<string>, extra: string): Array<string> {
+  return base.concat(extra.split(' '));
 }
 
 /**
  * @interface Event
  * @see http://www.w3.org/TR/DOM-Level-3-Events/
  */
-const EventInterface: EventInterfaceType = {
-  eventPhase: 0,
-  bubbles: 0,
-  cancelable: 0,
-  timeStamp: function (event: {[propName: string]: mixed}) {
-    return event.timeStamp || Date.now();
-  },
-  defaultPrevented: 0,
-  isTrusted: 0,
-};
-export const SyntheticEvent: $FlowFixMe = createSyntheticEvent(EventInterface);
+const eventProps =
+  'eventPhase bubbles cancelable defaultPrevented isTrusted'.split(' ');
+export const SyntheticEvent: $FlowFixMe = createSyntheticEvent(eventProps);
 
-const UIEventInterface: EventInterfaceType = {
-  ...EventInterface,
-  view: 0,
-  detail: 0,
-};
-export const SyntheticUIEvent: $FlowFixMe =
-  createSyntheticEvent(UIEventInterface);
+const uiEventProps = extendProps(eventProps, 'view detail');
+export const SyntheticUIEvent: $FlowFixMe = createSyntheticEvent(uiEventProps);
 
 let lastMovementX;
 let lastMovementY;
@@ -165,105 +146,100 @@ function updateMouseMovementPolyfillState(event: {[propName: string]: mixed}) {
 }
 
 /**
+ * Translation from modifier key to the associated property in the event.
+ * @see http://www.w3.org/TR/DOM-Level-3-Events/#keys-Modifiers
+ */
+export const modifierKeyToProp: {[string]: string} = {
+  Alt: 'altKey',
+  Control: 'ctrlKey',
+  Meta: 'metaKey',
+  Shift: 'shiftKey',
+};
+
+// Older browsers (Safari <= 10, iOS Safari <= 10.2) do not support
+// getModifierState. If getModifierState is not supported, we map it to a set of
+// modifier keys exposed by the event. In this case, Lock-keys are not supported.
+// $FlowFixMe[missing-local-annot]
+// $FlowFixMe[missing-this-annot]
+function modifierStateGetter(keyArg) {
+  const nativeEvent = this.nativeEvent;
+  if (nativeEvent.getModifierState) {
+    return nativeEvent.getModifierState(keyArg);
+  }
+  const keyProp = modifierKeyToProp[keyArg];
+  return keyProp ? !!nativeEvent[keyProp] : false;
+}
+
+function normalizeMouseEvent(event: any, nativeEvent: any) {
+  if ('movementX' in nativeEvent) {
+    event.movementX = nativeEvent.movementX;
+  } else {
+    updateMouseMovementPolyfillState(nativeEvent);
+    event.movementX = lastMovementX;
+  }
+  // Don't need to call updateMouseMovementPolyfillState() here
+  // because it's guaranteed to have already run when movementX
+  // was copied.
+  event.movementY =
+    'movementY' in nativeEvent ? nativeEvent.movementY : lastMovementY;
+}
+
+/**
  * @interface MouseEvent
  * @see http://www.w3.org/TR/DOM-Level-3-Events/
  */
-const MouseEventInterface: EventInterfaceType = {
-  ...UIEventInterface,
-  screenX: 0,
-  screenY: 0,
-  clientX: 0,
-  clientY: 0,
-  pageX: 0,
-  pageY: 0,
-  ctrlKey: 0,
-  shiftKey: 0,
-  altKey: 0,
-  metaKey: 0,
-  getModifierState: getEventModifierState,
-  button: 0,
-  buttons: 0,
-  relatedTarget: 0,
-  movementX: function (event) {
-    if ('movementX' in event) {
-      return event.movementX;
-    }
-    updateMouseMovementPolyfillState(event);
-    return lastMovementX;
-  },
-  movementY: function (event) {
-    if ('movementY' in event) {
-      return event.movementY;
-    }
-    // Don't need to call updateMouseMovementPolyfillState() here
-    // because it's guaranteed to have already run when movementX
-    // was copied.
-    return lastMovementY;
-  },
-};
+const mouseEventProps = extendProps(
+  uiEventProps,
+  'screenX screenY clientX clientY pageX pageY ctrlKey shiftKey altKey metaKey button buttons relatedTarget',
+);
 
-export const SyntheticMouseEvent: $FlowFixMe =
-  createSyntheticEvent(MouseEventInterface);
+export const SyntheticMouseEvent: $FlowFixMe = createSyntheticEvent(
+  mouseEventProps,
+  normalizeMouseEvent,
+  true,
+);
 
 /**
  * @interface DragEvent
  * @see http://www.w3.org/TR/DOM-Level-3-Events/
  */
-const DragEventInterface: EventInterfaceType = {
-  ...MouseEventInterface,
-  dataTransfer: 0,
-};
-export const SyntheticDragEvent: $FlowFixMe =
-  createSyntheticEvent(DragEventInterface);
+export const SyntheticDragEvent: $FlowFixMe = createSyntheticEvent(
+  extendProps(mouseEventProps, 'dataTransfer'),
+  normalizeMouseEvent,
+  true,
+);
 
 /**
  * @interface FocusEvent
  * @see http://www.w3.org/TR/DOM-Level-3-Events/
  */
-const FocusEventInterface: EventInterfaceType = {
-  ...UIEventInterface,
-  relatedTarget: 0,
-};
-export const SyntheticFocusEvent: $FlowFixMe =
-  createSyntheticEvent(FocusEventInterface);
+export const SyntheticFocusEvent: $FlowFixMe = createSyntheticEvent(
+  extendProps(uiEventProps, 'relatedTarget'),
+);
 
 /**
  * @interface Event
  * @see http://www.w3.org/TR/css3-animations/#AnimationEvent-interface
  * @see https://developer.mozilla.org/en-US/docs/Web/API/AnimationEvent
  */
-const AnimationEventInterface: EventInterfaceType = {
-  ...EventInterface,
-  animationName: 0,
-  elapsedTime: 0,
-  pseudoElement: 0,
-};
 export const SyntheticAnimationEvent: $FlowFixMe = createSyntheticEvent(
-  AnimationEventInterface,
+  extendProps(eventProps, 'animationName elapsedTime pseudoElement'),
 );
 
 /**
  * @interface Event
  * @see http://www.w3.org/TR/clipboard-apis/
  */
-const ClipboardEventInterface: EventInterfaceType = {
-  ...EventInterface,
-  clipboardData: 0,
-};
 export const SyntheticClipboardEvent: $FlowFixMe = createSyntheticEvent(
-  ClipboardEventInterface,
+  extendProps(eventProps, 'clipboardData'),
 );
 
 /**
  * @interface Event
  * @see http://www.w3.org/TR/DOM-Level-3-Events/#events-compositionevents
  */
-const CompositionEventInterface: EventInterfaceType = {
-  ...EventInterface,
-  data: 0,
-};
 export const SyntheticCompositionEvent: $FlowFixMe = createSyntheticEvent(
-  CompositionEventInterface,
+  extendProps(eventProps, 'data'),
 );
 
 /**
@@ -320,18 +296,6 @@ const translateToKey = {
   '40': 'ArrowDown',
   '45': 'Insert',
   '46': 'Delete',
-  '112': 'F1',
-  '113': 'F2',
-  '114': 'F3',
-  '115': 'F4',
-  '116': 'F5',
-  '117': 'F6',
-  '118': 'F7',
-  '119': 'F8',
-  '120': 'F9',
-  '121': 'F10',
-  '122': 'F11',
-  '123': 'F12',
   '144': 'NumLock',
   '145': 'ScrollLock',
   '224': 'Meta',
@@ -368,196 +332,95 @@ function getEventKey(nativeEvent: {[propName: string]: mixed}) {
     return charCode === 13 ? 'Enter' : String.fromCharCode(charCode);
   }
   if (nativeEvent.type === 'keydown' || nativeEvent.type === 'keyup') {
+    const keyCode: any = nativeEvent.keyCode;
+    if (keyCode >= 112 && keyCode <= 123) {
+      return 'F' + (keyCode - 111);
+    }
     // While user keyboard layout determines the actual meaning of each
     // `keyCode` value, almost all function keys have a universal value.
-    // $FlowFixMe[invalid-computed-prop] unable to index with a `mixed` value
-    return translateToKey[nativeEvent.keyCode] || 'Unidentified';
+    return translateToKey[keyCode] || 'Unidentified';
   }
   return '';
 }
 
-/**
- * Translation from modifier key to the associated property in the event.
- * @see http://www.w3.org/TR/DOM-Level-3-Events/#keys-Modifiers
- */
-const modifierKeyToProp = {
-  Alt: 'altKey',
-  Control: 'ctrlKey',
-  Meta: 'metaKey',
-  Shift: 'shiftKey',
-};
-
-// Older browsers (Safari <= 10, iOS Safari <= 10.2) do not support
-// getModifierState. If getModifierState is not supported, we map it to a set of
-// modifier keys exposed by the event. In this case, Lock-keys are not supported.
-// $FlowFixMe[missing-local-annot]
-// $FlowFixMe[missing-this-annot]
-function modifierStateGetter(keyArg) {
-  const syntheticEvent = this;
-  const nativeEvent = syntheticEvent.nativeEvent;
-  if (nativeEvent.getModifierState) {
-    return nativeEvent.getModifierState(keyArg);
-  }
-  const keyProp = modifierKeyToProp[keyArg];
-  return keyProp ? !!nativeEvent[keyProp] : false;
-}
-
-function getEventModifierState(nativeEvent: {[propName: string]: mixed}) {
-  return modifierStateGetter;
+function normalizeKeyboardEvent(event: any, nativeEvent: any) {
+  event.key = getEventKey(nativeEvent);
+  const type = nativeEvent.type;
+  const charCode = type === 'keypress' ? getEventCharCode(nativeEvent) : 0;
+  const keyCode =
+    type === 'keydown' || type === 'keyup' ? nativeEvent.keyCode : 0;
+  // Legacy Interface
+  event.charCode = charCode;
+  event.keyCode = keyCode;
+  event.which = charCode || keyCode;
 }
 
 /**
  * @interface KeyboardEvent
  * @see http://www.w3.org/TR/DOM-Level-3-Events/
  */
-const KeyboardEventInterface: EventInterfaceType = {
-  ...UIEventInterface,
-  key: getEventKey,
-  code: 0,
-  location: 0,
-  ctrlKey: 0,
-  shiftKey: 0,
-  altKey: 0,
-  metaKey: 0,
-  repeat: 0,
-  locale: 0,
-  getModifierState: getEventModifierState,
-  // Legacy Interface
-  charCode: function (event: {[propName: string]: mixed}) {
-    // `charCode` is the result of a KeyPress event and represents the value of
-    // the actual printable character.
-
-    // KeyPress is deprecated, but its replacement is not yet final and not
-    // implemented in any major browser. Only KeyPress has charCode.
-    if (event.type === 'keypress') {
-      return getEventCharCode(
-        // $FlowFixMe[incompatible-type] unable to narrow to `KeyboardEvent`
-        event,
-      );
-    }
-    return 0;
-  },
-  keyCode: function (event: {[propName: string]: mixed}) {
-    // `keyCode` is the result of a KeyDown/Up event and represents the value of
-    // physical keyboard key.
-
-    // The actual meaning of the value depends on the users' keyboard layout
-    // which cannot be detected. Assuming that it is a US keyboard layout
-    // provides a surprisingly accurate mapping for US and European users.
-    // Due to this, it is left to the user to implement at this time.
-    if (event.type === 'keydown' || event.type === 'keyup') {
-      return event.keyCode;
-    }
-    return 0;
-  },
-  which: function (event: {[propName: string]: mixed}) {
-    // `which` is an alias for either `keyCode` or `charCode` depending on the
-    // type of the event.
-    if (event.type === 'keypress') {
-      return getEventCharCode(
-        // $FlowFixMe[incompatible-type] unable to narrow to `KeyboardEvent`
-        event,
-      );
-    }
-    if (event.type === 'keydown' || event.type === 'keyup') {
-      return event.keyCode;
-    }
-    return 0;
-  },
-};
 export const SyntheticKeyboardEvent: $FlowFixMe = createSyntheticEvent(
-  KeyboardEventInterface,
+  extendProps(
+    uiEventProps,
+    'code location ctrlKey shiftKey altKey metaKey repeat locale',
+  ),
+  normalizeKeyboardEvent,
+  true,
 );
 
 /**
  * @interface PointerEvent
  * @see http://www.w3.org/TR/pointerevents/
  */
-const PointerEventInterface: EventInterfaceType = {
-  ...MouseEventInterface,
-  pointerId: 0,
-  width: 0,
-  height: 0,
-  pressure: 0,
-  tangentialPressure: 0,
-  tiltX: 0,
-  tiltY: 0,
-  twist: 0,
-  pointerType: 0,
-  isPrimary: 0,
-};
 export const SyntheticPointerEvent: $FlowFixMe = createSyntheticEvent(
-  PointerEventInterface,
+  extendProps(
+    mouseEventProps,
+    'pointerId width height pressure tangentialPressure tiltX tiltY twist pointerType isPrimary',
+  ),
+  normalizeMouseEvent,
+  true,
 );
 
 /**
  * @interface SubmitEvent
  * @see https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#the-submitevent-interface
  */
-const SubmitEventInterface: EventInterfaceType = {
-  ...EventInterface,
-  submitter: 0,
-};
-export const SyntheticSubmitEvent: $FlowFixMe =
-  createSyntheticEvent(SubmitEventInterface);
+export const SyntheticSubmitEvent: $FlowFixMe = createSyntheticEvent(
+  extendProps(eventProps, 'submitter'),
+);
 
 /**
  * @interface TouchEvent
  * @see http://www.w3.org/TR/touch-events/
  */
-const TouchEventInterface: EventInterfaceType = {
-  ...UIEventInterface,
-  touches: 0,
-  targetTouches: 0,
-  changedTouches: 0,
-  altKey: 0,
-  metaKey: 0,
-  ctrlKey: 0,
-  shiftKey: 0,
-  getModifierState: getEventModifierState,
-};
-export const SyntheticTouchEvent: $FlowFixMe =
-  createSyntheticEvent(TouchEventInterface);
+export const SyntheticTouchEvent: $FlowFixMe = createSyntheticEvent(
+  extendProps(
+    uiEventProps,
+    'touches targetTouches changedTouches altKey metaKey ctrlKey shiftKey',
+  ),
+  undefined,
+  true,
+);
 
 /**
  * @interface Event
  * @see http://www.w3.org/TR/2009/WD-css3-transitions-20090320/#transition-events-
  * @see https://developer.mozilla.org/en-US/docs/Web/API/TransitionEvent
  */
-const TransitionEventInterface: EventInterfaceType = {
-  ...EventInterface,
-  propertyName: 0,
-  elapsedTime: 0,
-  pseudoElement: 0,
-};
 export const SyntheticTransitionEvent: $FlowFixMe = createSyntheticEvent(
-  TransitionEventInterface,
+  extendProps(eventProps, 'propertyName elapsedTime pseudoElement'),
 );
 
 /**
  * @interface WheelEvent
  * @see http://www.w3.org/TR/DOM-Level-3-Events/
  */
-const WheelEventInterface: EventInterfaceType = {
-  ...MouseEventInterface,
-  deltaX: 0,
-  deltaY: 0,
-  deltaZ: 0,
+export const SyntheticWheelEvent: $FlowFixMe = createSyntheticEvent(
+  extendProps(mouseEventProps, 'deltaX deltaY deltaZ deltaMode'),
+  normalizeMouseEvent,
+  true,
+);
 
-  // Browsers without "deltaMode" is reporting in raw wheel delta where one
-  // notch on the scroll is always +/- 120, roughly equivalent to pixels.
-  // A good approximation of DOM_DELTA_LINE (1) is 5% of viewport size or
-  // ~40 pixels, for DOM_DELTA_SCREEN (2) it is 87.5% of viewport size.
-  deltaMode: 0,
-};
-export const SyntheticWheelEvent: $FlowFixMe =
-  createSyntheticEvent(WheelEventInterface);
-
-const ToggleEventInterface: EventInterfaceType = {
-  ...EventInterface,
-  newState: 0,
-  oldState: 0,
-  source: 0,
-};
-export const SyntheticToggleEvent: $FlowFixMe =
-  createSyntheticEvent(ToggleEventInterface);
+export const SyntheticToggleEvent: $FlowFixMe = createSyntheticEvent(
+  extendProps(eventProps, 'newState oldState source'),
+);

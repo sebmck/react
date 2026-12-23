@@ -13,7 +13,7 @@ import type {DispatchQueue} from '../DOMPluginEventSystem';
 import type {EventSystemFlags} from '../EventSystemFlags';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 
-import {SyntheticEvent} from '../../events/SyntheticEvent';
+import {SyntheticEvent, modifierKeyToProp} from '../../events/SyntheticEvent';
 import isTextInputElement from '../isTextInputElement';
 import shallowEqual from 'shared/shallowEqual';
 
@@ -31,8 +31,6 @@ let activeElement: any = null;
 let activeElementInst = null;
 let lastSelection = null;
 let mouseDown = false;
-
-const modifierKeys: Set<string> = new Set(['Alt', 'Control', 'Meta', 'Shift']);
 
 // Whether something that can be selected has the focus.
 function isTracking(): boolean {
@@ -156,7 +154,7 @@ function extractEvents(
     case 'keydown':
       // If the mouse was released over an iframe, there was no `mouseup` event. Someone
       // can hold a modifier key while they drag, but doesn't type then.
-      if (!modifierKeys.has((nativeEvent as any).key)) {
+      if (!modifierKeyToProp.hasOwnProperty((nativeEvent as any).key)) {
         mouseDown = false;
       }
     // Fallthrough
