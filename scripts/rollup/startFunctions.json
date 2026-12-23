@@ -24,6 +24,7 @@
     "applyUpdates": [
       "addBaseUpdates",
       "includesSomeLane",
+      "isArray",
       "isSubsetOfLanes",
       "removeLanes"
     ],
@@ -33,6 +34,10 @@
     "batchedUpdates": [
       "finishEventHandler",
       "runEventHandlers"
+    ],
+    "callComponent": [
+      "checkDidRenderIdHook",
+      "prepareToRenderEarly"
     ],
     "canAddElement": [
       "shouldPauseComparing"
@@ -48,7 +53,7 @@
       "readCurrentValue"
     ],
     "checkText": [
-      "isPageTranslated"
+      "isMarkedAsTranslated"
     ],
     "claimNextTransitionUpdateLane": [
       "getTransitionUpdateLaneAfter",
@@ -116,7 +121,8 @@
     ],
     "commitEarlyRender": [
       "finishLanes",
-      "getEarlyRender"
+      "getEarlyRender",
+      "getRenderedLanes"
     ],
     "commitFragmentInstanceDeletionEffects": [
       "forEachParentFragmentInstance"
@@ -662,6 +668,7 @@
       "shouldSetTextContent"
     ],
     "needsFiberAfterRender": [
+      "getRenderedLanes",
       "needsFiberForEffects",
       "removeLanes"
     ],
@@ -698,6 +705,7 @@
       "finishQueueingConcurrentUpdates",
       "flushPassiveEffects",
       "flushSyncWorkOnAllRoots",
+      "forgetRenderedComponent",
       "getConcurrentlyUpdatedLanesForRoot",
       "getCurrentUpdatePriority",
       "getLanesWithHiddenUpdates",
@@ -806,10 +814,11 @@
       "rememberFocus"
     ],
     "renderEarly": [
+      "callComponent",
       "createUnconnectedWork",
       "getEarlyRenderedWork",
       "hasChildToReuse",
-      "renderWork",
+      "keepInFiber",
       "shouldPauseRender"
     ],
     "renderFunctionComponent": [
@@ -819,11 +828,6 @@
     "renderWithHooks": [
       "Component",
       "finishRenderingHooks"
-    ],
-    "renderWork": [
-      "checkDidRenderIdHook",
-      "prepareToRenderEarly",
-      "setEarlyRender"
     ],
     "requestTransitionLane": [
       "ensureScheduleIsScheduled",
@@ -931,14 +935,10 @@
       "pushUpdate",
       "shouldPauseComparing",
       "shouldSetTextContent",
-      "updateChildren",
+      "updateChildren$1",
       "updateInsideChanged"
     ],
     "updateChild": [
-      "getNextProps",
-      "updateNode"
-    ],
-    "updateChild$1": [
       "commitTextUpdate",
       "hasSameAttributes",
       "isPlainElement",
@@ -946,7 +946,17 @@
       "shouldSetTextContent",
       "trackHostMutation"
     ],
+    "updateChild$2": [
+      "getNextProps",
+      "updateNode"
+    ],
     "updateChildren": [
+      "hasNoNode",
+      "isArray",
+      "isSameChild",
+      "updateChild"
+    ],
+    "updateChildren$1": [
       "addChangesOfList",
       "addChild",
       "canRemoveDirectly",
@@ -955,14 +965,8 @@
       "isSamePlace",
       "rendersNothing",
       "unwrapTopLevelFragment",
-      "updateChild",
+      "updateChild$2",
       "updateChildrenByPlace"
-    ],
-    "updateChildren$1": [
-      "hasNoNode",
-      "isArray",
-      "isSameChild",
-      "updateChild$1"
     ],
     "updateChildrenByPlace": [
       "canPauseRender",
@@ -980,7 +984,7 @@
       "needsFiberAfterRender",
       "pushUpdate",
       "renderEarly",
-      "updateChildren"
+      "updateChildren$1"
     ],
     "updateElement": [
       "compareNode"
@@ -1045,6 +1049,7 @@
     "addWaitingUpdate",
     "basicStateReducer",
     "checkDidRenderIdHook",
+    "checkIsRendering",
     "compareOnlyComponent",
     "countNestedUpdates",
     "createHook",
@@ -1057,7 +1062,6 @@
     "forgetKeptEarlyRenders",
     "getCurrentFiber",
     "hasChildToReuse",
-    "isRenderPhaseUpdate",
     "markRootUpdated",
     "markRootUpdated$1",
     "needsFiberForEffects",
@@ -1071,7 +1075,6 @@
     "resetHydrationState",
     "resolveUpdatePriority",
     "restoreFocus",
-    "setEarlyRender",
     "shouldPauseComparing",
     "shouldPauseRender",
     "startCheckingTexts",
