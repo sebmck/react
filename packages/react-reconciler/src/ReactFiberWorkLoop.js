@@ -207,6 +207,7 @@ import {
   getTransitionTypesOfLanes,
   holdLanes,
   releaseLanes,
+  getLanesWithStorage,
   addFiberToLanesMap,
   movePendingFibersToMemoized,
   includesSomeLane,
@@ -651,6 +652,7 @@ let pendingViewTransitionEvents: Array<
   (types: Array<string>) => void | (() => void),
 > | null = null;
 let pendingTransitionTypes: null | TransitionTypes = null;
+let lanesHeldByCommit: Lanes = NoLanes;
 let pendingSuspendedCommitReason: SuspendedCommitReason = null; // Profiling-only
 let pendingDelayedCommitReason: DelayedCommitReason = IMMEDIATE_COMMIT; // Profiling-only
 let pendingSuspendedViewTransitionReason: null | string = null; // Profiling-only
@@ -4168,8 +4170,10 @@ function commitRoot(
     : null;
 
   // The root releases its finished lanes below. Hold them through layout,
-  // which a View Transition may defer until after the current task.
-  holdLanes(lanes);
+  // which a View Transition may defer until after the current task. That's only for
+  // what is stored for them.
+  lanesHeldByCommit = lanes & getLanesWithStorage();
+  holdLanes(lanesHeldByCommit);
   markRootFinished(
     root,
     lanes,
@@ -4569,7 +4573,7 @@ function flushLayoutEffects(): void {
     );
   }
 
-  releaseLanes(lanes);
+  releaseLanes(lanesHeldByCommit);
 
   pendingEffectsStatus = PENDING_AFTER_MUTATION_PHASE;
 }
