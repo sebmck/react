@@ -97,8 +97,8 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 ```json
 {
   "dependencies": {
-    "react": "https://github.com/sebmck/react/releases/download/one-update-path-0db9d4bd59/react-0db9d4bd59.tgz",
-    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-0db9d4bd59/react-dom-0db9d4bd59.tgz"
+    "react": "https://github.com/sebmck/react/releases/download/one-update-path-3e6c119b69/react-3e6c119b69.tgz",
+    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-3e6c119b69/react-dom-3e6c119b69.tgz"
   }
 }
 ```
@@ -109,8 +109,8 @@ They're the stable channel of React 19.3.0. Always use both from the same [relea
 
 **DevTools are different on this branch.** The React DevTools from the store don't work with it, and say that this React isn't supported. Each [release](https://github.com/sebmck/react/releases) has its own extension, called "React Developer Tools (one-update-path)". Use the one from the same release as your packages, and turn off the one from the store first.
 
-- **Chrome:** Unzip `react-devtools-chrome-0db9d4bd59.zip` into a folder that you keep. Open `chrome://extensions`, turn on "Developer mode", click "Load unpacked" and choose that folder.
-- **Firefox:** Open `about:debugging#/runtime/this-firefox`, click "Load Temporary Add-on" and choose `react-devtools-firefox-0db9d4bd59.zip`. Firefox removes it when it closes, because it isn't signed.
+- **Chrome:** Unzip `react-devtools-chrome-3e6c119b69.zip` into a folder that you keep. Open `chrome://extensions`, turn on "Developer mode", click "Load unpacked" and choose that folder.
+- **Firefox:** Open `about:debugging#/runtime/this-firefox`, click "Load Temporary Add-on" and choose `react-devtools-firefox-3e6c119b69.zip`. Firefox removes it when it closes, because it isn't signed.
 
 It doesn't update itself, so get the new one with each release. It also worked with React 19.3.1 when we tried it, so you can probably leave it on for your other apps.
 
@@ -136,7 +136,7 @@ The release has our own `@types/react`. It's the published one, plus what's stab
 ```json
 {
   "devDependencies": {
-    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-0db9d4bd59/types-react-0db9d4bd59.tgz",
+    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-3e6c119b69/types-react-3e6c119b69.tgz",
     "@types/react-dom": "^19.3.0"
   }
 }
@@ -200,6 +200,7 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 23:57:** Eighteenth release: [3e6c119](https://github.com/sebmck/react/releases/tag/one-update-path-3e6c119b69). Most small updates take 5 to 19% less time the first 500 times, and pages come to rest while a deferred value waits.
 - **Dec 22, 23:31:** The first 500 times of most small updates [take 5 to 19% less time](https://github.com/sebmck/react/commit/3e6c119b69), so changing one element is faster than with React today from the start: 4.2 µs instead of 5.2. The build joins functions that only call each other. Fields whose own click or input event hydrates them [call their handlers once](https://github.com/sebmck/react/commit/3e6c119b69), and pages come to rest while a deferred value waits.
 - **Dec 22, 22:40:** Seventeenth release: [0db9d4b](https://github.com/sebmck/react/releases/tag/one-update-path-0db9d4bd59). Small updates are as fast in apps that render the whole document, like with Next.js, as in others. Moving the last of 3 rows takes 1.2x as long as with React today the first 500 times instead of 1.7x, and `startTransition` takes about as long as today.
 - **Dec 22, 22:23:** Updates with `startTransition` [go straight to their component](https://github.com/sebmck/react/commit/03bc7e7d08) too, an update in a hidden `Activity` renders once, and a page that opens leaves out work that a first mount doesn't need.
@@ -751,7 +752,7 @@ Nothing should be slower than in React today, so this comes before everything el
   | The first 500 times | 🟢 4.2 µs instead of 5.2 | 🔴 6.0 µs instead of 5.6 | 🟢 8.75 µs instead of 9.2 |
   | After a warm-up | 🟢 0.35 µs instead of 0.75 | 🟢 0.45 µs instead of 0.75 | 🟢 2.05 µs instead of 2.45 |
 
-- **In Firefox, many updates take longer than with React today, some up to 1.5x as long.** These were timed on a Mac with the newest release, after a warm-up. React today differed from itself by 1% between the runs, and by 6% for the key. The reason for the first two is that we do more small steps for each component and create more objects, which costs more in Firefox than in Chrome. We're taking that out now, and nested components get close to React today with it. For `Activity`, there's no single cause: hiding or showing one renders from the root with new fibers, which is about 20% more work than in React today, spread over many small steps:
+- **In Firefox, many updates take longer than with React today, some up to 1.5x as long.** These were timed on a Mac with [release 0db9d4bd59](https://github.com/sebmck/react/releases/tag/one-update-path-0db9d4bd59), after a warm-up, and the newest one doesn't change them. React today differed from itself by 1% between the runs, and by 6% for the key. The reason for the first two is that we do more small steps for each component and create more objects, which costs more in Firefox than in Chrome. We're taking that out now, and nested components get close to React today with it. For `Activity`, there's no single cause: hiding or showing one renders from the root with new fibers, which is about 20% more work than in React today, spread over many small steps:
 
   | In Firefox | React today | This branch | |
   | --- | --- | --- | --- |
@@ -1174,7 +1175,7 @@ Our own benchmarks only have the kinds of components that we thought of. So we a
 | [tldraw](fixtures/update-bench/src/library-apps/tldraw.js) 3.15.6 | A drawing with 60 shapes | Choose a tool, select everything, move a shape, change the theme |
 | [Our own](fixtures/update-bench/src/realistic-app.js) | An online shop's tasks, orders and news. Its ordinary page has 790 components and about 1,800 elements, more than 9 out of 10 websites | Type, check boxes, change the theme, go to another page. It also has a list of 1,000 products, a table of 1,000 orders, a feed, and 100 parts that load their own data |
 
-This is how many more or fewer instructions an action takes than with React today, with [the current release](https://github.com/sebmck/react/releases/tag/one-update-path-dff0c46727). "The first times" is the first 80 in a new browser, added up. "After many times" is what one takes after 100. It's all of the page's work, not only React's:
+This is how many more or fewer instructions an action takes than with React today, with [release dff0c46727](https://github.com/sebmck/react/releases/tag/one-update-path-dff0c46727). "The first times" is the first 80 in a new browser, added up. "After many times" is what one takes after 100. It's all of the page's work, not only React's:
 
 | | The first times | After many times |
 | --- | --- | --- |
