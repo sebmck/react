@@ -554,6 +554,69 @@ describe('ReactDOMResumingHydration', () => {
     expect(container.textContent).toBe('22');
   });
 
+  it.each(['before', 'after'])(
+    'hydrates HTML that comes %s its hidden Activity is shown again',
+    async when => {
+      let setMode;
+      function Inner() {
+        const [count, setCount] = React.useState(0);
+        React.useEffect(() => setCount(1), []);
+        return <b>{count}</b>;
+      }
+      const content = (
+        <React.Suspense fallback="loading">
+          <p>
+            <React.Suspense fallback="loading">
+              <Inner />
+            </React.Suspense>
+          </p>
+        </React.Suspense>
+      );
+      function App() {
+        const [mode, _setMode] = React.useState('visible');
+        setMode = _setMode;
+        // Before anything in there hydrates.
+        React.useLayoutEffect(() => setMode('hidden'), []);
+        return <React.Activity mode={mode}>{content}</React.Activity>;
+      }
+      Object.defineProperty(document, 'readyState', {
+        configurable: true,
+        get: () => 'loading',
+      });
+      container.innerHTML =
+        '<!--&--><!--$--><p><!--$?--><template id="B:0"></template>loading' +
+        '<!--/$--></p><!--/$--><!--/&-->';
+      const paragraph = container.querySelector('p');
+      const receiveHTML = () => {
+        // Like the script that comes with it.
+        const boundary = paragraph.firstChild;
+        paragraph.querySelector('template').remove();
+        boundary.nextSibling.replaceWith(document.createElement('b'));
+        paragraph.querySelector('b').textContent = '0';
+        boundary.data = '$';
+        if (boundary._reactRetry) {
+          boundary._reactRetry();
+        }
+      };
+      await act(() => {
+        ReactDOMClient.hydrateRoot(container, <App />);
+      });
+      expect(paragraph.style.display).toBe('none');
+      if (when === 'before') {
+        await act(receiveHTML);
+        await act(() => setMode('visible'));
+      } else {
+        await act(() => setMode('visible'));
+        await act(receiveHTML);
+      }
+      delete document.readyState;
+      expect(container.querySelector('p')).toBe(paragraph);
+      expect(paragraph.style.display).toBe('');
+      // Its effect ran.
+      expect(paragraph.textContent).toBe('1');
+    },
+  );
+
   it('retries a boundary like every other one if its HTML never came', async () => {
     const resolves = {};
     const createData = name =>

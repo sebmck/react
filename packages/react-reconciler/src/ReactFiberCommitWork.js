@@ -623,19 +623,6 @@ function commitLayoutEffectOnRareFiber(
       if (flags & Update && (hydration as any) !== null) {
         hydration.commitHydrationCallbacks(finishedWork);
       }
-      if (flags & Callback) {
-        // This Boundary is in fallback and has a dehydrated Suspense instance.
-        // We could in theory assume the dehydrated state but we recheck it for
-        // certainty.
-        const finishedState: SuspenseState | null = finishedWork.memoizedState;
-        if (finishedState !== null) {
-          const dehydrated = finishedState.dehydrated;
-          if (dehydrated !== null) {
-            // Register a callback to retry this boundary once the server has sent the result.
-            hydration.registerDehydratedSuspenseRetry(finishedWork, dehydrated);
-          }
-        }
-      }
       break;
     }
     case OffscreenComponent: {
@@ -1945,6 +1932,17 @@ function commitMutationEffectsOnRareFiber(
         if (retryQueue !== null) {
           finishedWork.updateQueue = null;
           attachSuspenseRetryListeners(finishedWork, retryQueue);
+        }
+      }
+      if (flags & Callback) {
+        // The rest of its HTML is on the way, so it tries again once that's there. This isn't
+        // a layout effect, because those don't run in something that's hidden.
+        const state: SuspenseState | null = finishedWork.memoizedState;
+        if (state !== null && state.dehydrated !== null) {
+          hydration.registerDehydratedSuspenseRetry(
+            finishedWork,
+            state.dehydrated,
+          );
         }
       }
       break;

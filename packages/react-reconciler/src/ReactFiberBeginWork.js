@@ -2733,8 +2733,9 @@ export function updateDehydratedBoundary(
       } else if (isPending) {
         // The rest of its HTML is on the way, so it's as if it had suspended. Rendering it
         // here would most likely suspend too, and be done after the server. If the server
-        // fails, it says so, and this becomes a fallback. The callback waits for either.
-        workInProgress.flags |= DidCapture | Callback;
+        // fails, it says so, and this becomes a fallback. The callback waits for either. The
+        // update is there because it's added in the mutation phase.
+        workInProgress.flags |= DidCapture | Callback | Update;
         workInProgress.child = current.child;
         return null;
       } else {
