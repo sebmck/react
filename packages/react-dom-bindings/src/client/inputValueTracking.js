@@ -38,9 +38,9 @@ export function getTrackedValue(node: HTMLInputElement): string {
 
 /**
  * Remembers the value that React knows about, to tell later if a person changed
- * it. Values that are set by code are known, so this also follows the setter.
+ * it. Values that are set by code are known, so this also follows the setter. Without a
+ * value, it's the one that the field has.
  */
-// Without a value, it's the one that the field has.
 export function track(
   node: ElementWithValueTracker,
   serverValue: null | string,
@@ -64,7 +64,10 @@ export function track(
   }
   const {get, set} = descriptor;
   let knownValue =
-    serverValue === null ? '' + (get.call(node) as any) : serverValue;
+    serverValue === null
+      ? // eslint-disable-next-line react-internal/safe-string-coercion
+        '' + (get.call(node) as any)
+      : serverValue;
   const setValue = (value: any) => {
     if (__DEV__) {
       checkFormFieldValueStringCoercion(value);
