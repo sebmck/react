@@ -90,7 +90,7 @@ Compared to React today:
 
 ## 📦 Use it in your app
 
-Put these two links in your `package.json` and install. It's the same for aube, pnpm, yarn and npm:
+Put these two links in your `package.json` and install. It's the same for aube, pnpm, yarn, npm and bun:
 
 ```json
 {
@@ -147,8 +147,9 @@ Some libraries bring their own copy of `@types/react`. So tell your package mana
 | aube, pnpm | `pnpm-workspace.yaml` | `overrides:` with `'@types/react': <the same link>` |
 | yarn | `package.json` | `"resolutions": {"@types/react": "<the same link>"}` |
 | npm | `package.json` | `"overrides": {"@types/react": "$@types/react"}` |
+| bun | `package.json` | `"overrides": {"@types/react": "<the same link>"}` |
 
-We tested this with aube and yarn, not with pnpm and npm. It works with TypeScript 5.0 to 7.1. To go back, put the version back and remove the override.
+We try every release with aube, pnpm, yarn, npm and bun. It works with TypeScript 5.0 to 7.1. To go back, put the version back and remove the override.
 
 ### Linting
 
