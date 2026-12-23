@@ -591,6 +591,9 @@
       "isHostContainer",
       "trackHostMutation"
     ],
+    "isChangeEvent": [
+      "isCustomElement"
+    ],
     "isSameContent": [
       "isArray",
       "rendersNothing",
@@ -1066,15 +1069,14 @@
     "markRootUpdated",
     "markRootUpdated$1",
     "needsFiberForEffects",
+    "needsHostUpdate",
     "prepareForCommit",
     "pushAsyncDispatcher",
     "pushDispatcher",
     "releaseComparedFibers",
     "releaseLanes",
-    "resetAfterCommit",
     "resetHydrationState",
     "resolveUpdatePriority",
-    "restoreFocus",
     "setEarlyRender",
     "shouldPauseComparing",
     "shouldPauseRender",
