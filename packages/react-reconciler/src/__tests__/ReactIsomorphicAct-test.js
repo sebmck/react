@@ -313,21 +313,41 @@ describe('isomorphic act()', () => {
   });
 
   // @gate __DEV__
-  it('leaves nothing to the Scheduler if data arrives before `act` is awaited', async () => {
-    // It arrives between the call and the await, and React warns about that.
+  it('shows a transition at once if its data arrives before `act` is awaited', async () => {
+    // It arrives between the call and the await, and React warns about that. There's no queue
+    // then. If React gave the rest to the Scheduler, the boundaries would show one by one.
     spyOnDev(console, 'error').mockImplementation(() => {});
-    const promise = Promise.resolve('Data');
-    const Data = () => use(promise);
+    const log = [];
+    const Data = ({promise}) => {
+      const text = use(promise);
+      log.push('render ' + text);
+      React.useEffect(() => {
+        log.push('effect ' + text);
+      }, [text]);
+      return text;
+    };
+    const a = Promise.resolve('A');
+    const b = Promise.resolve('B');
     const root = ReactNoop.createRoot();
-    await act(() =>
-      root.render(
-        <Suspense fallback="Loading">
-          <Data />
-        </Suspense>,
-      ),
-    );
-    expect(root).toMatchRenderedOutput('Data');
-    expect(Scheduler.unstable_hasPendingWork()).toBe(false);
+    await act(() => {
+      startTransition(() =>
+        root.render(
+          <>
+            <Suspense fallback="Loading">
+              <Data promise={a} />
+            </Suspense>
+            <Suspense fallback="Loading">
+              <Data promise={b} />
+            </Suspense>
+          </>,
+        ),
+      );
+    });
+    expect(root).toMatchRenderedOutput('AB');
+    expect(log).toEqual(['render A', 'render B', 'effect A', 'effect B']);
+    // There can be a task that's cancelled, but it has nothing to do.
+    Scheduler.unstable_flushAllWithoutAsserting();
+    expect(log.length).toBe(4);
   });
 
   // @gate __DEV__
