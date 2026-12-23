@@ -667,7 +667,8 @@ export function pauseRender(
   });
   deletions.clear();
   paused.root.mode |= IncompleteMode;
-  paused.mounts = getMounts();
+  // One that finished can be paused after another one had begun, and these aren't its own.
+  paused.mounts = paused.id === currentRenderId ? getMounts() : null;
 
   const pausedRenders = root.pausedRenders;
   if (pausedRenders === null) {

@@ -2488,4 +2488,68 @@ describe('ReactDOMEarlyRender', () => {
       await act(() => root.render(null));
     }
   });
+
+  it('does not use a new component of a paused render in another root', async () => {
+    let setA;
+    let setB;
+    let tickB;
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Child() {
+      return <i>{React.useId()}</i>;
+    }
+    // The same element in both roots.
+    const child = <Child />;
+    function Text({text}) {
+      Scheduler.log(text);
+      return <u>{text}</u>;
+    }
+    function A() {
+      const [isShown, setIsShown] = React.useState(false);
+      setA = setIsShown;
+      return (
+        <section>
+          {isShown && (
+            <div>
+              {child}
+              <Text text="1" />
+              <Text text="2" />
+              <Text text="3" />
+            </div>
+          )}
+        </section>
+      );
+    }
+    function Page() {
+      React.use(data);
+      return <div>{child}</div>;
+    }
+    function B() {
+      const [isShown, setIsShown] = React.useState(false);
+      setB = setIsShown;
+      tickB = React.useState(0)[1];
+      return <section>{isShown && <Page />}</section>;
+    }
+    const containerB = document.createElement('div');
+    const rootA = ReactDOMClient.createRoot(document.createElement('div'), {
+      identifierPrefix: 'a-',
+    });
+    const rootB = ReactDOMClient.createRoot(containerB, {
+      identifierPrefix: 'b-',
+    });
+    await act(() => {
+      rootA.render(<A />);
+      rootB.render(<B />);
+    });
+    // It waits for its data.
+    await act(() => React.startTransition(() => setB(true)));
+
+    React.startTransition(() => setA(true));
+    await waitFor(['1']);
+    // This pauses both.
+    ReactDOM.flushSync(() => tickB(1));
+    ReactDOM.flushSync(() => setA(false));
+    await act(() => resolve());
+    expect(containerB.querySelector('i').textContent).toMatch(/b-/);
+  });
 });
