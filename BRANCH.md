@@ -97,8 +97,8 @@ Put these two links in your `package.json` and install. It's the same for aube, 
 ```json
 {
   "dependencies": {
-    "react": "https://github.com/sebmck/react/releases/download/one-update-path-4cd071a6c7/react-4cd071a6c7.tgz",
-    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-4cd071a6c7/react-dom-4cd071a6c7.tgz"
+    "react": "https://github.com/sebmck/react/releases/download/one-update-path-0db9d4bd59/react-0db9d4bd59.tgz",
+    "react-dom": "https://github.com/sebmck/react/releases/download/one-update-path-0db9d4bd59/react-dom-0db9d4bd59.tgz"
   }
 }
 ```
@@ -109,8 +109,8 @@ They're the stable channel of React 19.3.0. Always use both from the same [relea
 
 **DevTools are different on this branch.** The React DevTools from the store don't work with it, and say that this React isn't supported. Each [release](https://github.com/sebmck/react/releases) has its own extension, called "React Developer Tools (one-update-path)". Use the one from the same release as your packages, and turn off the one from the store first.
 
-- **Chrome:** Unzip `react-devtools-chrome-4cd071a6c7.zip` into a folder that you keep. Open `chrome://extensions`, turn on "Developer mode", click "Load unpacked" and choose that folder.
-- **Firefox:** Open `about:debugging#/runtime/this-firefox`, click "Load Temporary Add-on" and choose `react-devtools-firefox-4cd071a6c7.zip`. Firefox removes it when it closes, because it isn't signed.
+- **Chrome:** Unzip `react-devtools-chrome-0db9d4bd59.zip` into a folder that you keep. Open `chrome://extensions`, turn on "Developer mode", click "Load unpacked" and choose that folder.
+- **Firefox:** Open `about:debugging#/runtime/this-firefox`, click "Load Temporary Add-on" and choose `react-devtools-firefox-0db9d4bd59.zip`. Firefox removes it when it closes, because it isn't signed.
 
 It doesn't update itself, so get the new one with each release. It also worked with React 19.3.1 when we tried it, so you can probably leave it on for your other apps.
 
@@ -136,7 +136,7 @@ The release has our own `@types/react`. It's the published one, plus what's stab
 ```json
 {
   "devDependencies": {
-    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-4cd071a6c7/types-react-4cd071a6c7.tgz",
+    "@types/react": "https://github.com/sebmck/react/releases/download/one-update-path-0db9d4bd59/types-react-0db9d4bd59.tgz",
     "@types/react-dom": "^19.3.0"
   }
 }
@@ -200,6 +200,8 @@ These are the ways to get there. The first started this branch, and the others b
 
 When the branch got somewhere, latest first, in Central Time. [Status](#-status) has the current numbers.
 
+- **Dec 22, 22:40:** Seventeenth release: [0db9d4b](https://github.com/sebmck/react/releases/tag/one-update-path-0db9d4bd59). Small updates are as fast in apps that render the whole document, like with Next.js, as in others. Moving the last of 3 rows takes 1.2x as long as with React today the first 500 times instead of 1.7x, and `startTransition` takes about as long as today.
+- **Dec 22, 22:23:** Updates with `startTransition` [go straight to their component](https://github.com/sebmck/react/commit/03bc7e7d08) too, an update in a hidden `Activity` renders once, and a page that opens leaves out work that a first mount doesn't need.
 - **Dec 22, 22:12:** Sixteenth release: [4cd071a](https://github.com/sebmck/react/releases/tag/one-update-path-4cd071a6c7). It has the faster small updates, but not yet for apps that render the whole document. Pages also [come to rest](https://github.com/sebmck/react/commit/8709d9a6d0) while they wait for data, which they didn't always do in the last two.
 - **Dec 22, 22:07:** Small updates [don't go through the root anymore](https://github.com/sebmck/react/commit/907bdecc2e). The first 500 times that one element changes take 5.0 µs each instead of 8.2, and React today takes 5.2. A component whose effect sets state takes 11.4 µs instead of 16.6, as long as today. After a warm-up, most small updates take 20 to 40% less time than with React today.
 - **Dec 22, 22:07:** Apps that render the whole document, like with Next.js, [get that too](https://github.com/sebmck/react/commit/b838972de8): 5.0 µs instead of 9.0. And one of a few rows [moves without the root](https://github.com/sebmck/react/commit/402f551f3f), so swapping two of 3 takes a third less time.
@@ -668,14 +670,15 @@ Nothing should be slower than in React today, so this comes before everything el
 
 | What's slower | State |
 | --- | --- |
-| The first 500 small updates | 🧪 [Merged](https://github.com/sebmck/react/commit/907bdecc2e), and most are at today's level. Three are still slower: an element that comes and goes (7.6 µs instead of 6.6), a parent that renders again and an effect that runs again (6.0 and 6.2 instead of 5.6 and 5.8). If the build joins functions that only call each other, they take 7.0, 5.4 and 5.4. That's ready and comes next |
+| The first 500 small updates | 🧪 [Merged](https://github.com/sebmck/react/commit/907bdecc2e), and most are at today's level. An element that comes and goes takes 8.8 µs instead of 7.0, and a parent that renders again 6.6 instead of 5.6. If the build joins functions that only call each other, all of these need less, and that comes next. Part of the difference is chance: the browser may collect garbage within the first 500 with one version and after them with the other. We're changing the benchmark so that this evens out |
+| The very first update after a page opens | 🧪 It takes about 80% more instructions than with React today, because the browser compiles 48 functions then instead of 20. Our newest changes made that worse, and we only noticed now. With a change that's reviewed, it's 57%, and with joined functions 53% |
 | `Activity` and `Suspense` | 🧪 `Suspense` is solved, but not merged yet. We [leave out a render that nobody needs](https://github.com/sebmck/react/issues/15), with a new rule that requests data as early as before. New data takes 10.4 µs to show then, and React today takes 13.9. The first 500 times take 29.1 and 29.7. It's being reviewed. For `Activity`, the faster small updates help, and so does asking the page less often for the focus, which is being tested. An update inside of a hidden one takes 11.6 µs instead of 12.8 with a change that's being reviewed, and React today takes 11.0. We're looking for the rest |
-| Swap or move one of a few rows | 🧪 [Merged](https://github.com/sebmck/react/commit/d7781b7dad). Swapping two of 3 rows takes 7.8 µs the first 500 times instead of 11.0, and React today takes 6.2. After a warm-up, it's 1.55 instead of 2.20, and today 1.85 |
-| `useTransition` and `startTransition` | 🧪 Solved, but not merged yet. Transitions take the same direct way as other small updates if nothing special is going on, and no longer do the work for view transitions if the app has none. The first 500 updates with `startTransition` take 9.75 µs then, and React today takes 10.6. After a warm-up, `useTransition` takes 3.0 µs instead of 3.75. It's being reviewed, and makes React 0.5 KB larger. Some large random apps with forms get up to 19% slower, so we have to find out why first |
-| Update a row while something next to it still waits for data | 🔨 33.6 µs instead of 24.6. We only started measuring that today, and are looking for the cause |
+| Swap or move one of a few rows | 🧪 [Merged](https://github.com/sebmck/react/commit/d7781b7dad), but not at today's level the first 500 times: swapping two of 3 rows takes 7.4 µs, and 6.4 with React today. Moving the last of 3 takes 6.8 instead of 5.6. After a warm-up, both are 1.2 to 1.3x faster than today. We're looking for what's left |
+| `useTransition` and `startTransition` | 🧪 [Merged](https://github.com/sebmck/react/commit/03bc7e7d08), and no longer slower. The first 500 updates with `startTransition` take 10.2 µs, and 10.4 with React today. After a warm-up, `startTransition` is 1.2x faster, and `useTransition` 1.3x |
+| Update a row while something next to it still waits for data | 🔨 33.4 µs instead of 25.0 the first 500 times. After a warm-up it's 1.1x faster than today. We're looking for the cause |
 | Open a page, or click while it opens | 🧪 React is done after 12.7 ms instead of 11.4 when a page opens, after 12.9 instead of 11.5 if it comes from a server, and with the first click while it opens after 14.2 instead of 11.8. The reason is compiling: about half of what a small page compiled when it hydrated never ran. With two changes that are being tested, small pages take 2% fewer instructions than with React today, large ones 6 to 12% more, and the click 13% more |
 | Go to another page, and back | 🔨 What's left is compiling: the browser compiles 242 functions in that moment, and 161 with React today. If the build marks the ones that run first, Chrome compiles them while the page loads. Then the first click and going to another page are faster than today, and so is opening the page, but every app gets 0.4 to 0.6 KB larger. [That's an open decision](https://github.com/sebmck/react/issues/16). Going back takes about 6% longer until React is done, because creating elements and setting their props costs more, but the page is painted about as soon as today. One simpler way for the props of new elements didn't change that |
-| Lists in Firefox | ⚪ Between 6% faster and 6% slower in the newest timing. Using objects again between updates would help there, but makes Chrome slower |
+| Nested components and rows with their own comparison in Firefox | 🔨 40 to 50% slower than with React today, after a warm-up. We found that with a new timing in Firefox today, and are looking for the cause. Other long lists were between 6% faster and 6% slower |
 
 ### In progress
 
@@ -694,7 +697,7 @@ Nothing should be slower than in React today, so this comes before everything el
 
 - **A field's handlers can run twice while the page hydrates,** if a script or a browser feature like autofill changes it after `hydrateRoot` ran, but before React has hydrated that part of the page. With `onChange={() => setOn(on => !on)}`, a box that a script clicks with `element.click()` is unticked again. Normal clicks, taps and typing aren't affected, because pressing a button or a key already hydrates that part. We tried those with real input in Chrome, Firefox and Safari's engine. We couldn't test real autofill or screen readers. React today often misses such a change instead, so the box is ticked but its state isn't. We're fixing it.
 - **A page from a server can keep rendering for good if it has a `SuspenseList`,** also once all data is there. That was 9 of 1,440 random pages. It needs another boundary that waits next to the list, and updates while the page hydrates. The page still responds, but it keeps the processor busy. React today finishes those pages. We're looking for the cause.
-- **A page can keep rendering until its data arrives,** if a component uses `useDeferredValue` with an initial value and then throws a promise, like some libraries do. The page still responds, but it uses a lot of processor time and battery. React today has the same problem in more cases. A fix for all of them is written and being tested.
+- **A page can keep rendering until its data arrives,** if a component uses `useDeferredValue` with an initial value and then throws a promise, like some libraries do. The page still responds, but it uses a lot of processor time and battery. In a `SuspenseList`, 2 of 16,000 random pages never stopped. React today has the same problem in more cases, and doesn't stop on those two either. A fix for all of them is written and being tested.
 - **Some data behind a fallback is requested later than with React today,** mostly within 300 ms after the fallback appeared, or in a `SuspenseList`. We had fixed that, but had to [take it back](https://github.com/sebmck/react/commit/8709d9a6d0), because pages could render without an end. It comes again with the fix for that.
 - **Some small updates still take longer than with React today the first 500 times,** for example rows that move, or `startTransition`. [The list](#whats-slower) has all of them. The browser hasn't optimized our code yet by then, so every function that runs counts, and people see most updates only a few times. That's why it comes before everything else. React asks once at the start whether anything special is going on, like a paused render, and if not, it leaves out everything it doesn't need then. These are the times of the most common ones on the main branch, compared to React today:
 
@@ -705,7 +708,7 @@ Nothing should be slower than in React today, so this comes before everything el
   | The first 500 | 🟢 4.8 µs instead of 5.0 | 🔴 6.0 µs instead of 5.6 | 🟢 8.0 µs instead of 8.2 |
   | After a warm-up | 🟢 0.75 µs instead of 1.10 | 🟢 0.90 µs instead of 1.35 | 🟢 2.9 µs instead of 3.5 |
 
-- **In Firefox, some updates of long lists take up to 6% longer than with React today.** Updating all of 4,000 rows takes 4.79 ms instead of 4.62, and 10,000 components that set their own state 5.8 instead of 5.6. The runs are about that far apart too. If 10,000 rows get new props, it's 6% faster than today. We said 15 to 35% before, from an older version. That was timed on a Mac with [18a5ded](https://github.com/sebmck/react/commit/18a5dedd83).
+- **In Firefox, two kinds of updates take up to 1.5x as long as with React today.** 40 components inside of each other take 6.8 µs instead of 4.8, and 4,000 rows with their own comparison that all change 2.7 ms instead of 1.8. Ten nested components take 10% longer. That was timed on a Mac with the newest release. In Chrome, the first one takes 8% longer and the second one isn't slower, so something in our code is only slow in Firefox. We're looking for it. Updates with `startTransition` are 18% faster there.
 - **A page that a transition shows inside of an element can start over** if something interrupts it, for example a router that puts pages into a `<main>`. React today always starts over, so it isn't worse, but that's what this branch is meant to solve. We're looking into it.
 - **Without `memo`, an interrupted page starts over if the component above it renders again,** for example because it has the text that someone types. Every finished row then renders again with each key, as in React today. [What we tried against that](#-lessons-and-dead-ends) had worse problems.
 - **Going to another page takes longer than with React today.** In [an ordinary app](#an-ordinary-app) with a processor that's 6 times slower, React is done after 29.8 ms instead of 26.6, the first time someone does it. The browser has to compile our second way of comparing, only for the few links that stay on the page. A version without that second way took 27.6 ms, but it [didn't work out](#-lessons-and-dead-ends). Going back is 4 to 6% slower until React is done.
