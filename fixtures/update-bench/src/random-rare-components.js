@@ -58,7 +58,19 @@ function createRareComponents(React, ReactDOM, tools) {
     );
   }
 
-  const kinds = [ForwardsRef];
+  // What it measures depends on the build, so this only checks that it changes nothing.
+  function HasProfiler({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      React.Profiler,
+      {id: 'p' + (state % 2), onRender() {}, key: state % 5 === 4 ? 'b' : 'a'},
+      createElement('u', getPathProps(id), state),
+      state % 3 === 2 ? null : renderChildren(node, id, value)
+    );
+  }
+
+  const kinds = [ForwardsRef, HasProfiler];
 
   return function Rare(props) {
     return createElement(kinds[props.node.id % kinds.length], props);
