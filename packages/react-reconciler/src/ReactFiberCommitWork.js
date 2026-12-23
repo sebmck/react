@@ -1750,86 +1750,44 @@ function commitMutationEffectsOnHoistable(
 
   if (flags & (Update | HostUpdate)) {
     const hoistableRoot = getHoistableRoot(currentHoistableContainer);
+    const type = finishedWork.type;
+    const props = finishedWork.memoizedProps;
     const currentResource = current !== null ? current.memoizedState : null;
     const newResource = finishedWork.memoizedState;
-    if (current === null) {
-      // We are mounting a new HostHoistable Fiber. We fork the mount
-      // behavior based on whether this instance is a Hoistable Instance
-      // or a Hoistable Resource
-      if (newResource === null) {
-        if (finishedWork.stateNode === null) {
-          // Initial mount. The instance has not been created yet, which
-          // happens during hydration (createHoistableInstance is normally
-          // called in beginWork's updateHostHoistable, but is skipped
-          // when hydrating).
-          if (offscreenSubtreeIsHidden) {
-            // We're inside a hidden Activity boundary. Create the
-            // instance off-document so we don't leak metadata into
-            // the head. It will be mounted by the reappear path when
-            // the Activity becomes visible.
-            finishedWork.stateNode = createHoistableInstance(
-              finishedWork.type,
-              finishedWork.memoizedProps,
-              root.containerInfo,
-              finishedWork,
-            );
-          } else {
-            finishedWork.stateNode = hydrateHoistable(
-              hoistableRoot,
-              finishedWork.type,
-              finishedWork.memoizedProps,
-              finishedWork,
-            );
-          }
-        } else if (!offscreenSubtreeIsHidden) {
-          // The instance was created in beginWork. Only mount it into
-          // the document if we're not inside a hidden Activity boundary.
-          mountHoistable(
-            hoistableRoot,
-            finishedWork.type,
-            finishedWork.stateNode,
-          );
+    // A Hoistable Instance never becomes a Hoistable Resource or the other way around.
+    // getResource throws then.
+    if (newResource !== null) {
+      if (currentResource !== newResource) {
+        if (currentResource !== null) {
+          releaseResource(currentResource);
         }
-      } else {
-        finishedWork.stateNode = acquireResource(
-          hoistableRoot,
-          newResource,
-          finishedWork.memoizedProps,
-        );
-      }
-    } else if (currentResource !== newResource) {
-      // We are moving to or from Hoistable Resource, or between different Hoistable Resources
-      if (currentResource === null) {
-        // Transitioning from Instance to Resource. Only unmount when the
-        // Instance is currently mounted in the document; hidden Activity
-        // boundaries keep instances off-document or detach them before
-        // this update is processed.
-        const instance = current.stateNode;
-        if (instance !== null && !offscreenSubtreeWasHidden) {
-          unmountHoistable(instance);
+        const instance = acquireResource(hoistableRoot, newResource, props);
+        if (current === null) {
+          finishedWork.stateNode = instance;
         }
-      } else {
-        releaseResource(currentResource);
       }
-      if (newResource === null) {
-        // Transitioning to an Instance. Only mount if visible; hidden
-        // Activity boundaries will mount via the reappear path.
-        if (!offscreenSubtreeIsHidden) {
-          mountHoistable(
-            hoistableRoot,
-            finishedWork.type,
-            finishedWork.stateNode,
-          );
-        }
-      } else {
-        acquireResource(hoistableRoot, newResource, finishedWork.memoizedProps);
+    } else if (current !== null) {
+      if (finishedWork.stateNode !== null) {
+        commitHostUpdate(finishedWork, props, current.memoizedProps);
       }
-    } else if (newResource === null && finishedWork.stateNode !== null) {
-      commitHostUpdate(
-        finishedWork,
-        finishedWork.memoizedProps,
-        current.memoizedProps,
-      );
+    } else if (finishedWork.stateNode !== null) {
+      // The instance was created in beginWork. Only mount it into
+      // the document if we're not inside a hidden Activity boundary.
+      if (!offscreenSubtreeIsHidden) {
+        mountHoistable(hoistableRoot, type, finishedWork.stateNode);
+      }
+    } else {
+      // Initial mount. The instance has not been created yet, which
+      // happens during hydration (createHoistableInstance is normally
+      // called in beginWork's updateHostHoistable, but is skipped
+      // when hydrating).
+      //
+      // If we're inside a hidden Activity boundary, create the instance
+      // off-document so we don't leak metadata into the head. It will be
+      // mounted by the reappear path when the Activity becomes visible.
+      finishedWork.stateNode = offscreenSubtreeIsHidden
+        ? createHoistableInstance(type, props, root.containerInfo, finishedWork)
+        : hydrateHoistable(hoistableRoot, type, props, finishedWork);
     }
   }
 }
@@ -4218,35 +4176,7 @@ function accumulateSuspenseyCommitOnFiber(
   suspendedState: SuspendedState,
 ) {
   switch (fiber.tag) {
-    case HostHoistable: {
-      recursivelyAccumulateSuspenseyCommit(
-        fiber,
-        committedLanes,
-        suspendedState,
-      );
-      if (fiber.flags & suspenseyCommitFlag) {
-        if (fiber.memoizedState !== null) {
-          suspendResource(
-            suspendedState,
-            getHoistableRoot(currentHoistableContainer),
-            fiber.memoizedState,
-            fiber.memoizedProps,
-          );
-        } else {
-          const instance = fiber.stateNode;
-          const type = fiber.type;
-          const props = fiber.memoizedProps;
-          // TODO: Allow sync lanes to suspend too with an opt-in.
-          if (
-            includesOnlySuspenseyCommitEligibleLanes(committedLanes) ||
-            maySuspendCommitInSyncRender(type, props)
-          ) {
-            suspendInstance(suspendedState, instance, type, props);
-          }
-        }
-      }
-      break;
-    }
+    case HostHoistable:
     case HostComponent: {
       recursivelyAccumulateSuspenseyCommit(
         fiber,
@@ -4254,15 +4184,21 @@ function accumulateSuspenseyCommitOnFiber(
         suspendedState,
       );
       if (fiber.flags & suspenseyCommitFlag) {
-        const instance = fiber.stateNode;
         const type = fiber.type;
         const props = fiber.memoizedProps;
-        // TODO: Allow sync lanes to suspend too with an opt-in.
-        if (
+        if (fiber.tag === HostHoistable && fiber.memoizedState !== null) {
+          suspendResource(
+            suspendedState,
+            getHoistableRoot(currentHoistableContainer),
+            fiber.memoizedState,
+            props,
+          );
+        } else if (
+          // TODO: Allow sync lanes to suspend too with an opt-in.
           includesOnlySuspenseyCommitEligibleLanes(committedLanes) ||
           maySuspendCommitInSyncRender(type, props)
         ) {
-          suspendInstance(suspendedState, instance, type, props);
+          suspendInstance(suspendedState, fiber.stateNode, type, props);
         }
       }
       break;

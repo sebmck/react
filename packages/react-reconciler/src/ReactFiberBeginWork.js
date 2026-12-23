@@ -1843,34 +1843,24 @@ function updateHostHoistable(
 ) {
   markRef(current, workInProgress);
 
-  if (current === null) {
-    const resource = getResource(
-      workInProgress.type,
-      null,
-      workInProgress.pendingProps,
-      null,
-    );
-    if (resource) {
-      workInProgress.memoizedState = resource;
-    } else {
-      if (!getIsHydrating()) {
-        // This is not a Resource Hoistable and we aren't hydrating so we construct the instance.
-        workInProgress.stateNode = createHoistableInstance(
-          workInProgress.type,
-          workInProgress.pendingProps,
-          getRootHostContainer(),
-          workInProgress,
-        );
-      }
-    }
-  } else {
-    // Get Resource may or may not return a resource. either way we stash the result
-    // on memoized state.
-    workInProgress.memoizedState = getResource(
-      workInProgress.type,
-      current.memoizedProps,
-      workInProgress.pendingProps,
-      current.memoizedState,
+  const type = workInProgress.type;
+  const nextProps = workInProgress.pendingProps;
+  // Get Resource may or may not return a resource. either way we stash the result
+  // on memoized state.
+  const resource = getResource(
+    type,
+    current === null ? null : current.memoizedProps,
+    nextProps,
+    current === null ? null : current.memoizedState,
+  );
+  workInProgress.memoizedState = resource;
+  if (current === null && !resource && !getIsHydrating()) {
+    // This is not a Resource Hoistable and we aren't hydrating so we construct the instance.
+    workInProgress.stateNode = createHoistableInstance(
+      type,
+      nextProps,
+      getRootHostContainer(),
+      workInProgress,
     );
   }
 
