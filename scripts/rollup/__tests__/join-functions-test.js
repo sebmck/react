@@ -113,6 +113,21 @@ function get(value) {
     expect(countCalls(joined, 'get')).toBe(0);
   });
 
+  it('does not make a RegExp again each time a function uses it', () => {
+    expectSameResult(`
+function main(a, b) {
+  const count = countMatches(/a/g, 'abaca');
+  return count;
+}
+function countMatches(expression, text) {
+  let count = 0;
+  while (isOn() && expression.exec(text) !== null) {
+    count++;
+  }
+  return count;
+}`);
+  });
+
   it('evaluates each argument once, also if it is not used', () => {
     const joined = expectSameResult(`
 function main(a, b) {

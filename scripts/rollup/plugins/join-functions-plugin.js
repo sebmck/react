@@ -58,7 +58,10 @@ function getMinifiedLength(functionPath) {
 // Whether something has the same value for as long as the function around it runs.
 function isConstant({node, scope}) {
   return (
-    (t.isLiteral(node) && !t.isTemplateLiteral(node)) ||
+    // Each time a RegExp literal runs, it makes a new object, with a lastIndex of its own.
+    (t.isLiteral(node) &&
+      !t.isTemplateLiteral(node) &&
+      !t.isRegExpLiteral(node)) ||
     isUndefined(node) ||
     (node.type === 'Identifier' &&
       scope.getBinding(node.name)?.constant === true)
