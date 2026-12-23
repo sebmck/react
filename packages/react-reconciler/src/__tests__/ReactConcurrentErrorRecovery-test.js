@@ -433,6 +433,70 @@ describe('ReactConcurrentErrorRecovery', () => {
       expect(root).toMatchRenderedOutput('Cfixed');
     });
 
+    it('does not show an error that the suspended transition fixes next to another one', async () => {
+      const setters = {};
+      // It only throws if its state is odd.
+      function Counter({name}) {
+        const [count, setCount] = React.useState(0);
+        setters[name] = () => setCount(c => c + 1);
+        if (count % 2 === 1) {
+          throw new Error(name + ' failed.');
+        }
+        return name + count;
+      }
+      await act(() => {
+        setOther(
+          <>
+            <ErrorBoundary>
+              <Counter name="D" />
+            </ErrorBoundary>
+            <ErrorBoundary>
+              <Counter name="E" />
+            </ErrorBoundary>
+          </>,
+        );
+      });
+      expect(root).toMatchRenderedOutput('AD0E0');
+      // The transition fixes D, but breaks E.
+      await act(() => {
+        startTransition(() => {
+          setContent(<Async text="C" />);
+          setters.D();
+          setters.E();
+        });
+      });
+      await act(() => setters.D());
+      expect(root).toMatchRenderedOutput('[Loading content]D2E failed.');
+      await act(() => resolves.C());
+      expect(root).toMatchRenderedOutput('CD2E failed.');
+    });
+
+    it('keeps the content if an update of something on the page errors', async () => {
+      const setters = {};
+      function Counter({name}) {
+        const [count, setCount] = React.useState(0);
+        setters[name] = () => setCount(c => c + 1);
+        if (count % 2 === 1) {
+          throw new Error(name + ' failed.');
+        }
+        return name + count;
+      }
+      await act(() => {
+        setOther(
+          <ErrorBoundary>
+            <Counter name="D" />
+          </ErrorBoundary>,
+        );
+      });
+      await act(() => {
+        startTransition(() => setContent(<Async text="C" />));
+      });
+      await act(() => setters.D());
+      expect(root).toMatchRenderedOutput('AD failed.');
+      await act(() => resolves.C());
+      expect(root).toMatchRenderedOutput('CD failed.');
+    });
+
     it('shows the error of an urgent update if a transition suspends in the shell', async () => {
       await act(() => {
         startTransition(() => setShell(<Async text="C" />));

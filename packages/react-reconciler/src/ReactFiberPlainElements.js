@@ -656,7 +656,12 @@ export function commitPlainChildren(
       if ((before as any).standIns !== undefined) {
         (after as any).standIns = kept;
       } else {
-        keepForNextEvents(after, kept);
+        // It's as old as the list before. Otherwise those of elements that commit often would
+        // never go away.
+        (recentStandIns.has(before) ? recentStandIns : olderStandIns).set(
+          after,
+          kept,
+        );
       }
     }
   }
@@ -698,15 +703,6 @@ function getKnownStandIns(nodes: PlainNodes): StandInList | void {
   );
 }
 
-function keepForNextEvents(nodes: PlainNodes, list: StandInList): void {
-  if (recentCount++ === MAX_RECENT_LISTS) {
-    olderStandIns = recentStandIns;
-    recentStandIns = new WeakMap();
-    recentCount = 1;
-  }
-  recentStandIns.set(nodes, list);
-}
-
 function getAllStandIns(fiber: Fiber, nodes: PlainNodes): Array<Fiber> {
   const {children} = fiber.memoizedProps;
   const list = getKnownStandIns(nodes) || createStandInList([]);
@@ -727,10 +723,22 @@ function getStandInForEvent(
   nodes: PlainNodes,
   index: number,
 ): Fiber {
+  // The first event has to compile every function that nothing called before, so this
+  // doesn't use the small ones.
   let list = recentStandIns.get(nodes);
   if (list === undefined) {
-    list = olderStandIns.get(nodes) || createStandInList([]);
-    keepForNextEvents(nodes, list);
+    list = olderStandIns.get(nodes) || {
+      fibers: [],
+      children: null,
+      elements: [],
+      parents: [],
+    };
+    if (recentCount++ === MAX_RECENT_LISTS) {
+      olderStandIns = recentStandIns;
+      recentStandIns = new WeakMap();
+      recentCount = 1;
+    }
+    recentStandIns.set(nodes, list);
   }
   const {children} = owner.memoizedProps;
   const fibers = list.fibers;
@@ -773,7 +781,11 @@ function listElements(
     if (hasText || !hasNoNode(child)) {
       parents.push(parent);
       const position = elements.push(child) - 1;
-      if (!hasText && hasChildNodes(child)) {
+      if (
+        !hasText &&
+        typeof child === 'object' &&
+        !shouldSetTextContent(child.type, child.props)
+      ) {
         listElements(child.props.children, position, elements, parents);
       }
     }
@@ -800,7 +812,6 @@ function addStandIn(
       list.fibers,
       position,
     );
-    setPropsOfStandIn(fiber, child);
     // It has no children until something asks for them, see getFirstStandIn.
     fiber.updateQueue = NoPlainNodes;
   }
@@ -829,7 +840,9 @@ function createStandIn(
   const fiber = (fibers[position] =
     typeof child === 'object'
       ? createFiberFromPlainElement(child, parent.mode)
-      : createFiberFromText('', parent.mode, NoLanes));
+      : // eslint-disable-next-line react-internal/safe-string-coercion
+        createFiberFromText('' + child, parent.mode, NoLanes));
+  fiber.memoizedProps = fiber.pendingProps;
   fiber.renderId = PermanentFiberId;
   fiber.stateNode = nodes[position];
   // While effects run, the parent can be one that's only used for this commit.

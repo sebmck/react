@@ -1,0 +1,14 @@
+diff --git a/packages/react-reconciler/src/ReactFiberCommitWork.js b/packages/react-reconciler/src/ReactFiberCommitWork.js
+index ecc7bbcae6..216971b6e4 100644
+--- a/packages/react-reconciler/src/ReactFiberCommitWork.js
++++ b/packages/react-reconciler/src/ReactFiberCommitWork.js
+@@ -2689,9 +2689,6 @@ function disappearLayoutEffects(
+       // Expected fallthrough to HostComponent
+     }
+     case HostComponent: {
+-      // TODO (Offscreen) Check: flags & RefStatic
+-      safelyDetachRef(finishedWork, finishedWork.return);
+-
+       // HostHoistable must not be attributed to fragment instances. HostText has
+       // its own case below.
+       commitFragmentInstanceDeletionEffects(finishedWork);

@@ -213,6 +213,42 @@ describe('connecting to React', () => {
   });
 
   // @reactVersion >= 19.3
+  it('only attaches to a production build of the same release', () => {
+    const previousVersion = process.env.DEVTOOLS_VERSION;
+    process.env.DEVTOOLS_VERSION = '8.0.1-2076715a04';
+    try {
+      const injectVersion = version => {
+        delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+        jest.resetModules();
+        const {installHook} = require('react-devtools-shared/src/hook');
+        hook = installHook(global, []);
+        const id = hook.inject({
+          bundleType: 0,
+          version,
+          reconcilerVersion: version,
+          rendererPackageName: 'react-dom',
+          dispatcherRef: {H: null},
+          forEachDirectUpdate() {},
+          getFirstStandIn: () => null,
+        });
+        return hook.rendererInterfaces.has(id);
+      };
+      expect(injectVersion('19.3.0+2076715a04')).toBe(true);
+      expect(hook.hasUnsupportedRendererAttached).toBe(false);
+      expect(injectVersion('19.3.0')).toBe(true);
+      expect(injectVersion('19.3.0+91a3473402')).toBe(false);
+      // They tell people about it.
+      expect(hook.hasUnsupportedRendererAttached).toBe(true);
+    } finally {
+      if (previousVersion === undefined) {
+        delete process.env.DEVTOOLS_VERSION;
+      } else {
+        process.env.DEVTOOLS_VERSION = previousVersion;
+      }
+    }
+  });
+
+  // @reactVersion >= 19.3
   it('inspects what is around a form after its action', async () => {
     install();
     // Browsers only submit a form that's in the page.

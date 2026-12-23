@@ -1,3 +1,4 @@
+import * as React from 'react';
 import {
   Activity,
   Component,
@@ -72,6 +73,12 @@ function Nested({depth, value}) {
   );
 }
 
+let onRender;
+function RowThatTells({value}) {
+  onRender?.();
+  return <Row index={0} value={value} />;
+}
+
 const RowWithComparison = memo(
   Title,
   (prevProps, nextProps) => prevProps.value === nextProps.value
@@ -93,6 +100,36 @@ function Data({promise}) {
   }, [value]);
   return <p>{value}</p>;
 }
+
+// One for each boundary, because in an app they wait for different data too.
+const neverResolves = [new Promise(() => {}), new Promise(() => {})];
+
+function RowThatWaits() {
+  return use(neverResolves[1]);
+}
+
+// Shows the fallback of the outer boundary all the time. React still renders what's in it with
+// each value, to request its data. `content` waits too, and doesn't change.
+const createWaitingCase = content => ({
+  App: forValue(value => (
+    <div>
+      <p title={value} />
+      <Suspense fallback={<i>Loading</i>}>
+        <Data promise={neverResolves[0]} />
+        {content}
+        <RowThatTells value={value} />
+      </Suspense>
+    </div>
+  )),
+  // It only gets to that row after it showed the fallback again.
+  async update(value) {
+    const isRendered = new Promise(resolve => (onRender = resolve));
+    flushSync(() => setValue(value));
+    await isRendered;
+  },
+  isAsync: true,
+  warmUp: 10000,
+});
 
 // An app whose only state is a number. `create` returns what's on the page for it.
 const forValue = create =>
@@ -351,6 +388,10 @@ function createUnusedEventCase(getTarget, name) {
   };
 }
 
+// V8 still compiles some of this again after 20,000 steps, and in some versions later than in
+// others.
+const WARM_UP = 40000;
+
 // V8 has compiled little of React by then. People see these more often than the later ones.
 const createFirstTimes = options => ({
   ...options,
@@ -384,12 +425,11 @@ const CASES = {
     update: value => waitForCommit(() => setValue(value)),
     isAsync: true,
   },
-  'one element, startTransition, after 40,000 times': {
+  'one element, startTransition': {
     App: OneElementWithEffect,
     update: value =>
       waitForCommit(() => startTransition(() => setValue(value))),
     isAsync: true,
-    warmUp: 40000,
   },
   'show other elements': {
     App: forValue(value =>
@@ -428,6 +468,21 @@ const CASES = {
       </Activity>
     )),
   },
+  // What an app does: React renders what's hidden once it has nothing else to do. In the case
+  // above, the next step always comes before that.
+  'hide and show a row with Activity, and React renders what is hidden': {
+    App: forValue(value => (
+      <Activity mode={value % 2 === 0 ? 'visible' : 'hidden'}>
+        <RowThatTells value={value} />
+      </Activity>
+    )),
+    async update(value) {
+      const isRendered = new Promise(resolve => (onRender = resolve));
+      flushSync(() => setValue(value));
+      await isRendered;
+    },
+    isAsync: true,
+  },
   'Suspense shows its fallback, then new data': {
     App: function App() {
       const [promise, setPromise] = useState(() => Promise.resolve(0));
@@ -449,6 +504,13 @@ const CASES = {
     isAsync: true,
     warmUp: 10000,
   },
+  'a row updates next to a boundary that waits, in one that waits too':
+    createWaitingCase(
+      <Suspense fallback={<i>Loading</i>}>
+        <RowThatWaits />
+        <Row index={1} value={0} />
+      </Suspense>
+    ),
   '10 components inside of each other': {
     App: forValue(value => <Nested depth={10} value={value} />),
   },
@@ -494,7 +556,11 @@ const CASES = {
   },
   'remove a root with Suspense and add it again': {
     App: () => null,
-    update(value) {
+    // React forgets a removed root in a microtask, and an app always gets there. Without
+    // waiting for it, each step looks through all roots of its batch, and that was half of
+    // what this measured.
+    isAsync: true,
+    async update(value) {
       root.unmount();
       root = createAppRoot();
       flushSync(() =>
@@ -505,7 +571,6 @@ const CASES = {
         )
       );
     },
-    warmUp: 10000,
     batch: 1000,
   },
   '4,000 rows with their own comparison, all change': {
@@ -566,6 +631,21 @@ const CASES = {
     batch: 20,
   },
 };
+// React 19 doesn't have it.
+const {SuspenseList} = React;
+if (SuspenseList !== undefined) {
+  CASES[
+    'a row updates next to a SuspenseList that waits, in a boundary that waits too'
+  ] = createWaitingCase(
+    <SuspenseList revealOrder="forwards" tail="collapsed">
+      {range(4, i => (
+        <Suspense key={i} fallback={<i>Loading</i>}>
+          {i === 1 ? <RowThatWaits /> : <Row index={i} value={0} />}
+        </Suspense>
+      ))}
+    </SuspenseList>
+  );
+}
 CASES['scroll in a page with 100 rows'] = createUnusedEventCase(() => {
   const copy = container.cloneNode(true);
   document.body.append(copy);
@@ -580,18 +660,35 @@ for (const name of [
   'the text of one element, flushSync',
   'one element in a parent that renders again, flushSync',
   'one element, setState',
+  'one element, startTransition',
+  'show other elements',
+  'swap two of 3 rows',
+  'move the last of 3 memo rows',
+  'a row updates next to a boundary that waits, in one that waits too',
+  ...(SuspenseList !== undefined
+    ? [
+        'a row updates next to a SuspenseList that waits, in a boundary that waits too',
+      ]
+    : []),
 ]) {
   CASES[`${name}, the first 500 times`] = createFirstTimes(CASES[name]);
 }
-CASES['one element, startTransition, the first 500 times'] = createFirstTimes(
-  CASES['one element, startTransition, after 40,000 times']
-);
 for (const count of [20, 200]) {
   for (const name of Object.keys(EVENTS)) {
     CASES[`${name} in a page with ${count} rows`] = createEventCase(
       name,
       count
     );
+  }
+}
+
+// The name says how often it ran before, because that matters more than most other things.
+for (const name of Object.keys(CASES)) {
+  const {warmUp = WARM_UP} = CASES[name];
+  if (warmUp > 0) {
+    const times = warmUp.toLocaleString('en');
+    CASES[`${name}, after ${times} times`] = CASES[name];
+    delete CASES[name];
   }
 }
 
@@ -630,7 +727,7 @@ window.measureCase = async name => {
     update = updateSync,
     isAsync = false,
     empty = isAsync ? async () => {} : () => {},
-    warmUp = 20000,
+    warmUp = WARM_UP,
     // The clock of a browser has steps of 0.1 ms, and some of these take 2 microseconds.
     batch = 2000,
     batches = 10,

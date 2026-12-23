@@ -52,8 +52,17 @@ async function main() {
   for (const build of builds) {
     scripts.push((await bundleWithBuild(build, 'src/small-app.js')).text);
   }
-  const allNames = await withNewBrowser(scripts[0], page =>
-    page.evaluate(() => window.caseNames)
+  const namesOfBuilds = [];
+  for (const script of scripts) {
+    namesOfBuilds.push(
+      await withNewBrowser(script, page =>
+        page.evaluate(() => window.caseNames)
+      )
+    );
+  }
+  // React 19 doesn't have everything that newer versions have.
+  const allNames = namesOfBuilds[0].filter(name =>
+    namesOfBuilds.every(names => names.includes(name))
   );
   const names = takePart(
     separator === -1
@@ -64,8 +73,9 @@ async function main() {
   );
   builds = addCopy(builds);
   scripts.push(scripts[0]);
+  const width = Math.max(...names.map(name => name.length)) + 2;
   console.log(
-    'microseconds'.padEnd(70) +
+    'microseconds'.padEnd(width) +
       builds.map(({name}) => name.padStart(18)).join('') +
       '  taken off'
   );
@@ -95,7 +105,7 @@ async function main() {
     saveRuns(name, builds, runs);
     const format = ms => (ms * 1000).toFixed(ms < 0.1 ? 2 : 0);
     console.log(
-      name.padEnd(70) +
+      name.padEnd(width) +
         runs.map(all => format(getMedian(all)).padStart(18)).join('') +
         format(getMedian(allEmpty)).padStart(11) +
         runs

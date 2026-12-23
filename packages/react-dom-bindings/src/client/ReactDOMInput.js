@@ -14,7 +14,6 @@ import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {isAttributeValue} from './DOMPropertyOperations';
 import {getToStringValue, toString} from './ToStringValue';
 import {
-  getTrackedValue,
   isCheckable,
   isChanging,
   track,
@@ -100,16 +99,19 @@ function setOrRemoveAttribute(
   node: HTMLInputElement,
   name: 'type' | 'name',
   value: any,
+  isNew: boolean,
 ): void {
   if (!isAttributeValue(value)) {
-    node.removeAttribute(name);
+    if (!isNew) {
+      node.removeAttribute(name);
+    }
     return;
   }
   if (__DEV__) {
     checkAttributeStringCoercion(value, name);
   }
   const stringValue = '' + value;
-  if (node.getAttribute(name) !== stringValue) {
+  if (isNew || node.getAttribute(name) !== stringValue) {
     node[name] = stringValue;
   }
 }
@@ -138,7 +140,7 @@ export function updateInput(
   }
 
   if (isOtherType || type !== lastProps.type) {
-    setOrRemoveAttribute(node, 'type', type);
+    setOrRemoveAttribute(node, 'type', type, false);
     currentType = node.type;
   }
 
@@ -219,7 +221,7 @@ export function updateInput(
     node.checked = toChecked(checked);
   }
 
-  setOrRemoveAttribute(node, 'name', name);
+  setOrRemoveAttribute(node, 'name', name, false);
 }
 
 export function initInput(
@@ -229,7 +231,7 @@ export function initInput(
 ) {
   const node: HTMLInputElement = element as any;
 
-  setOrRemoveAttribute(node, 'type', type);
+  setOrRemoveAttribute(node, 'type', type, !isHydrating);
 
   if (value != null || defaultValue != null) {
     const defaultValueStr =
@@ -284,8 +286,8 @@ export function initInput(
   node.defaultChecked = initialChecked;
 
   // Name needs to be set at the end so that it applies atomically to connected radio buttons.
-  setOrRemoveAttribute(node, 'name', name);
-  track(node, getTrackedValue(node));
+  setOrRemoveAttribute(node, 'name', name, !isHydrating);
+  track(node, null);
 }
 
 /** @noinline */
