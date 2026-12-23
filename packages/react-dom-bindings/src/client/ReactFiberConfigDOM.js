@@ -4835,11 +4835,6 @@ type StylesheetState = {
   preload: null | HTMLLinkElement,
 };
 
-type StyleTagProps = {
-  'data-href': string,
-  'data-precedence': string,
-  [string]: mixed,
-};
 type StylesheetProps = {
   rel: 'stylesheet',
   href: string,
@@ -5138,58 +5133,41 @@ function preinitStyle(
     const key = getStyleKey(href);
     precedence = precedence || 'default';
 
-    // Check if this resource already exists
-    let resource = styles.get(key);
-    if (resource) {
+    if (styles.has(key)) {
       // We can early return. The resource exists and there is nothing
       // more to do
       return;
     }
 
-    const state: StylesheetState = {
-      loading: NotLoaded,
-      preload: null,
-    };
-
+    const resource = createStylesheetResource();
+    const {state} = resource;
+    resource.count = 1;
     // Attempt to hydrate instance from DOM
-    let instance: null | Instance = ownerDocument.querySelector(
+    const instance = (resource.instance = ownerDocument.querySelector(
       getStylesheetSelectorFromKey(key),
-    );
+    ));
     if (instance) {
-      state.loading = Loaded | Inserted;
+      state.loading = Loaded;
     } else {
       // Construct a new instance and insert it
-      const stylesheetProps = Object.assign(
-        {
-          rel: 'stylesheet',
-          href,
-          'data-precedence': precedence,
-        } as StylesheetProps,
-        options,
-      );
-      const link = (instance = createStylesheetInstance(
+      const link = (resource.instance = createStylesheetInstance(
         ownerDocument,
         key,
-        stylesheetProps,
+        Object.assign(
+          {
+            rel: 'stylesheet',
+            href,
+            'data-precedence': precedence,
+          } as StylesheetProps,
+          options,
+        ),
       ));
       trackLoadingState(link, state);
-
-      state.loading |= Inserted;
-      insertStylesheet(instance, precedence, ownerDocument);
+      insertStylesheet(link, precedence, ownerDocument);
       stylesheetIndexes = null;
     }
-
-    // Construct a Resource and cache it
-    // $FlowFixMe[incompatible-type]
-    resource = {
-      type: 'stylesheet',
-      instance,
-      count: 1,
-      state,
-    };
-    // $FlowFixMe[incompatible-type]
+    state.loading |= Inserted;
     styles.set(key, resource);
-    return;
   }
 }
 
@@ -5289,12 +5267,6 @@ function trackLoadingState(instance: Instance, state: StylesheetState): void {
   });
 }
 
-type StyleTagQualifyingProps = {
-  href: string,
-  precedence: string,
-  [string]: mixed,
-};
-
 type StylesheetQualifyingProps = {
   rel: 'stylesheet',
   href: string,
@@ -5302,8 +5274,15 @@ type StylesheetQualifyingProps = {
   [string]: mixed,
 };
 
-function createResource(type: 'style' | 'script' | 'void'): any {
-  return {type, instance: null, count: 0, state: null};
+function createResource(
+  type: 'stylesheet' | 'style' | 'script' | 'void',
+  state: null | StylesheetState,
+): any {
+  return {type, instance: null, count: 0, state};
+}
+
+function createStylesheetResource(): StylesheetResource {
+  return createResource('stylesheet', {loading: NotLoaded, preload: null});
 }
 
 function getOrCreateResource(
@@ -5313,7 +5292,7 @@ function getOrCreateResource(
 ): Resource {
   let resource = resources.get(key);
   if (!resource) {
-    resource = createResource(type);
+    resource = createResource(type, null);
     resources.set(key, resource);
   }
   return resource;
@@ -5348,96 +5327,41 @@ export function getResource(
           'style',
         );
       }
-      return createResource('void');
+      return createResource('void', null);
     }
     case 'link': {
-      if (
+      const isStylesheet =
         pendingProps.rel === 'stylesheet' &&
         typeof pendingProps.href === 'string' &&
-        typeof pendingProps.precedence === 'string'
-      ) {
-        const qualifiedProps: StylesheetQualifyingProps = pendingProps;
-        const key = getStyleKey(qualifiedProps.href);
-
-        const styles = getResourcesFromRoot(resourceRoot).hoistableStyles;
-
-        let resource = styles.get(key);
-        if (!resource) {
-          // We asserted this above but Flow can't figure out that the type satisfies
-          const ownerDocument = getDocumentFromRoot(resourceRoot);
-          resource = {
-            type: 'stylesheet',
-            instance: null,
-            count: 0,
-            state: {
-              loading: NotLoaded,
-              preload: null,
-            },
-          } as StylesheetResource;
-          styles.set(key, resource);
-          const instance = ownerDocument.querySelector(
-            getStylesheetSelectorFromKey(key),
-          );
-          if (instance) {
-            const loadingState: ?Promise<mixed> = (instance as any)._p;
-            if (loadingState) {
-              // This instance is inserted as part of a boundary reveal and is not yet
-              // loaded
-            } else {
-              // This instance is already loaded
-              resource.instance = instance;
-              resource.state.loading = Loaded | Inserted;
-            }
-          } else {
-            // We don't have an instance we need to preload it instead
-            // $FlowFixMe[incompatible-type] -- the key we use here can only match non module preloads
-            let preloadProps: void | PreloadProps = preloadPropsMap.get(key);
-            if (!preloadProps) {
-              preloadProps = preloadPropsFromStylesheet(qualifiedProps);
-              preloadPropsMap.set(key, preloadProps);
-            }
-
-            preloadStylesheet(ownerDocument, key, preloadProps, resource.state);
-          }
-        }
-        if (currentProps && currentResource === null) {
-          // This node was previously an Instance type and is becoming a Resource type
-          // For now we error because we don't support flavor changes
-          let diff = '';
-          if (__DEV__) {
-            diff = `
+        typeof pendingProps.precedence === 'string';
+      const resource = isStylesheet
+        ? getStylesheetResource(resourceRoot, pendingProps)
+        : null;
+      if (currentProps && (currentResource === null) === isStylesheet) {
+        // This node was previously an Instance type and is becoming a Resource type, or the
+        // other way around. For now we error because we don't support flavor changes
+        let diff = '';
+        if (__DEV__) {
+          diff = `
 
   - ${describeLinkForResourceErrorDEV(currentProps)}
   + ${describeLinkForResourceErrorDEV(pendingProps)}`;
-          }
-          throw new Error(
-            'Expected <link> not to update to be updated to a stylesheet with precedence.' +
-              ' Check the `rel`, `href`, and `precedence` props of this component.' +
-              ' Alternatively, check whether two different <link> components render in the same slot or share the same key.' +
-              diff,
-          );
         }
-        return resource;
-      } else {
-        if (currentProps && currentResource !== null) {
-          // This node was previously a Resource type and is becoming an Instance type
-          // For now we error because we don't support flavor changes
-          let diff = '';
-          if (__DEV__) {
-            diff = `
-
-  - ${describeLinkForResourceErrorDEV(currentProps)}
-  + ${describeLinkForResourceErrorDEV(pendingProps)}`;
-          }
-          throw new Error(
-            'Expected stylesheet with precedence to not be updated to a different kind of <link>.' +
-              ' Check the `rel`, `href`, and `precedence` props of this component.' +
-              ' Alternatively, check whether two different <link> components render in the same slot or share the same key.' +
-              diff,
-          );
-        }
-        return null;
+        throw isStylesheet
+          ? new Error(
+              'Expected <link> not to update to be updated to a stylesheet with precedence.' +
+                ' Check the `rel`, `href`, and `precedence` props of this component.' +
+                ' Alternatively, check whether two different <link> components render in the same slot or share the same key.' +
+                diff,
+            )
+          : new Error(
+              'Expected stylesheet with precedence to not be updated to a different kind of <link>.' +
+                ' Check the `rel`, `href`, and `precedence` props of this component.' +
+                ' Alternatively, check whether two different <link> components render in the same slot or share the same key.' +
+                diff,
+            );
       }
+      return resource;
     }
     case 'script': {
       const async = pendingProps.async;
@@ -5454,7 +5378,7 @@ export function getResource(
           'script',
         );
       }
-      return createResource('void');
+      return createResource('void', null);
     }
     default: {
       throw new Error(
@@ -5462,6 +5386,40 @@ export function getResource(
       );
     }
   }
+}
+
+function getStylesheetResource(
+  resourceRoot: HoistableRoot,
+  props: StylesheetQualifyingProps,
+): Resource {
+  const key = getStyleKey(props.href);
+  const styles = getResourcesFromRoot(resourceRoot).hoistableStyles;
+  const existingResource = styles.get(key);
+  if (existingResource) {
+    return existingResource;
+  }
+  const resource = createStylesheetResource();
+  styles.set(key, resource);
+  const ownerDocument = getDocumentFromRoot(resourceRoot);
+  const instance = ownerDocument.querySelector(
+    getStylesheetSelectorFromKey(key),
+  );
+  if (!instance) {
+    // We don't have an instance we need to preload it instead
+    // $FlowFixMe[incompatible-type] -- the key we use here can only match non module preloads
+    let preloadProps: void | PreloadProps = preloadPropsMap.get(key);
+    if (!preloadProps) {
+      preloadProps = preloadPropsFromStylesheet(props);
+      preloadPropsMap.set(key, preloadProps);
+    }
+    preloadStylesheet(ownerDocument, key, preloadProps, resource.state);
+  } else if (!(instance as any)._p) {
+    // Otherwise, this instance is inserted as part of a boundary reveal and is not yet
+    // loaded
+    resource.instance = instance;
+    resource.state.loading = Loaded | Inserted;
+  }
+  return resource;
 }
 
 function describeLinkForResourceErrorDEV(props: any) {
@@ -5507,18 +5465,6 @@ function describeLinkForResourceErrorDEV(props: any) {
   return '';
 }
 
-function styleTagPropsFromRawProps(
-  rawProps: StyleTagQualifyingProps,
-): StyleTagProps {
-  return {
-    ...rawProps,
-    'data-href': rawProps.href,
-    'data-precedence': rawProps.precedence,
-    href: null,
-    precedence: null,
-  };
-}
-
 function getAttributeSelector(name: string, value: string): string {
   return `[${name}="${escapeSelectorAttributeValueInsideDoubleQuotes(value)}"]`;
 }
@@ -5535,15 +5481,6 @@ function getPreloadStylesheetSelectorFromKey(key: string) {
   return `link[rel="preload"][as="style"]${key}`;
 }
 
-function stylesheetPropsFromRawProps(
-  rawProps: StylesheetQualifyingProps,
-): StylesheetProps {
-  return {
-    ...rawProps,
-    'data-precedence': rawProps.precedence,
-    precedence: null,
-  };
-}
 /** @noinline */
 function preloadStylesheet(
   ownerDocument: Document,
@@ -5596,103 +5533,94 @@ function getScriptSelectorFromKey(key: string): string {
   return 'script[async]' + key;
 }
 
+// Whether it's a stylesheet that React still has to put on the page.
+export function mayResourceSuspendCommit(resource: Resource): boolean {
+  return (
+    resource.type === 'stylesheet' &&
+    (resource.state.loading & Inserted) === NotLoaded
+  );
+}
+
+// Finds the element of a stylesheet, or creates it without inserting it.
+function resolveStylesheetInstance(
+  hoistableRoot: HoistableRoot,
+  resource: StylesheetResource,
+  props: StylesheetQualifyingProps,
+): Instance {
+  const key = getStyleKey(props.href);
+  const existing = hoistableRoot.querySelector(
+    getStylesheetSelectorFromKey(key),
+  );
+  if (existing) {
+    resource.state.loading |= Inserted;
+  }
+  return (
+    existing ||
+    createStylesheetInstance(getDocumentFromRoot(hoistableRoot), key, {
+      ...props,
+      'data-precedence': props.precedence,
+      precedence: null,
+    })
+  );
+}
+
+// Many pages only have a title and such, and don't compile this then.
+/** @noinline */
 export function acquireResource(
   hoistableRoot: HoistableRoot,
   resource: Resource,
   props: any,
 ): null | Instance {
   resource.count++;
-  if (resource.instance === null) {
+  let instance: null | Instance = resource.instance;
+  if (instance === null) {
     const ownerDocument = getDocumentFromRoot(hoistableRoot);
     // If this exists, it was already in the DOM.
-    let instance: null | Instance;
     switch (resource.type) {
       case 'style': {
-        const qualifiedProps: StyleTagQualifyingProps = props;
-        instance =
-          getStylesheetIndex(hoistableRoot).styles.get(qualifiedProps.href) ||
-          null;
+        const {href, precedence} = props;
+        instance = getStylesheetIndex(hoistableRoot).styles.get(href) || null;
         if (!instance) {
           instance = ownerDocument.createElement('style');
-          setInitialProperties(
-            instance,
-            'style',
-            styleTagPropsFromRawProps(props),
-          );
+          setInitialProperties(instance, 'style', {
+            ...props,
+            'data-href': href,
+            'data-precedence': precedence,
+            href: null,
+            precedence: null,
+          });
           // TODO: `style` does not have loading state for tracking insertions. I
           // guess because these aren't suspensey? Not sure whether this is a
           // factoring smell.
-          // resource.state.loading |= Inserted;
-          insertStylesheet(instance, qualifiedProps.precedence, hoistableRoot);
+          insertStylesheet(instance, precedence, hoistableRoot);
         }
         break;
       }
       case 'stylesheet': {
-        // This typing is enforce by `getResource`. If we change the logic
-        // there for what qualifies as a stylesheet resource we need to ensure
-        // this cast still makes sense;
-        const qualifiedProps: StylesheetQualifyingProps = props;
-        const key = getStyleKey(qualifiedProps.href);
-        resource.state.loading |= Inserted;
-        instance = hoistableRoot.querySelector(
-          getStylesheetSelectorFromKey(key),
-        );
-        if (!instance) {
-          instance = createStylesheetInstance(
-            ownerDocument,
-            key,
-            stylesheetPropsFromRawProps(props),
-          );
-          insertStylesheet(instance, qualifiedProps.precedence, hoistableRoot);
-        }
+        instance = resolveStylesheetInstance(hoistableRoot, resource, props);
         break;
       }
       case 'script': {
-        // This typing is enforce by `getResource`. If we change the logic
-        // there for what qualifies as a stylesheet resource we need to ensure
-        // this cast still makes sense;
-        const scriptProps: ScriptProps = props;
-        const key = getScriptKey(scriptProps.src);
+        const key = getScriptKey(props.src);
         instance =
           hoistableRoot.querySelector(getScriptSelectorFromKey(key)) ||
-          insertScript(ownerDocument, key, {...scriptProps});
+          insertScript(ownerDocument, key, {...props});
         break;
       }
-      case 'void': {
-        return null;
-      }
       default: {
-        throw new Error(
-          `acquireResource encountered a resource type it did not expect: "${resource.type}". this is a bug in React.`,
-        );
+        return null;
       }
     }
     markNodeAsHoistable(instance);
     resource.instance = instance;
-  } else {
-    // In the case of stylesheets, they might have already been assigned an
-    // instance during `suspendResource`. But that doesn't mean they were
-    // inserted, because the commit might have been interrupted. So we need to
-    // check now.
-    //
-    // The other resource types are unaffected because they are not
-    // yet suspensey.
-    //
-    // TODO: This is a bit of a code smell. Consider refactoring how
-    // `suspendResource` and `acquireResource` work together. The idea is that
-    // `suspendResource` does all the same stuff as `acquireResource` except
-    // for the insertion.
-    if (
-      resource.type === 'stylesheet' &&
-      (resource.state.loading & Inserted) === NotLoaded
-    ) {
-      const qualifiedProps: StylesheetQualifyingProps = props;
-      const instance: Instance = resource.instance;
-      resource.state.loading |= Inserted;
-      insertStylesheet(instance, qualifiedProps.precedence, hoistableRoot);
-    }
   }
-  return resource.instance;
+  // `suspendResource` can have created a stylesheet already. But that doesn't mean it was
+  // inserted, because the commit might have been interrupted. So this is for both.
+  if (mayResourceSuspendCommit(resource)) {
+    (resource as any).state.loading |= Inserted;
+    insertStylesheet(instance, props.precedence, hoistableRoot);
+  }
+  return instance;
 }
 
 export function releaseResource(resource: Resource): void {
@@ -6153,13 +6081,6 @@ export function maySuspendCommitInSyncRender(
   return false;
 }
 
-export function mayResourceSuspendCommit(resource: Resource): boolean {
-  return (
-    resource.type === 'stylesheet' &&
-    (resource.state.loading & Inserted) === NotLoaded
-  );
-}
-
 export function preloadInstance(
   instance: Instance,
   type: Type,
@@ -6262,57 +6183,47 @@ export function suspendResource(
   resource: Resource,
   props: any,
 ): void {
-  if (resource.type === 'stylesheet') {
-    if (typeof props.media === 'string') {
-      // If we don't currently match media we avoid suspending on this resource
-      // and let it insert on the mutation path
-      if (matchMedia(props.media).matches === false) {
-        return;
+  if (
+    !mayResourceSuspendCommit(resource) ||
+    // If we don't currently match media we avoid suspending on this resource
+    // and let it insert on the mutation path
+    (typeof props.media === 'string' &&
+      matchMedia(props.media).matches === false)
+  ) {
+    return;
+  }
+  const stylesheet: StylesheetResource = resource as any;
+  const stylesheetState = stylesheet.state;
+  if (stylesheet.instance === null) {
+    const instance = (stylesheet.instance = resolveStylesheetInstance(
+      hoistableRoot,
+      stylesheet,
+      props,
+    ));
+    markNodeAsHoistable(instance);
+    if (stylesheetState.loading & Inserted) {
+      // If this instance has a loading state it came from the Fizz runtime.
+      // If there is not loading state it is assumed to have been server rendered
+      // as part of the preamble and therefore synchronously loaded. It could have
+      // errored however which we still do not yet have a means to detect. For now
+      // we assume it is loaded.
+      const loadingState: any = (instance as any)._p;
+      if (loadingState && typeof loadingState.then === 'function') {
+        waitForLoading(state, loadingState);
       }
+      return;
     }
-    if ((resource.state.loading & Inserted) === NotLoaded) {
-      if (resource.instance === null) {
-        const qualifiedProps: StylesheetQualifyingProps = props;
-        const key = getStyleKey(qualifiedProps.href);
+  }
 
-        // Attempt to hydrate instance from DOM
-        const instance: null | Instance = hoistableRoot.querySelector(
-          getStylesheetSelectorFromKey(key),
-        );
-        if (instance) {
-          // If this instance has a loading state it came from the Fizz runtime.
-          // If there is not loading state it is assumed to have been server rendered
-          // as part of the preamble and therefore synchronously loaded. It could have
-          // errored however which we still do not yet have a means to detect. For now
-          // we assume it is loaded.
-          const loadingState: any = (instance as any)._p;
-          if (loadingState && typeof loadingState.then === 'function') {
-            waitForLoading(state, loadingState);
-          }
-          resource.state.loading |= Inserted;
-          resource.instance = instance;
-          markNodeAsHoistable(instance);
-          return;
-        }
+  // It's inserted once the commit is ready.
+  if (state.stylesheets === null) {
+    state.stylesheets = new Map();
+  }
+  state.stylesheets.set(stylesheet, hoistableRoot);
 
-        // It's inserted once the commit is ready.
-        resource.instance = createStylesheetInstance(
-          getDocumentFromRoot(hoistableRoot),
-          key,
-          stylesheetPropsFromRawProps(props),
-        );
-      }
-
-      if (state.stylesheets === null) {
-        state.stylesheets = new Map();
-      }
-      state.stylesheets.set(resource, hoistableRoot);
-
-      const preloadEl = resource.state.preload;
-      if (preloadEl && (resource.state.loading & Settled) === NotLoaded) {
-        waitForLoading(state, preloadEl);
-      }
-    }
+  const preloadElement = stylesheetState.preload;
+  if (preloadElement && (stylesheetState.loading & Settled) === NotLoaded) {
+    waitForLoading(state, preloadElement);
   }
 }
 
@@ -6502,7 +6413,7 @@ function insertSuspendedStylesheets(
   stylesheetIndexes = null;
   resources.forEach((root, resource) => {
     // Otherwise it was inserted by another root committing.
-    if ((resource.state.loading & Inserted) === NotLoaded) {
+    if (mayResourceSuspendCommit(resource)) {
       // We only call this after we have constructed an instance so we assume it here
       const instance: Instance = resource.instance as any;
       waitForLoading(state, instance);
