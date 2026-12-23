@@ -345,18 +345,15 @@ export function reconcileChildren(
   if (
     current !== null &&
     current.child !== null &&
+    // If all of them go, there's nothing to compare. The first time is often a root that
+    // unmounts, and comparing them would compile twice as much code for that.
+    nextChildren != null &&
     (mode & OtherChildrenMode) === NoMode &&
     canRenderPartialChildren(current, renderLanes)
   ) {
     workInProgress.child = current.child;
     if (
-      updateChildrenDirectly(
-        current,
-        workInProgress,
-        // That's how it's told to look for updates in the same ones.
-        nextChildren === undefined ? null : nextChildren,
-        renderLanes,
-      )
+      updateChildrenDirectly(current, workInProgress, nextChildren, renderLanes)
     ) {
       return;
     }
