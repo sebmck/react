@@ -98,7 +98,7 @@ Of the 76 steps in Firefox, 29 are clearly faster. One is slower, scrolling in t
 | TodoMVC with React | 82.8 ms | 76.3 ms | 🟢 7.9% less (2.6 to 13.0) | 2.5% |
 | **All of them** | **294 ms** | **285 ms** | **⚪ 2.8% less (-0.1 to 5.7)** | **2.1%** |
 
-Of the 76 steps there, 12 are clearly faster and 13 clearly slower. The largest losses are loading older messages in the chat room (73.4 to 84.2 ms, 15% more), changing the order of comments (87.3 to 96.7, 11% more), searching while typing (114 to 125, 9% more) and opening a dialog in the social network (57.8 to 62.9, 9% more). Nearly all of the slower steps create many elements at once. We don't know the reason yet.
+Of the 76 steps there, 12 are clearly faster and 13 clearly slower. The largest losses are loading older messages in the chat room (73.4 to 84.2 ms, 15% more), changing the order of comments (87.3 to 96.7, 11% more), searching while typing (114 to 125, 9% more) and opening a dialog in the social network (57.8 to 62.9, 9% more). Nearly all of the slower steps create many elements at once. We don't know the reason yet, but it isn't what React does to the page: in the chat room's three slower steps, it makes the same changes in the same order as React today. So it's our JavaScript, or what the browser does around it.
 
 **In Chrome's engine, some steps inside of the apps are slower too.** Of 76 that are measured alone, 12 are clearly faster and 7 clearly slower. About two of each would look like that by chance.
 
