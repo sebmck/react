@@ -10,7 +10,7 @@
 //                     again, so remove its folder in <folder>/ran to repeat it.
 //   LIBRARIES=<folder>   Also run the tests of libraries, see library-tests.js. Only on Linux.
 //   CORES=32          How many cores it can use. The default is half of them.
-//   GUIDE=<file>      Also put the tables into this file, such as ../../BRANCH_PERFORMANCE.md.
+//   GUIDE=<file>      Also put the tables into this file, such as ../../BRANCH_TESTING.md.
 //   SCORECARD=<folder>   Also write coverage.json for scorecard.js, into its results of this
 //                     commit.
 //

@@ -1,60 +1,183 @@
 # How fast is this branch?
 
-All performance numbers of [this branch](BRANCH.md), compared with React today. What's slower comes first, everywhere. If something isn't measured, it says so.
+Every performance number of [this branch](BRANCH.md), compared with React today, and exactly how each was measured. If something isn't measured, it says so.
 
 <!-- contents -->
 
-- [The short answers](#the-short-answers)
-- [How the numbers stay honest](#how-the-numbers-stay-honest)
-- [Speedometer 3](#speedometer-3)
-- [How much our tests reach](#how-much-our-tests-reach)
+- [The results](#the-results)
+- [What is compared](#what-is-compared)
 - [What’s slower](#whats-slower)
 - [What’s faster](#whats-faster)
-- [Small updates](#small-updates)
-- [Small changes and events](#small-changes-and-events)
+- [Speedometer](#speedometer)
+- [Real apps](#real-apps)
 - [An ordinary app](#an-ordinary-app)
+- [Small updates](#small-updates)
 - [Create, change and clear lists](#create-change-and-clear-lists)
 - [Long lists and big pages](#long-lists-and-big-pages)
 - [Memory and size](#memory-and-size)
-- [Real apps](#real-apps)
-- [In each browser](#in-each-browser)
+- [Where the time goes](#where-the-time-goes)
 - [How far from the floor](#how-far-from-the-floor)
 - [Does the larger bundle matter?](#does-the-larger-bundle-matter)
 - [What the extra size buys](#what-the-extra-size-buys)
+- [How many instructions actions take](#how-many-instructions-actions-take)
+- [What isn’t measured](#what-isnt-measured)
+- [The rules for these numbers](#the-rules-for-these-numbers)
 - [How to measure it yourself](#how-to-measure-it-yourself)
-- [Profiling](#profiling)
+- [All numbers](#all-numbers)
 
 <!-- /contents -->
 
-## The short answers
+## The results
 
-| Question | Where we are | What speaks against it |
+🟢 is faster than with React today, 🔴 is slower, and ⚪ is about the same or unclear. Each cell counts apps, actions or cases. "Release" is the one that was measured, and the newest is [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67).
+
+| Benchmark | What it is | Release | Chrome's engine | Firefox | Safari's engine |
+| --- | --- | --- | --- | --- | --- |
+| [Speedometer](#speedometer) | 8 apps that others wrote | 23 | 🟢 4, 🔴 0, ⚪ 4. All together 🟢 4.2% less time | 🟢 7, 🔴 0, ⚪ 1. All together 🟢 9.0% less | 🟢 4, 🔴 1, ⚪ 3. All together ⚪ 2.8% less |
+| [Real apps](#real-apps) | 33 actions in 7 apps made with popular libraries | 24 | 🟢 54, 🔴 16, ⚪ 222 of 292 times | Not measured | Not measured |
+| [An ordinary app](#an-ordinary-app) | 23 actions in an app of ours, until React is done | 21 | 🟢 5, 🔴 9, ⚪ 9 | 🟢 6, 🔴 10, ⚪ 7 | 🟢 4, 🔴 11, ⚪ 8 |
+| [Small updates](#small-updates) | 53 small cases: one update, click or key | 23 | 🟢 42, 🔴 6, ⚪ 5 | 🟢 34, 🔴 7, ⚪ 12 | 🟢 19, 🔴 2, ⚪ 32 |
+| [Long lists](#long-lists-and-big-pages) | 27 things in lists of up to 16,000 rows | 17 and 25 | Mostly 🟢, up to 400x. 🔴 13% slower: 100 chains of 300 nested components | Not measured | Not measured |
+| [Memory](#memory-and-size) | 10,000 rows, and an ordinary page | 25 | 🟢 9 to 42% less with 10,000 rows, 🔴 4% more in an ordinary page | Not measured | Not measured |
+| [Size](#memory-and-size) | `react-dom/client` in a small app, gzipped | 25 | 🔴 13% larger with `createRoot`, 🔴 22% with `hydrateRoot` | The same file | The same file |
+
+**In short:** small updates and long lists are mostly faster. An ordinary app is mostly slower the first time that something happens: opening it, the first click and going to another page take 7 to 18% longer until React is done, which is 1 to 3 ms on a fast Mac. React is larger, so [a first visit takes longer too](#does-the-larger-bundle-matter).
+
+**Not measured at all:** Safari itself, phones, and any graphics card or screen. "Safari's engine" is always Playwright's build of WebKit.
+
+## What is compared
+
+### The two versions of React
+
+Both are always production builds from the stable channel. That's what an app gets from npm, so without experimental features. Nothing here compares development builds.
+
+| | React today | This branch |
 | --- | --- | --- |
-| **Is it faster?** | Small updates and long lists mostly are: in Chrome's engine, 42 of 53 small cases are faster and 6 slower. **An ordinary app mostly isn't:** [opening pages and going to another one](#the-ordinary-app-in-each-browser) take 7 to 18% longer until React is done | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.4x as long](BRANCH.md#known-gaps) |
-| **Does the larger bundle matter?** | [Yes, a little, on each first visit](#does-the-larger-bundle-matter). A page can be used 6 to 25 ms later than with React today on a fast connection, and 50 to 80 ms later on a slow one | In our small app and in tldraw, faster updates never make up for it. In react-admin and antd they may, after 50 to 80 clicks or keys, but we can't say that for sure. For people who come back with the script in their cache, we couldn't measure a difference |
-| **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 59% of the functions for the edge. The small cases are measured in [three browsers](#in-each-browser), and so is an ordinary app. Long lists only in Chrome so far. Real Safari and phones aren't measured at all |
-| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 53 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, this branch needs 4% less time overall in Chrome and 9% less in Firefox, and in Safari's engine there's no clear difference. 4, 7 and 4 of its 8 apps are clearly faster. One is slower, a chat room in Safari's engine. Two of its steps in a social network take 6% longer |
+| **What it is** | React's `main` at [b8346a2](https://github.com/react/react/commit/b8346a23d1) from December 18, 2026. This branch starts from that commit, so every difference is ours | A release of [this branch](https://github.com/sebmck/react/releases). Each section says which |
+| **Where the files are from** | We build it with React's own build script, `CHANNEL=stable`, and change nothing | The published packages, the same files that people download. [Real apps](#real-apps) use our own build of the same commit |
+| **Files that apps load** | CommonJS, `react-dom-client.production.js`. React doesn't have anything else | ES modules, `react-dom-client.exports.production.js` |
+| **Exceptions** | [Speedometer](#speedometer) uses `react@19.3.1` from npm. We haven't compared that with `main` | The sections under [Where the time goes](#where-the-time-goes) are from older releases |
 
-## How the numbers stay honest
+**CommonJS against ES modules is part of the result.** Bundlers choose these files by themselves, so that's what an app gets. But some of the difference comes from the format and not from how React works. For [memory in real apps](#real-apps), it was about half.
 
-We've had graphs that left out what's slower, and numbers from old versions next to new ones. Remembering to fix that doesn't work, so these are the rules, and a script will check them for each release. It's being written, and until then we check by hand.
+### The apps
 
-1. **Every case that we measure is in the graphs.** Nobody picks them. A case without a result shows as "not measured", and one that's left out needs a reason in this guide.
-2. **Every case runs in every browser that can run it,** and in each graph the slowest comes first.
-3. **Numbers belong to a release.** For each release, everything is measured again with exactly the files that people download. Older numbers count as missing.
-4. **A slow case that someone finds is added before it's fixed,** and it stays after that. So the list grows, and a fix can't make a case disappear.
-5. **When we change how we measure,** we show the old and the new way next to each other once, and say what got worse.
-6. **A result counts if it's larger than the noise.** The same build runs twice, and we say how far it's from itself. A gain in instructions is only called faster once it shows in time.
-7. **Someone else looks for what's missing.** For each release, an agent that didn't write the code searches random apps for slower cases, and reads the claims against the data.
-8. **Text gets its numbers from the data** where it can. A number that's written by hand names its version.
+Components and elements are counted in the open page, before anyone does something.
 
-**Where we are:** not there yet. Of the numbers in our graphs, the ones for lists, memory, size and the ordinary app are from the newest release, [d14eb92](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e). The 53 small cases are from the one before, and 10 operations on long lists are older. The graphs for each browser have all 53 small cases, and the ordinary app has a table for each browser. Long lists are missing there. About 350 numbers in this guide are written by hand. Everything is being measured again now, and in Firefox and Safari's engine for the first time.
+| App | What's in it | Components | Elements | Where it's used |
+| --- | --- | --- | --- | --- |
+| **react-admin** 5.15.9, with MUI | A list of 200 people, 50 on a page, with filters and a form to edit one | 6,886 | 1,390 | [Real apps](#real-apps), [first visits](#does-the-larger-bundle-matter), [instructions](#how-many-instructions-actions-take) |
+| **MUI X Data Grid** 9.18.0 | 1,000 orders with 12 columns, 100 on a page. Only the visible rows exist | 2,171 | 724 | Real apps |
+| **tldraw** 3.15.6 | A drawing with 60 shapes | 2,121 | 578 | Real apps, first visits, instructions |
+| **antd** 5.29.3 | A menu, three numbers, a table of 60 people with 30 on a page, a form and cards | 1,182 | 730 | Real apps, first visits, instructions |
+| **[Our ordinary app](fixtures/update-bench/src/realistic-app.js)** | A shop's tasks, orders and news. It also has a list of 1,000 products, a table of 1,000 orders with 10 cells each, a feed, a form with 5 fields and a dialog | 791 | 1,822, more than 9 out of 10 websites | [An ordinary app](#an-ordinary-app), real apps, first visits, instructions |
+| **Excalidraw** 0.18.0 | A drawing with 60 rectangles, on a canvas | 163 | 209 | Real apps |
+| **Lexical** 0.54.0 | An editor that we made with it: 400 paragraphs, 10 headings, 20 lists and 20 polls | 72 | 1,893 | Real apps |
+| **8 apps of Speedometer** | TodoMVC in four versions, a news site with Next.js, a chat room, a social network, and Stormbox | Not counted | Not counted | [Speedometer](#speedometer) |
+| **[53 small cases](fixtures/update-bench/src/small-app.js)** | One component with one element, 3 to 200 rows, or 40 nested components. Two of them have 4,000 rows | 1 to 4,000 | | [Small updates](#small-updates) |
+| **[Lists](fixtures/update-bench/src/updates-app.js)** | 1,000 to 16,000 rows and nothing else | 1,000 to 30,000 | | [Long lists](#long-lists-and-big-pages) |
+| **[Size apps](fixtures/update-bench/src/size-app.js)** | An app that only calls `createRoot` or `hydrateRoot` | | | [Size](#memory-and-size) |
 
-**The Mac wasn't quiet for releases 23 and 24.** A test of ours left 12 endless loops running next to all of its timings on December 23, from 5:31 in the morning until 1:13 in the afternoon. From about 9:30, another one ran up to 14 more processes, on and off. Both versions took turns, so neither was favored, but the runs vary more than they should, and times are longer than on a quiet Mac. Everything is being timed again with release 25, and now we record what else runs. The numbers from our server aren't affected.
+### The browsers
 
-## Speedometer 3
+All of them come with Playwright and run **without a window**. So there's no screen, no real graphics card, and no extensions.
 
-Others made this benchmark, and browsers are compared with it. It has nine apps that use React. This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f) against React 19.3.1 in Chrome's engine, on a server, with 8 rounds of 10 iterations. Half of the apps are clearly faster, and none is clearly slower:
+| | On the Mac | On the server | |
+| --- | --- | --- | --- |
+| **Chrome's engine** | Chromium 161.0.8219.4 | Chromium 161.0.8219.4 | Playwright's headless shell. One table with release 21 used Google's headless shell 159 |
+| **Firefox** | 159.0 | 162.0.1 | Its clock is switched to full precision |
+| **Safari's engine** | WebKit 27.2 for macOS | WebKit 27.2 for Linux | Not Safari. Its clock has large steps, so small numbers are rough |
+
+### The machines
+
+| | The Mac | The server |
+| --- | --- | --- |
+| **Processor** | Apple M5 Pro, 15 cores (5 super, 10 performance) | AMD EPYC 7642, in two virtual machines with 16 and 64 cores. Its speed isn't visible from inside |
+| **Memory** | 48 GB | 31 and 125 GB |
+| **System** | macOS 26.7.3, on AC power, no low power mode | Debian 13, Linux 6.12 |
+| **Node** | 26.15.1 | 26.15.1 |
+| **What else runs** | One benchmark at a time. macOS may do its own things | Other benchmarks at the same time. Each has cores of its own, but they share memory and caches |
+
+**The Mac wasn't quiet for releases 23 and 24.** A test of ours left 12 endless loops running next to all of its timings on December 23, from 5:31 in the morning until 1:13 in the afternoon. From about 9:30, another one ran up to 14 more processes, on and off. Both versions took turns, so neither was favored, but the runs vary more than they should, and times are longer than on a quiet Mac. Everything is being timed again with release 25, and now we record what else runs. The server isn't affected.
+
+**Never compare a time from one machine with one from the other.** Only compare the two versions next to each other.
+
+### The words we use
+
+| | What it means |
+| --- | --- |
+| **Until React is done** | From the click, key or start of the script until the change is in the page. That's React and the app, without the browser's layout and painting |
+| **Until people see it** | The same, until the browser has also done styles, layout and painting. A real screen adds up to 16.7 ms |
+| **The first 500 times** | A new browser that has never run the code. Most of what people do in an app is like this |
+| **After a warm-up** | The same update has run tens of thousands of times, so the browser has optimized the code |
+| **Slowed down 6 times** | Chrome's own setting for a slower processor, meant to be like a slow phone. As far as we know, it only slows down the page's main thread, and not the one that reads and compiles scripts. So it's not a real slow phone |
+| **Instructions** | How many steps the processor needs. It's a count, not a time. We use it to find what got slower, not to say that something is faster |
+| **Tokens** | Names, numbers and brackets in the code. It's how much a browser has to read |
+
+### How we decide what's faster
+
+- **The versions take turns.** Each round runs all of them, and another one goes first each time.
+- **Every run starts in a new browser or a new process,** so nothing is compiled or cached from the run before.
+- **React today runs twice** wherever it says so. How far it's from itself is the noise.
+- **Every time is a median,** of 5 to 21 rounds. Each section says how many.
+- **The page has to be the same.** If the two versions show something different in the end, the benchmark fails.
+- **When it counts as faster or slower:**
+  - **In the graphs:** if no runs overlap, or chance would do it less than 1 in 100 times.
+  - **In the tables for our ordinary app:** if at least 80% of the runs agree, and the difference is larger than between two runs of React today.
+  - **For Speedometer, real apps and first visits:** if the 95% interval doesn't include 0.
+- **With many numbers, some look clear by chance.** Where that matters, the text says how many to expect.
+
+## What’s slower
+
+Everything that we time in Chrome’s engine on the Mac and that’s slower than with React today, from all of the benchmarks below apart from Speedometer and real apps. Nobody picks what to show.
+
+<!-- graph slower -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/slower-dark.png">
+  <img alt="Everything we time that’s slower than React today" src="branch-graphs/slower-light.png">
+</picture>
+
+<!-- /graph slower -->
+
+**Known losses that aren’t in this picture:** [first visits](#does-the-larger-bundle-matter), [single actions of real apps](#real-apps), [single steps of Speedometer](#speedometer), and [other browsers](#small-updates-in-each-browser). [Known gaps](BRANCH.md#known-gaps) explains each of them.
+
+## What’s faster
+
+The same for what’s faster. What’s in neither of the two is about the same, or the runs are too far apart to say.
+
+<!-- graph faster -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/faster-dark.png">
+  <img alt="Everything we time that’s faster than React today" src="branch-graphs/faster-light.png">
+</picture>
+
+<!-- /graph faster -->
+
+## Speedometer
+
+Browser makers wrote this benchmark to compare browsers. We use its React apps to compare two versions of React.
+
+**This isn’t an official Speedometer score.** It’s the development version of Speedometer 4, and only its apps with React. 3 of the 8 are in its default set: TodoMVC in a large page, TodoMVC with react-redux, and the news site. The other five are in its repository, but aren’t switched on by default, and the chat room and the social network are marked as experimental. We called this “Speedometer 3” here before, and that was wrong.
+
+**How it’s measured**
+
+| | |
+| --- | --- |
+| **This branch** | [Release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f), the published packages |
+| **React today** | `react@19.3.1` and `react-dom@19.3.1` from npm. All other benchmarks here use `main` |
+| **Benchmark** | [Speedometer](https://github.com/WebKit/Speedometer) at `a9ba16a2e6`, version 4.0.0-alpha, from December 9, 2026 |
+| **How React gets in** | Each app is built twice with its own bundler, and only the version of React differs. TodoMVC: webpack 5.90. Chat room and social network: Vite 4.5. Stormbox: Vite 8.0. News site: Next.js 13.3. All of it is minified |
+| **What we changed** | The start files of two TodoMVC apps call `createRoot`, because React 19 needs it. It’s the same for both versions |
+| **Machine** | The server, with 3 cores for each run. Up to 11 other benchmarks ran on other cores |
+| **Browsers** | Chromium 161, Firefox 162 and WebKit 27.2 for Linux, without a window. The page is 1200 x 900, and the app in it 800 x 600 |
+| **Runs** | 8 rounds of 3 runs: React today, this branch, and React today again. Each is a new browser with 10 iterations, and its result is their average |
+| **What the ± range is** | The 95% interval of the 8 ratios. 🟢 and 🔴 mean that it doesn’t include 0 |
+
+### Speedometer in Chrome’s engine
+
+4 of 8 apps are clearly faster, and none is clearly slower.
 
 | App | React today | This branch | Difference in time | React today with itself |
 | --- | --- | --- | --- | --- |
@@ -68,7 +191,21 @@ Others made this benchmark, and browsers are compared with it. It has nine apps 
 | A social network | 1,180 ms | 1,172 ms | ⚪ 0.7% less (-1.2 to 2.5) | 0.1% |
 | **All of them** | **173 ms** | **166 ms** | **🟢 4.2% less (1.3 to 7.0)** | **0.9%** |
 
-**In Firefox, it's more: 9% less time overall.** Seven of the eight apps are clearly faster, and none is slower:
+**In Chrome's engine, some steps inside of the apps are slower too.** Of 76 that are measured alone, 12 are clearly faster and 7 clearly slower. About two of each would look like that by chance.
+
+| Step | React today | This branch | Difference in time |
+| --- | --- | --- | --- |
+| Social network: load more comments | 71.0 ms | 74.9 ms | 🔴 5.5% more (1.4 to 9.7) |
+| Social network: type a comment | 52.4 ms | 55.5 ms | 🔴 6.0% more (1.9 to 10.3) |
+| Stormbox: the frame after changing the theme | 3.3 ms | 4.4 ms | 🔴 37% more (10 to 71), and React today differs from itself by 10% |
+| TodoMVC in a large page: add 100 to-dos, only what runs at once | 3.9 ms | 4.4 ms | 🔴 12.7% more |
+| TodoMVC: the same | 4.2 ms | 4.5 ms | 🔴 7.1% more |
+
+The other two are frames in the social network, after refreshing its feed and opening a dialog. They take 0.1 and 0.3 ms longer.
+
+### Speedometer in Firefox
+
+7 of 8 apps are clearly faster, and none is slower.
 
 | App | React today | This branch | Difference in time | React today with itself |
 | --- | --- | --- | --- | --- |
@@ -84,7 +221,9 @@ Others made this benchmark, and browsers are compared with it. It has nine apps 
 
 Of the 76 steps in Firefox, 29 are clearly faster. One is slower, scrolling in the chat room, by 4.4% (0.6 to 8.2), which can be chance.
 
-**In Safari's engine, there's no clear difference overall, and one app is slower.** This is WebKit as Playwright brings it for Linux, not Safari itself:
+### Speedometer in Safari’s engine
+
+There’s no clear difference overall. 4 of 8 apps are faster, and the chat room is slower.
 
 | App | React today | This branch | Difference in time | React today with itself |
 | --- | --- | --- | --- | --- |
@@ -100,307 +239,54 @@ Of the 76 steps in Firefox, 29 are clearly faster. One is slower, scrolling in t
 
 Of the 76 steps there, 12 are clearly faster and 13 clearly slower. The largest losses are loading older messages in the chat room (73.4 to 84.2 ms, 15% more), changing the order of comments (87.3 to 96.7, 11% more), searching while typing (114 to 125, 9% more) and opening a dialog in the social network (57.8 to 62.9, 9% more). Nearly all of the slower steps create many elements at once. We don't know the reason yet, but it isn't what React does to the page: in the chat room's three slower steps, it makes the same changes in the same order as React today. So it's our JavaScript, or what the browser does around it.
 
-**In Chrome's engine, some steps inside of the apps are slower too.** Of 76 that are measured alone, 12 are clearly faster and 7 clearly slower. About two of each would look like that by chance.
-
-| Step | React today | This branch | Difference in time |
-| --- | --- | --- | --- |
-| Social network: load more comments | 71.0 ms | 74.9 ms | 🔴 5.5% more (1.4 to 9.7) |
-| Social network: type a comment | 52.4 ms | 55.5 ms | 🔴 6.0% more (1.9 to 10.3) |
-| Stormbox: the frame after changing the theme | 3.3 ms | 4.4 ms | 🔴 37% more (10 to 71), and React today differs from itself by 10% |
-| TodoMVC in a large page: add 100 to-dos, only what runs at once | 3.9 ms | 4.4 ms | 🔴 12.7% more |
-| TodoMVC: the same | 4.2 ms | 4.5 ms | 🔴 7.1% more |
-
-The other two are frames in the social network, after refreshing its feed and opening a dialog. They take 0.1 and 0.3 ms longer.
-
-- **react-redux was slower before:** with release a225940c1c, its two apps took 12 and 9% longer than with React today.
-- **You can't compare the score with others.** It's 6.07 in Chrome's engine, 4.08 in Firefox and 3.52 in Safari's engine, and 5.81, 3.71 and 3.42 with React today, but only the apps with React ran, without a window, while other measurements ran on the server's other cores.
-- **React-Stockcharts is missing.** Its library needs an API that React 19 removed, so it doesn't run with React today either.
-- **What we changed in the apps:** the start files of two of them, because React 19 needs `createRoot`. It's the same for both.
-- **What's still missing:** newer releases. Release 24 is running in Chrome's engine. Safari itself isn't measured either.
-
-## How much our tests reach
-
-**In a browser, nearly all of React's code runs in at least one of our checks: 98% of its functions and 93% of its branches. On a server, much of it doesn't.** This is what's worst:
-
-<!-- coverage-files -->
-
-| File | Functions that run | Branches that run |
-| --- | --- | --- |
-| Server Components, the loader for Node | 🔴 0% | 🔴 0% |
-| `react-dom`, on the server with Server Components | 🔴 4% | 🔴 3% |
-| `renderToString` for browsers and the edge | 🔴 48% | 🔴 18% |
-| `react`, on the server with Server Components | 🔴 37% | 🔴 22% |
-| `react-dom/server` for the edge | 🔴 59% | 🔴 33% |
-| `react-dom/server` for browsers | 🔴 72% | 🔴 47% |
-| Server Components, on the server for browsers | 🔴 70% | 🔴 47% |
-| `renderToString` for Node | 🟡 75% | 🔴 51% |
-| Server Components, on the server for the edge | 🔴 74% | 🔴 53% |
-| Server Components, on the server for Node | 🟡 81% | 🔴 59% |
-| `scheduler` | 🔴 68% | 🔴 59% |
-| Server Components, in the client for browsers | 🟡 82% | 🔴 65% |
-| Server Components, in the client for the edge | 🟡 81% | 🔴 66% |
-| Server Components, in the client for Node | 🟡 77% | 🔴 67% |
-| `react-dom` | 🔴 67% | 🔴 72% |
-| `react-dom/server` for Node | 🟢 92% | 🟡 79% |
-| `react` | 🟢 93% | 🟡 83% |
-| `react-dom/client` | 🟢 98% | 🟢 93% |
-
-<!-- /coverage-files -->
-
-🔴 is less than 75%, and 🟡 less than 90%. The servers for browsers and the edge are mostly the same code as the one for Node. But they're files of their own, and most of our checks only use the one for Node.
-
-**That code runs doesn't mean that anything checks what it does.** A test can go through a line and not notice that it's wrong. So we also planted 100 mistakes in `react-dom/client`, chosen at random before we looked at any: a condition turned around, a part of one ignored, or a statement left out.
-
-**Of the 89 mistakes that make a difference, our checks noticed 78, so about 9 in 10.** For the other 11, a test was missing. Now each has one.
-
-- **Who noticed:** React's own tests and ours noticed 73 of them. Random apps noticed 5 more, for which no test failed. Now there's a test for each of those, too.
-- **How sure that is:** with 89 mistakes, the real share is somewhere between 79 and 93%. The new tests are only for these 11, so there are more like them: about 1 in 10 mistakes still gets through.
-- **The other 11 of the 100 make no difference** that we could find, for example a value that's only worked out twice.
-- **What it doesn't say:** nothing about mistakes of another kind. The tests of libraries, Firefox and WebKit didn't run on them, so they may notice more.
-
-**On the server it's fewer: about 8 in 10.** We did the same with `react-dom/server`. Of the 86 mistakes that make a difference, our checks noticed 68. The real share is somewhere between 69 and 86%.
-
-- **Who noticed:** tests noticed 65, and random pages 3 more.
-- **What the 18 others have in common:** 7 are about a page that was prerendered and is continued later, above all with an array inside of another one. 5 are about details of single elements, for example the `formTarget` of a button. Most of the rest are about what comes after something else failed or was stopped.
-- **Now:** 17 of the 18 have a test, and so do the 3 that only random pages noticed. The last one only changes a name in the stack of an error. Random pages can also compare every byte now, which notices 5 of the 18. That's only for two builds that should write the same. One more shows up in more pages that are continued.
-- **What it doesn't say:** random pages ran with the file for Node. The one for browsers was too slow for that.
-
-Of the 1,169 tests that this branch added, we checked whether each can fail, by undoing the change it's for or by breaking the code on purpose, and for a few only by reading. Two couldn't and are repaired, and one we couldn't check. That says that a test can fail, not how many mistakes the tests would find.
-
-This is which checks reach `react-dom/client`:
-
-<!-- coverage-checks -->
-
-| Of 1,893 functions and 9,205 branches | Functions | Branches | Branches that only these reach |
-| --- | --- | --- | --- |
-| Benchmarks | 72% | 57% | 2 |
-| The tests of libraries | 81% | 67% | 33 |
-| Random apps | 78% | 71% | 24 |
-| Checks in Firefox | 86% | 74% | 0 |
-| Checks in Chromium | 86% | 75% | 0 |
-| Checks in WebKit | 86% | 75% | 0 |
-| Random pages from a server, also hydrated | 86% | 76% | 24 |
-| React’s own tests, with ours | 97% | 91% | 594 |
-| **All of them** | 98% | 93% |  |
-| All without React’s own tests | 93% | 87% |  |
-
-<!-- /coverage-checks -->
-
-<!-- coverage-version -->
-
-These numbers are from [ce0c1b17f5](https://github.com/sebmck/react/commit/ce0c1b17f5161fece21d6defe43bcd7bab19b82e), in the stable channel. Of `react-dom/client`, nothing reaches 39 functions and 626 branches.
-
-<!-- /coverage-version -->
-
-- **What nothing reaches:** the largest groups are `root.unstable_scheduleHydration`, stylesheets that change or are hidden, images that a view transition waits for, `xlink` attributes in SVG, and errors that shouldn't happen.
-- **How it's counted:** we change a build so that each function and each branch writes down that it ran, and run the checks with it. Branches are each `if`, `else`, `?:`, `&&`, `||`, `??`, `case` and `catch`, and an `if` without `else` counts both ways. It's the production build before Closure makes it smaller, so that functions still have their names. What isn't in the shipped file doesn't count. A few branches can't be told apart between development and production. If only a test for development reached one of those, it counts as never reached.
-- **A page that's used for long:** we clicked, typed and moved around at random in an app for 17 minutes, four times, with release a225940c1c next to React today. After each of the 44,500 steps, both pages were the same. Nothing leaked: memory settles after the first quarter in both, and event listeners don't add up. Ours needs about 0.5 MB more all along, 5.7 MB instead of 5.2. That was in Chrome.
-- **What isn't in here:** the experimental channel, code that only development has, React Native, and real Safari.
-- **Do it again:** `yarn coverage /tmp/coverage` in `fixtures/update-bench` makes these tables.
-
-### Which features are used
-
-This counts in how many tests, random apps and pages each feature is used. **These have a gap somewhere,** with the largest first:
-
-<!-- coverage-gaps -->
-
-|  | React’s tests | Libraries’ tests | Random apps and pages | Pages in Chromium, Firefox, WebKit | Benchmarks |
-| --- | --- | --- | --- | --- | --- |
-| The compiler’s cache | 3 | 🔴 0 | 🔴 0 | 🔴 0 | 🔴 0 |
-| `useDebugValue` | 9 | 10,132 | 🔴 0 | 🔴 0 | 🔴 0 |
-| Custom elements | 69 | 🔴 0 | 1,254 | 21, 20, 21 | 🔴 0 |
-| Events before hydrating | 2 | 🔴 0 | 527 | 29, 7, 38 | 🔴 0 |
-| `useImperativeHandle` | 6 | 11,821 | 1,292 | 27, 22, 27 | 🔴 0 |
-| `useInsertionEffect` | 22 | 22,223 | 6,644 | 400, 367, 400 | 🔴 0 |
-| `forwardRef` | 55 | 23,537 | 1,017 | 20, 15, 20 | 🔴 0 |
-| `SuspenseList` | 91 | 🔴 0 | 688 | 39, 33, 39 | 1 |
-| `useFormStatus` | 19 | 🔴 0 | 2,369 | 80, 67, 80 | 1 |
-| View transitions | 76 | 11 | 1,055 | 52, 48, 52 | 🔴 0 |
-| `textarea` | 92 | 180 | 1,842 | 33, 43, 33 | 🔴 0 |
-| `preload` and `preinit` | 29 | 9 | 712 | 23, 21, 23 | 🔴 0 |
-| Typing with an IME | 15 | 39 | 675 | 23, 25, 23 | 🔴 0 |
-| HTML that doesn’t match | 395 | 4 | 1,345 | 264, 88, 112 | 🔴 0 |
-| `useEffectEvent` | 3 | 10 | 255 | 6, 4, 6 | 1 |
-
-<!-- /coverage-gaps -->
-
-<details><summary>The other features, which every kind of check uses</summary>
-
-<!-- coverage-features -->
-
-|  | React’s tests | Libraries’ tests | Random apps and pages | Pages in Chromium, Firefox, WebKit | Benchmarks |
-| --- | --- | --- | --- | --- | --- |
-| Error boundaries | 69 | 212 | 2,071 | 35, 33, 35 | 1 |
-| `Profiler` | 12 | 812 | 949 | 21, 18, 21 | 1 |
-| `StrictMode` | 65 | 16,553 | 543 | 52, 45, 52 | 1 |
-| Refs of fragments | 118 | 1 | 929 | 24, 22, 24 | 1 |
-| `Context.Consumer` | 34 | 43 | 1,278 | 48, 39, 48 | 1 |
-| `useDeferredValue` | 17 | 128 | 2,712 | 50, 42, 50 | 1 |
-| Async actions | 110 | 12 | 2,138 | 72, 65, 72 | 1 |
-| `useOptimistic` | 23 | 767 | 2,352 | 81, 68, 81 | 1 |
-| `useActionState` | 42 | 29 | 2,482 | 80, 66, 80 | 1 |
-| Forms with actions | 49 | 156 | 2,432 | 75, 68, 75 | 1 |
-| Forms that reset | 43 | 29 | 2,360 | 75, 66, 75 | 1 |
-| `dangerouslySetInnerHTML` | 58 | 93 | 1,226 | 56, 46, 56 | 1 |
-| Stylesheets and scripts | 35 | 34 | 1,269 | 32, 35, 32 | 1 |
-| `<html>`, `<head>` and `<body>` | 77 | 1 | 2,670 | 4, 10, 4 | 1 |
-| `useTransition` | 50 | 48 | 673 | 7, 4, 7 | 2 |
-| Mouse enters or leaves | 58 | 5,607 | 1,478 | 171, 126, 169 | 2 |
-| `useRef` | 149 | 29,456 | 3,675 | 407, 370, 407 | 5 |
-| Refs | 633 | 24,646 | 8,709 | 407, 370, 407 | 6 |
-| `lazy` | 66 | 28 | 1,664 | 58, 46, 58 | 7 |
-| `Activity` | 132 | 44 | 6,444 | 89, 75, 89 | 7 |
-| Portals | 88 | 8,019 | 4,824 | 82, 65, 81 | 8 |
-| Suspense that hydrates | 202 | 12 | 1,797 | 369, 331, 367 | 11 |
-| A fallback that shows | 168 | 609 | 4,305 | 83, 89, 83 | 12 |
-| `hydrateRoot` | 1,129 | 116 | 1,874 | 371, 366, 371 | 15 |
-| `useReducer` | 23 | 12,655 | 1,113 | 16, 11, 16 | 23 |
-| `useCallback` | 17 | 28,776 | 7,673 | 354, 324, 354 | 27 |
-| `select` | 123 | 357 | 1,464 | 34, 24, 34 | 19 |
-| `style` | 97 | 18,328 | 951 | 25, 17, 24 | 21 |
-| `onSelect` | 62 | 10,596 | 2,114 | 210, 162, 176 | 22 |
-| `useId` | 32 | 19,256 | 4,883 | 400, 367, 400 | 23 |
-| `use` with a promise | 315 | 672 | 8,127 | 461, 403, 461 | 27 |
-| `useMemo` | 136 | 29,183 | 3,770 | 87, 74, 87 | 28 |
-| `onChange` | 153 | 2,690 | 1,995 | 176, 120, 174 | 30 |
-| `useSyncExternalStore` | 87 | 18,549 | 4,611 | 58, 48, 58 | 31 |
-| Class components | 687 | 3,291 | 10,626 | 400, 367, 400 | 33 |
-| `useContext` | 123 | 28,538 | 7,814 | 391, 358, 391 | 33 |
-| Transitions | 500 | 806 | 12,201 | 590, 585, 590 | 33 |
-| `Suspense` | 421 | 2,917 | 10,140 | 469, 423, 467 | 44 |
-| `useEffect` | 201 | 28,484 | 11,032 | 655, 614, 655 | 49 |
-| `input` | 364 | 11,233 | 5,678 | 444, 413, 444 | 52 |
-| Any event | 982 | 17,206 | 5,814 | 781, 749, 770 | 54 |
-| Fragments | 493 | 11,119 | 11,231 | 775, 703, 775 | 61 |
-| `memo` | 242 | 5,824 | 10,484 | 399, 366, 399 | 68 |
-| `useLayoutEffect` | 241 | 27,697 | 12,398 | 402, 369, 402 | 70 |
-| Context providers | 194 | 26,158 | 8,225 | 392, 359, 392 | 71 |
-| Elements that are removed | 1,188 | 31,964 | 14,089 | 420, 411, 419 | 73 |
-| `useState` | 914 | 27,644 | 14,405 | 829, 758, 828 | 182 |
-
-<!-- /coverage-features -->
-
-</details>
-
-- **What counts as a use:** a test, a random app or a page that renders something with it in the client.
-- **In browsers, 100 of the random apps have everything.** Until now, theirs had no `Suspense` that waits, no error boundaries and none of the newer hooks.
-- **No random app had some of these before:** `forwardRef`, `Profiler`, a ref on a fragment, a custom element, `style`, `preload` or an IME. 1,000 random apps with them do the same as with React today, except for what's different on purpose: React today overwrites a field while someone writes in it with an IME.
-- **`useDebugValue` does nothing in production,** and random apps only run that here.
-- **Code that breaks React's rules** isn't in the table either, and it was our largest gap. No random app changed an array in place, so we didn't notice that all of our releases before e3aeae89e4 got it wrong. Now, searches for that and for apps written like older ones run for each release.
-- **What isn't in the table:** the server and Server Components, see the files above. DevTools and the experimental channel have checks of their own, which aren't counted here. View transitions have 13 more pages for that channel.
-- **Safari:** nothing. WebKit from Playwright is close to it, but it isn't Safari.
-
-<!-- graphs -->
-
-Everything that we time is here, whether it’s faster or slower than React today. Nobody picks what to show. What’s in neither of the first two is about the same, or the runs are too far apart to say.
-
-## What’s slower
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/slower-dark.png">
-  <img alt="Everything we time that’s slower than React today" src="branch-graphs/slower-light.png">
-</picture>
-
-## What’s faster
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/faster-dark.png">
-  <img alt="Everything we time that’s faster than React today" src="branch-graphs/faster-light.png">
-</picture>
-
-## Small updates
-
-A component with one element, in a page with nothing else. Its first 500 updates are apart from the later ones, because browsers only optimize code that runs often. In an app, most things only happen a few times.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/small-updates-dark.png">
-  <img alt="Small updates: one element that changes" src="branch-graphs/small-updates-light.png">
-</picture>
-
-## Small changes and events
-
-One small thing changes, again and again, after a warm-up. [The benchmark](fixtures/update-bench/small.js) is in this repository. What the page itself needs is taken off.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/small-changes-dark.png">
-  <img alt="Small changes and events, after a warm-up" src="branch-graphs/small-changes-light.png">
-</picture>
-
-## An ordinary app
-
-What someone waits for in an app with pages, forms, a table, a feed and a dialog. The page is slowed down 6 times, and it’s [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e), bundled like with Vite 8.
-
-**The first click while a page opens and going to another page are slower than with React today.** The browser has more of our code to compile, and that happens the first time that something is used. This is until React is done, with the release before next to it:
-
-| From React today to this branch | Slowed down 6 times | Full speed | The release before |
-| --- | --- | --- | --- |
-| First click while a page opens | ⚪ 87.3 → 97.0 ms | 🔴 20.0 → 21.7 ms | 12% and 12% slower |
-| Go to another page | ⚪ 34.8 → 39.0 ms | ⚪ 5.45 → 5.84 ms | 13% and 11% slower |
-| Go to another page, in a transition | ⚪ 40.6 → 46.2 ms | ⚪ 5.25 → 5.80 ms | 17% and 14% slower |
-| Open a page from a server | ⚪ 87.8 → 92.4 ms | ⚪ 18.7 → 20.3 ms | 3% and 10% slower |
-| Open a page | ⚪ 81.6 → 84.4 ms | ⚪ 19.7 → 20.5 ms | 4% and 3% slower |
-| 6 parts of a page get their data | ⚪ 15.3 → 16.7 ms | ⚪ 1.98 → 2.11 ms | 4% and 11% slower |
-| Open a dialog | ⚪ 6.69 → 6.99 ms | ⚪ 1.17 → 1.19 ms | 6% and 10% slower |
-| Go back | ⚪ 25.7 → 22.3 ms | ⚪ 3.84 → 3.62 ms | 1% faster and 3% slower |
-| Sort a table of 1,000 rows | ⚪ 88.3 → 84.2 ms | ⚪ 11.6 → 10.7 ms | 8% and 11% faster |
-| Check a box in a table of 1,000 rows | 🟢 5.64 → 4.25 ms | 🟢 0.88 → 0.70 ms | 23% and 20% faster |
-| Keep typing while a page opens, until it’s open | 🟢 5,150 → 368 ms | 🟢 53.1 → 45.2 ms | 17 times faster and 18% faster |
-
-🔴 and 🟢 are only there if the difference is larger than the noise, and ⚪ is unclear or about the same. Each is the median of 9 runs in Chrome on a Mac that also did other things, so compare the two versions and not these times with others. In the last row, React today starts over with each key. How much longer going to another page takes [depends on the computer](BRANCH.md#known-gaps).
-
-With webpack, we only have an older release: with a225940c1c, the first click took 10 to 11% longer until React was done.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-seen-dark.png">
-  <img alt="An ordinary app on a slow processor: until people see it" src="branch-graphs/app-seen-light.png">
-</picture>
-
-The same app, but only until React is done:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-react-dark.png">
-  <img alt="An ordinary app on a slow processor: React’s part" src="branch-graphs/app-react-light.png">
-</picture>
-
-The same app again on an Apple M5 Pro, as fast as it is:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-fast-dark.png">
-  <img alt="The same app on a fast processor: until people see it" src="branch-graphs/app-fast-light.png">
-</picture>
-
-## Create, change and clear lists
-
-What tables and feeds do, until React is done. The browser’s own layout isn’t in here, and it’s most of what someone waits for.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/list-operations-dark.png">
-  <img alt="Create, change and clear lists" src="branch-graphs/list-operations-light.png">
-</picture>
-
-## Long lists and big pages
-
-Thousands of rows or components, after a warm-up. That’s where this branch started, so it’s also where it’s best.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/lists-dark.png">
-  <img alt="Long lists and big pages" src="branch-graphs/lists-light.png">
-</picture>
-
-## Memory and size
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/cost-dark.png">
-  <img alt="Memory and size: this branch compared to React today" src="branch-graphs/cost-light.png">
-</picture>
-
-<!-- /graphs -->
+### What to know about Speedometer
+
+- **React-Stockcharts is missing.** Its library needs an API that React 19 removed, so it doesn’t run with React today either.
+- **react-redux was slower before:** with release 19, its two apps took 12 and 9% longer than with React today.
+- **You can’t compare the score with others.** It’s 6.07 in Chrome’s engine, 4.08 in Firefox and 3.52 in Safari’s engine, and 5.81, 3.71 and 3.42 with React today. That’s only for these eight apps, on a server without a screen.
+- **You can’t compare the browsers with each other** either. They ran at other hours and on other cores.
+- **Newer releases are missing.** Release 24 is running in Chrome’s engine.
 
 ## Real apps
 
-Most of what's slower above takes microseconds, so we also measure seven whole apps: react-admin, antd, tldraw, Excalidraw, MUI's data grid with 1,000 orders, a long document in an editor made with Lexical, and [our own](fixtures/update-bench/src/realistic-app.js). They do 33 actions like typing, checking boxes and changing the theme. This is [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e) in Chrome's engine on a server, with 21 rounds, bundled like with Vite 8.
+Most of what’s slower in small cases takes microseconds, so we also measure whole apps that are made with popular libraries.
 
-**Most real apps are faster, but the first time that something happens, some are slower.** This is all actions of an app together, without opening it. The first number is until React is done, and the second until people see it. Less is faster:
+**Most of these apps are faster, but the first time that something happens, some are slower.**
+
+**How it’s measured**
+
+| | |
+| --- | --- |
+| **This branch** | [Release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e), built from its commit. The published files only have another version number |
+| **React today** | `main` at b8346a2, stable, production |
+| **Bundler** | Rolldown 1.5.1, which is what Vite 8 uses. One minified module. It takes CommonJS from React today and ES modules from this branch |
+| **Machine** | The server, with 3 cores for each run. react-admin, antd and the data grid ran on the smaller of its two virtual machines, the other four on the larger one. Up to 3 and up to 11 other benchmarks ran next to them, on other cores |
+| **Browser** | Chromium 161 for Linux, without a window, 1400 x 900, with no limit for frames |
+| **Input** | The browser's own mouse and keyboard events, sent by Playwright |
+| **Until React is done** | From the event until it's over, with its microtasks. For another page, until its content is there. What an app does later isn't in it, like react-admin's search, which waits half a second |
+| **Until people see it** | Until the browser has painted the next frame |
+| **The first time** | Times 1 and 2 of an action. The page is new, but the actions before it in the list have already run |
+| **Later** | Times 7 to 10 of the same action in the same page |
+| **Slowed down** | 6 times for half of the numbers. Only the page’s main thread gets slower |
+| **Runs** | 21 rounds, and React today twice in each. Every run has a new browser, and another version goes first each time |
+| **When it’s clear** | If the 95% interval doesn’t include 0 |
+| **Script** | Not in this repository yet |
+
+**What we do in each app,** 33 actions in all, in this order. Each runs 10 times in a row. If something goes there and back, both are in the number:
+
+| App | Actions |
+| --- | --- |
+| react-admin | Type a letter in the search and delete it. Change the theme. Open a person's form and go back. Check a box in a row. Check all boxes |
+| antd | Type a letter in the search and delete it. Change the theme. Go to another page and back. Check a box in a row |
+| MUI's data grid | Select a cell. Check a box in a row. Check all boxes. Sort by a column. Next page and back. Smaller rows and back |
+| tldraw | Choose a tool. Select everything. Move all shapes with the arrow keys. Change the theme |
+| Excalidraw | Choose a tool. Select everything. Move all shapes with the arrow keys. Open and close the menu. Change the theme |
+| Lexical | Type a letter and delete it. Bold and back. New paragraph and back. Open and close a menu. Vote in a poll in the document |
+| Our own | Type a letter in the search and delete it. Change the theme. Go to another page and back. Check a box in a card |
+
+### All actions of an app together
+
+The average of all actions, without opening the app. It has no interval. The first number is until React is done, and the second until people see it. Less is faster:
 
 | | The first time | The first time, slowed down 6 times | Later | Later, slowed down 6 times |
 | --- | --- | --- | --- | --- |
@@ -412,7 +298,11 @@ Most of what's slower above takes microseconds, so we also measure seven whole a
 | Excalidraw | 🔴 +1% and +3% | 🔴 +5% and +4% | ⚪ +2% and -1% | 🔴 +1% and +1% |
 | Our own | ⚪ +8% and -11% | 🔴 +6% and +3% | 🟢 -4% and -4% | 🔴 0% and +2% |
 
-The colors only say which way both numbers go, not whether they're larger than the noise. Of the 292 numbers for single actions, 54 are clearly faster and 16 clearly slower. About 7 each would look like that by chance. These are the largest on both sides:
+The colors only say which way both numbers go, not whether they’re larger than the noise.
+
+### Single actions
+
+Of 292 numbers for single actions, 54 are clearly faster and 16 clearly slower. About 7 each would look like that by chance, and React today was clearly different from itself in 12. These are the largest on both sides:
 
 | Action | React today | This branch | Change |
 | --- | --- | --- | --- |
@@ -431,7 +321,9 @@ The colors only say which way both numbers go, not whether they're larger than t
 - **Why the first time is slower:** the browser has to compile and optimize more of our functions, because we update in two ways. For the first cell in the data grid, it optimizes 19 of them instead of 11. The components run equally often.
 - **Typing in react-admin** isn't more work for React. Single frames come 4 to 7 ms late, at the 8th or 9th letter, because Chrome's graphics process is busy. That happens with React today just as well.
 
-**Memory and battery** are from an older release, [`dff0c46`](https://github.com/sebmck/react/commit/dff0c46727), and only for four of the apps:
+### Memory and battery of real apps
+
+**This is much older:** [release 10](https://github.com/sebmck/react/releases/tag/one-update-path-dff0c46727), and only four of the apps.
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
@@ -442,44 +334,94 @@ The colors only say which way both numbers go, not whether they're larger than t
 | Our own app: change the theme once, all threads | 16.6 ms | 11.3 ms | 🟢 32% less |
 | antd: the first two letters, all threads | 32.4 ms | 37.4 ms | 🔴 15% more |
 
-"All threads" is what the processor does in total, so it's about battery and not about waiting. The numbers in this table are older, from release dff0c46727. For antd's first letters, a [newer count](#the-apps-we-test) says 13% fewer instructions, but with everything on one thread. We haven't looked into the difference yet.
+"All threads" is what the processor does in total, so it’s about battery and not about waiting. For antd’s first letters, a [newer count](#how-many-instructions-actions-take) says 13% fewer instructions, but with everything on one thread. We haven’t looked into the difference yet.
 
 **About half of the memory that apps save comes from the format, not from React.** Our packages are ES modules. React today only has CommonJS, and for that, esbuild adds small functions to every file that imports React, over 16,000 in antd. With both as CommonJS, antd keeps 15% less, react-admin 10% and tldraw 4%. That was measured on Linux after 20 actions, and we haven't tried other bundlers.
 
-<details>
-<summary>What happens on servers and while developing</summary>
+## An ordinary app
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-other-dark.png">
-  <img alt="Rendering on a server, and developing" src="branch-graphs/app-other-light.png">
-</picture>
+A shop’s admin app that we wrote for this, with the kinds of pages that most apps have. [Its source](fixtures/update-bench/src/realistic-app.js) is in this repository.
 
-</details>
+**How it’s measured**
 
-## In each browser
+| | |
+| --- | --- |
+| **This branch** | [Release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e) for the graphs and the first table, [Release 21](https://github.com/sebmck/react/releases/tag/one-update-path-2379473430) for the table of [each browser](#the-ordinary-app-in-each-browser) |
+| **React today** | `main` at b8346a2, stable, production |
+| **App** | The first page has 790 components and 1,821 elements. It’s bundled and minified with Rolldown, like in a new app with Vite 8 |
+| **Actions** | 23: load React, open a page, open it from a server’s HTML, click before React is ready, go to another page and back, type, filter 1,000 items, sort 1,000 rows, open a dialog and so on. Each table has all of them |
+| **Machine** | The Mac. It wasn’t quiet, see [the machines](#the-machines) |
+| **Browser** | Chromium 161 without a window, with no limit for frames. For each browser: Google’s headless shell 159, Firefox 159, WebKit 27.2 |
+| **Slowed down** | 6 times for the graphs of a slow processor, and not at all for the fast one and for each browser |
+| **Runs** | 9 of each action, each in a new browser. The script comes from the same computer, so the network isn’t in it |
+| **Script** | `CPU=6 yarn scenarios` |
 
-This has all 53 of our small cases in three browsers, the slowest first: updates, clicks, keys, dialogs, rows, `Suspense` and `Activity`. They ran on a Mac with [release 63677c336f](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f). For many of them, the runs overlap too much to be sure:
+### The first time is slower
 
-| | Slower | Faster | Similar or unclear |
+**The first click while a page opens and going to another page take longer than with React today.** The browser has more of our code to compile, and that happens the first time that something is used. This is until React is done, with release 23 next to it:
+
+| From React today to this branch | Slowed down 6 times | Full speed | The release before |
 | --- | --- | --- | --- |
-| Chromium 161, Chrome's engine | 🔴 6 | 🟢 42 | 5 |
-| WebKit 27.2, Safari's engine | 🔴 2 | 🟢 19 | 32 |
-| Firefox 159 | 🔴 7 | 🟢 34 | 12 |
+| First click while a page opens | ⚪ 87.3 → 97.0 ms | 🔴 20.0 → 21.7 ms | 12% and 12% slower |
+| Go to another page | ⚪ 34.8 → 39.0 ms | ⚪ 5.45 → 5.84 ms | 13% and 11% slower |
+| Go to another page, in a transition | ⚪ 40.6 → 46.2 ms | ⚪ 5.25 → 5.80 ms | 17% and 14% slower |
+| Open a page from a server | ⚪ 87.8 → 92.4 ms | ⚪ 18.7 → 20.3 ms | 3% and 10% slower |
+| Open a page | ⚪ 81.6 → 84.4 ms | ⚪ 19.7 → 20.5 ms | 4% and 3% slower |
+| 6 parts of a page get their data | ⚪ 15.3 → 16.7 ms | ⚪ 1.98 → 2.11 ms | 4% and 11% slower |
+| Open a dialog | ⚪ 6.69 → 6.99 ms | ⚪ 1.17 → 1.19 ms | 6% and 10% slower |
+| Go back | ⚪ 25.7 → 22.3 ms | ⚪ 3.84 → 3.62 ms | 1% faster and 3% slower |
+| Sort a table of 1,000 rows | ⚪ 88.3 → 84.2 ms | ⚪ 11.6 → 10.7 ms | 8% and 11% faster |
+| Check a box in a table of 1,000 rows | 🟢 5.64 → 4.25 ms | 🟢 0.88 → 0.70 ms | 23% and 20% faster |
+| Keep typing while a page opens, until it’s open | 🟢 5,150 → 368 ms | 🟢 53.1 → 45.2 ms | 17 times faster and 18% faster |
 
-**The first updates of a row next to content that waits are still the largest loss in Chrome's engine.** They take 1.4x as long there, and 1.3x in Firefox. **Firefox has the most losses:** hiding and showing an `Activity` takes 1.4x as long there, `Suspense` with new data 1.3x, and 40 nested components 1.2x. A click in a page with 200 rows and 4,000 rows with their own comparison were 1.2x before. Now the click's runs overlap, and the rows take 1.09x.
+In the last row, React today starts over with each key. How much longer going to another page takes [depends on the computer](BRANCH.md#known-gaps). With webpack, we only have release 19: the first click took 10 to 11% longer until React was done.
 
-WebKit's clock only counts in half microseconds here, so its smallest numbers are rough: 1.0 against 0.5 µs shows as 2x.
+### Until people see it, on a slow processor
+
+<!-- graph seen -->
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/browsers-dark.png">
-  <img alt="This branch compared to React today in Chrome’s engine, Safari’s engine and Firefox" src="branch-graphs/browsers-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-seen-dark.png">
+  <img alt="An ordinary app on a slow processor: until people see it" src="branch-graphs/app-seen-light.png">
 </picture>
+
+This is [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e) against React’s `main` at b8346a2.
+
+<!-- /graph seen -->
+
+### Until React is done, on a slow processor
+
+<!-- graph react -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-react-dark.png">
+  <img alt="An ordinary app on a slow processor: React’s part" src="branch-graphs/app-react-light.png">
+</picture>
+
+This is [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e) against React’s `main` at b8346a2.
+
+<!-- /graph react -->
+
+### Until people see it, on a fast processor
+
+The Mac as fast as it is.
+
+<!-- graph fast -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-fast-dark.png">
+  <img alt="The same app on a fast processor: until people see it" src="branch-graphs/app-fast-light.png">
+</picture>
+
+This is [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e) against React’s `main` at b8346a2.
+
+<!-- /graph fast -->
 
 ### The ordinary app in each browser
 
-**In an ordinary app, more is slower than faster, in every browser.** Above all what happens for the first time: opening a page, the first click, going to another page and back. Only Firefox goes to another page faster. That's 1 to 3 ms on this fast Mac, so nobody sees a single one of them, but on a slow phone it's more. What we do about it is in [Status](BRANCH.md#slower-than-today-and-what-we-do-about-it).
+**More is slower than faster, in every browser.** Above all what happens for the first time: opening a page, the first click, going to another page and back. Only Firefox goes to another page faster. That’s 1 to 3 ms on this fast Mac, so nobody sees a single one of them, but on a slow phone it’s more. What we do about it is in [Status](BRANCH.md#slower-than-today-and-what-we-do-about-it).
 
-"Until React is done" is when the change is in the page, and "until people see it" is after the browser has painted it:
+This is release 21, and three releases changed these actions since. All of it is being timed again with release 25.
 
 | | Until React is done | | | Until people see it | | |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -488,7 +430,7 @@ WebKit's clock only counts in half microseconds here, so its smallest numbers ar
 | WebKit 27.2, Safari's engine | 🔴 11 | 🟢 4 | 8 | 🔴 6 | 🟢 2 | 13 |
 | Firefox 159 | 🔴 10 | 🟢 6 | 7 | 🔴 4 | 🟢 4 | 13 |
 
-Each action runs in a new page, 9 times, bundled with Vite 8's bundler and with [release 2379473430](https://github.com/sebmck/react/releases/tag/one-update-path-2379473430). 🔴 and 🟢 are only there if at least 80% of the runs agree and the difference is larger than between two runs of React today. The slowest comes first:
+**Until React is done,** the slowest first:
 
 | Milliseconds, React today → this branch | Google Chrome | Safari's engine | Firefox |
 | --- | --- | --- | --- |
@@ -545,16 +487,81 @@ Each action runs in a new page, 9 times, bundled with Vite 8's bundler and with 
 
 In Safari's engine, painting often waits for the next frame, so many of these are about 12 ms, and dragging a card jumps between two frames.
 
+In Safari’s engine, painting often waits for the next frame, so many of these are about 12 ms, and dragging a card jumps between two frames.
+
 </details>
 
-**What's missing:** long lists in each browser, which are being measured now, the app on a slow processor in Firefox and WebKit, and Safari itself. We only measure its engine.
+## Small updates
+
+One small thing changes in a page: a text, a row, a click, a key. In an app, this is what happens most. The numbers are millionths of a second, so nobody notices a single one.
+
+**How it’s measured**
+
+| | |
+| --- | --- |
+| **This branch** | [Release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f) |
+| **React today** | `main` at b8346a2, stable, production |
+| **Page** | 53 cases. Most have one component with one element, or 3 to 200 rows. [Their source](fixtures/update-bench/src/small-app.js) |
+| **Bundler** | esbuild, as one script and not minified. A library that uses `require('react')` is in it, like in many apps |
+| **First 500 times** | A new browser, and the first 500 updates, divided by 500 |
+| **After a warm-up** | 40,000 updates that don’t count, and then 10 times 2,000. The median of those |
+| **What’s taken off** | What the page itself needs for the loop and the event, measured with a case that does nothing |
+| **Machine** | The Mac. It wasn’t quiet, see [the machines](#the-machines) |
+| **Browsers** | Chromium 161, Firefox 159 and WebKit 27.2, without a window |
+| **Runs** | 7 of each case, each in a new browser |
+| **Script** | `yarn small` |
+
+### One element that changes
+
+<!-- graph updates -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/small-updates-dark.png">
+  <img alt="Small updates: one element that changes" src="branch-graphs/small-updates-light.png">
+</picture>
+
+This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f) against React’s `main` at b8346a2.
+
+<!-- /graph updates -->
+
+### Small changes and events
+
+<!-- graph changes -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/small-changes-dark.png">
+  <img alt="Small changes and events, after a warm-up" src="branch-graphs/small-changes-light.png">
+</picture>
+
+This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f) against React’s `main` at b8346a2.
+
+<!-- /graph changes -->
+
+### Small updates in each browser
+
+All 53 cases, the slowest first:
+
+| | Slower | Faster | Similar or unclear |
+| --- | --- | --- | --- |
+| Chromium 161, Chrome's engine | 🔴 6 | 🟢 42 | 5 |
+| WebKit 27.2, Safari's engine | 🔴 2 | 🟢 19 | 32 |
+| Firefox 159 | 🔴 7 | 🟢 34 | 12 |
+
+**The first updates of a row next to content that waits are still the largest loss in Chrome’s engine.** They take 1.4x as long there, and 1.3x in Firefox. **Firefox has the most losses:** hiding and showing an `Activity` takes 1.4x as long there, `Suspense` with new data 1.3x, and 40 nested components 1.2x.
+
+WebKit’s clock only counts in half microseconds here, so its smallest numbers are rough: 1.0 against 0.5 µs shows as 2x.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/browsers-dark.png">
+  <img alt="This branch compared to React today in Chrome’s engine, Safari’s engine and Firefox" src="branch-graphs/browsers-light.png">
+</picture>
 
 <details>
 <summary>Each browser alone, with how far its runs are apart</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/chrome-dark.png">
-  <img alt="Google Chrome: this branch compared to React today" src="branch-graphs/chrome-light.png">
+  <img alt="Chromium: this branch compared to React today" src="branch-graphs/chrome-light.png">
 </picture>
 
 <picture>
@@ -569,226 +576,95 @@ In Safari's engine, painting often waits for the next frame, so many of these ar
 
 </details>
 
-"Similar" and "Unclear" mean that the runs overlap too much to be sure.
+## Create, change and clear lists
 
-<!-- numbers -->
+What tables and feeds do, until React is done. The browser’s own layout isn’t in here, and it’s most of what someone waits for.
 
-<details>
-<summary>All numbers in these graphs</summary>
+**How it’s measured**
 
-**Small updates: one element that changes**
+| | |
+| --- | --- |
+| **This branch** | [Release 17](https://github.com/sebmck/react/releases/tag/one-update-path-0db9d4bd59), the oldest numbers on this page. They’re being measured again |
+| **React today** | `main` at b8346a2, stable, production |
+| **Page** | A visible list of 1,000 or 10,000 rows, and nothing else |
+| **Bundler** | esbuild, not minified |
+| **Machine and browser** | The Mac, Chromium without a window. We didn’t write down its version |
+| **Runs** | 5 rounds, each in a new page. A round does it 3 times to warm up, and then 7 times. Garbage is collected before each |
+| **Script** | `yarn list-operations` |
 
-| | React today | This branch | Change |
-| --- | --- | --- | --- |
-| Render a parent again, first times. With flushSync, the first 500 times | 8.00 µs | 8.40 µs | ⚪ About the same |
-| Set a state, first times. With setState, the first 500 times | 13.4 µs | 12.3 µs | 🟢 8% faster |
-| Update in a transition, first times. startTransition, the first 500 times | 15.5 µs | 14.1 µs | 🟢 10% faster |
-| Change a title in a whole document, first times. Like with Next.js, the first 500 times | 7.20 µs | 6.40 µs | 🟢 13% faster |
-| Change a title, first times. With flushSync, the first 500 times | 7.40 µs | 6.55 µs | 🟢 13% faster |
-| Change a text, first times. With flushSync, the first 500 times | 7.40 µs | 6.40 µs | 🟢 16% faster |
-| Update in a transition, later. startTransition, after 40,000 times | 3.95 µs | 3.20 µs | 🟢 23% faster |
-| Set a state, later. With setState, after 40,000 times | 3.80 µs | 3.05 µs | 🟢 25% faster |
-| Render a parent again, later. With flushSync, after 40,000 times | 1.05 µs | 0.60 µs | 🟢 75% faster |
-| Change a text, later. With flushSync, after 40,000 times | 0.90 µs | 0.50 µs | 🟢 80% faster |
-| Change a title, later. With flushSync, after 40,000 times | 0.95 µs | 0.50 µs | 🟢 1.9x faster |
-| Change a title in a whole document, later. Like with Next.js, after 40,000 times | 1.20 µs | 0.50 µs | 🟢 2.4x faster |
+<!-- graph operations -->
 
-Measured on [`63677c3`](https://github.com/sebmck/react/commit/63677c336f).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/list-operations-dark.png">
+  <img alt="Create, change and clear lists" src="branch-graphs/list-operations-light.png">
+</picture>
 
-**Small changes and events, after a warm-up**
+This is [release 17](https://github.com/sebmck/react/releases/tag/one-update-path-0db9d4bd59) against React’s `main` at b8346a2.
 
-| | React today | This branch | Change |
-| --- | --- | --- | --- |
-| Update a row while others wait, first times. Next to a Suspense boundary, the first 500 times | 36.4 µs | 52.4 µs | 🔴 44% slower |
-| Move the last of 3 rows, first times. Each is a memo component, the first 500 times | 8.00 µs | 9.80 µs | 🔴 22% slower |
-| Show other elements, first times. Like in a menu or a tab, the first 500 times | 10.0 µs | 11.6 µs | 🔴 16% slower |
-| Suspense waits for new data. And then shows it | 9.40 µs | 10.4 µs | 🔴 11% slower |
-| Hide and show an Activity. With a few elements | 1.45 µs | 1.60 µs | 🔴 10% slower |
-| Swap two of 3 rows, first times. With keys, the first 500 times | 9.20 µs | 10.0 µs | 🔴 9% slower |
-| Hide and show, and render hidden. With Activity | 4.60 µs | 4.80 µs | ⚪ About the same |
-| Update 40 nested components, older JSX. With createElement, all get a new prop | 4.65 µs | 4.55 µs | 🟢 2% faster |
-| Update 40 nested components. All get a new prop | 4.45 µs | 4.30 µs | ⚪ About the same |
-| Run a form action. With one field | 16.9 µs | 15.8 µs | 🟢 7% faster |
-| Press a key in a page with 200 rows. With a handler | 4.15 µs | 3.85 µs | ⚪ Unclear |
-| Show another page, first times. Of the same app, the first 500 times | 41.8 µs | 37.6 µs | 🟢 11% faster |
-| An effect sets state, first times. In the same component, the first 500 times | 17.6 µs | 15.8 µs | 🟢 11% faster |
-| Press a key in a page with 20 rows. With a handler | 3.85 µs | 3.45 µs | 🟢 12% faster |
-| Update a row while others wait. Next to a Suspense boundary | 18.6 µs | 16.5 µs | 🟢 12% faster |
-| Update rows with own comparison. memo(Row, compare), 4,000 rows | 1.69 ms | 1.49 ms | 🟢 13% faster |
-| Click in a page with 20 rows. With a handler | 7.15 µs | 6.25 µs | 🟢 14% faster |
-| A child’s effect sets state, first times. And its parent renders too, the first 500 times | 18.1 µs | 15.8 µs | 🟢 15% faster |
-| Remove and add a Suspense root. With one element | 3.95 µs | 3.40 µs | 🟢 16% faster |
-| Scroll in a page with 100 rows. Nothing in it listens | 0.35 µs | 0.30 µs | ⚪ Unclear |
-| Click in a page with 200 rows. With a handler | 7.05 µs | 5.95 µs | 🟢 18% faster |
-| Choose another option. Of a select | 2.80 µs | 2.35 µs | 🟢 19% faster |
-| Move the last of 3 rows. Each is a memo component | 1.45 µs | 1.20 µs | 🟢 21% faster |
-| Open and close a dialog. While 100 rows change | 65.4 µs | 54.0 µs | 🟢 21% faster |
-| Show another page. Of the same app | 25.8 µs | 19.8 µs | 🟢 30% faster |
-| Show other elements. Like in a menu or a tab | 1.90 µs | 1.45 µs | 🟢 31% faster |
-| An effect sets state. In the same component | 4.85 µs | 3.70 µs | 🟢 31% faster |
-| Update 10 nested components. All get a new prop | 1.65 µs | 1.25 µs | 🟢 32% faster |
-| Start a transition. With useTransition | 6.00 µs | 4.50 µs | 🟢 33% faster |
-| A child’s effect sets state. And its parent renders too | 5.90 µs | 4.40 µs | 🟢 34% faster |
-| Swap two of 40 rows. With keys | 15.5 µs | 11.4 µs | 🟢 36% faster |
-| Swap two of 3 rows. With keys | 1.50 µs | 1.10 µs | 🟢 36% faster |
-| Open and close a dialog over rows. 1,000 rows | 525 µs | 320 µs | 🟢 64% faster |
-| Add or remove a row. 10 rows | 3.00 µs | 1.80 µs | 🟢 67% faster |
-| Change a row in a portal. Like in a dialog | 1.40 µs | 0.80 µs | 🟢 75% faster |
-| Update 1 row with own comparison. memo(Row, compare), 4,000 rows | 455 µs | 260 µs | 🟢 75% faster |
-| Change the selection in a page with 100 rows. Nothing in it listens | 0.35 µs | 0.15 µs | 🟢 2.3x faster |
-| Move the mouse in a page with 20 rows. With a handler | 15.3 µs | 5.45 µs | 🟢 2.8x faster |
-| Move the mouse in a page with 200 rows. With a handler | 17.1 µs | 5.85 µs | 🟢 2.9x faster |
-| An error in a transition. That was interrupted | 114 µs | 31.2 µs | 🟢 3.7x faster |
-| Change an unread context. Above 100 rows | 2.55 µs | 0.60 µs | 🟢 4.3x faster |
+<!-- /graph operations -->
 
-Measured on [`63677c3`](https://github.com/sebmck/react/commit/63677c336f).
+## Long lists and big pages
 
-**An ordinary app on a slow processor: until people see it**
+Thousands of rows or components, after a warm-up. That’s where this branch started, so it’s also where it’s best. **Few apps have lists this long without only rendering what’s visible,** so don’t expect these numbers in yours.
 
-| | React today | This branch | Change |
-| --- | --- | --- | --- |
-| Go to another page. With 100 rows, not open before | 55.9 ms | 63.6 ms | ⚪ Unclear |
-| Go to another page, in a transition. The old page works until then | 66.5 ms | 73.0 ms | ⚪ Unclear |
-| Type in a search field. One letter, above a list of 1,000 | 21.1 ms | 23.1 ms | ⚪ Unclear |
-| Click before React is ready. On a page from the server | 110 ms | 120 ms | 🔴 9% slower |
-| Drag a card. Each time the pointer moves | 5.04 ms | 5.34 ms | ⚪ Unclear |
-| Sort the table. 1,000 rows, by price or date | 559 ms | 586 ms | ⚪ About the same |
-| Data arrives. 6 parts of a page show it | 30.8 ms | 32.1 ms | ⚪ About the same |
-| Go back, in a transition. The first page is created again | 78.5 ms | 81.0 ms | ⚪ About the same |
-| Open a page. 790 components that make 1,821 elements | 165 ms | 168 ms | ⚪ About the same |
-| Open a dialog. With a form in it | 14.0 ms | 14.1 ms | ⚪ About the same |
-| Filter 1,000 items. Until the list shows what matches | 104 ms | 104 ms | ⚪ About the same |
-| Load 50 more posts. At the end of a feed | 28.8 ms | 28.7 ms | ⚪ About the same |
-| Star something. The star and the count at the top | 9.84 ms | 9.72 ms | ⚪ About the same |
-| Type in a form. One letter, in a form with 5 fields | 8.71 ms | 8.47 ms | ⚪ About the same |
-| Switch to the dark theme. Nearly every component reads it | 34.5 ms | 33.5 ms | ⚪ About the same |
-| Check a box in a table. 1,000 rows with 10 cells each | 36.2 ms | 34.7 ms | ⚪ About the same |
-| Live prices. 20 prices change at once | 7.51 ms | 7.18 ms | ⚪ About the same |
-| Close the dialog. And go back to the page | 8.70 ms | 8.28 ms | ⚪ Unclear |
-| Go back. The first page is created again | 67.4 ms | 63.3 ms | ⚪ Unclear |
-| Type while a big page opens. Longest wait until a letter shows | 46.3 ms | 32.8 ms | 🟢 41% faster |
-| Open a big page while typing. 1,000 rows, a key every 110 ms | 5.56 s | 838 ms | 🟢 6.6x faster |
+**How it’s measured**
 
-Measured on [`d14eb92`](https://github.com/sebmck/react/commit/d14eb92c8e).
+| | |
+| --- | --- |
+| **This branch** | [Release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) |
+| **React today** | `main` at b8346a2, stable, production |
+| **Page** | 1,000 to 16,000 rows or components, and nothing else. The graph says how many |
+| **Bundler** | esbuild, not minified |
+| **Machine and browser** | The Mac, Chromium 161 without a window. macOS was looking through photos on one or two of the 15 cores |
+| **Warm-up** | 20 updates that don’t count, then 40 that do. Opening a page while someone types and filling an empty list happen for the first time |
+| **Runs** | 5 to 7 of each, in turns |
+| **Scripts** | `yarn updates`, `yarn interruptions`, `yarn lists`, `yarn hydration` |
 
-**An ordinary app on a slow processor: React’s part**
+<!-- graph lists -->
 
-| | React today | This branch | Change |
-| --- | --- | --- | --- |
-| Go to another page, in a transition. The old page works until then | 40.6 ms | 46.2 ms | ⚪ Unclear |
-| Go to another page. With 100 rows, not open before | 34.8 ms | 39.0 ms | ⚪ Unclear |
-| Click before React is ready. On a page from the server | 87.3 ms | 97.0 ms | 🔴 11% slower |
-| Type in a search field. One letter, above a list of 1,000 | 4.14 ms | 4.53 ms | ⚪ Unclear |
-| Data arrives. 6 parts of a page show it | 15.3 ms | 16.7 ms | ⚪ Unclear |
-| Load React. The browser reads its file and runs it | 14.5 ms | 15.6 ms | ⚪ Unclear |
-| Go back, in a transition. The first page is created again | 28.3 ms | 30.3 ms | ⚪ Unclear |
-| Open a page that came from the server. It’s visible already. Until it works | 87.8 ms | 92.4 ms | ⚪ Unclear |
-| Open a dialog. With a form in it | 6.69 ms | 6.99 ms | ⚪ About the same |
-| Open a page. 790 components that make 1,821 elements | 81.6 ms | 84.4 ms | ⚪ About the same |
-| Filter 1,000 items. Until the list shows what matches | 54.9 ms | 54.9 ms | ⚪ About the same |
-| Type in a form. One letter, in a form with 5 fields | 1.80 ms | 1.77 ms | ⚪ About the same |
-| Sort the table. 1,000 rows, by price or date | 88.3 ms | 84.2 ms | ⚪ About the same |
-| Live prices. 20 prices change at once | 1.30 ms | 1.23 ms | ⚪ Unclear |
-| Star something. The star and the count at the top | 2.63 ms | 2.41 ms | ⚪ Unclear |
-| Type while a big page opens. Longest wait until a letter shows | 20.9 ms | 19.1 ms | ⚪ Unclear |
-| Load 50 more posts. At the end of a feed | 9.59 ms | 8.70 ms | ⚪ Unclear |
-| Close the dialog. And go back to the page | 2.50 ms | 2.21 ms | ⚪ Unclear |
-| Switch to the dark theme. Nearly every component reads it | 6.76 ms | 5.93 ms | 🟢 14% faster |
-| Go back. The first page is created again | 25.7 ms | 22.3 ms | 🟢 15% faster |
-| Drag a card. Each time the pointer moves | 1.70 ms | 1.47 ms | 🟢 15% faster |
-| Check a box in a table. 1,000 rows with 10 cells each | 5.64 ms | 4.25 ms | 🟢 33% faster |
-| Open a big page while typing. 1,000 rows, a key every 110 ms | 5.15 s | 368 ms | 🟢 14x faster |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/lists-dark.png">
+  <img alt="Long lists and big pages" src="branch-graphs/lists-light.png">
+</picture>
 
-Measured on [`d14eb92`](https://github.com/sebmck/react/commit/d14eb92c8e).
+This is [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) against React’s `main` at b8346a2.
 
-**The same app on a fast processor: until people see it**
+<!-- /graph lists -->
 
-| | React today | This branch | Change |
-| --- | --- | --- | --- |
-| Click before React is ready, fast processor. On a page from the server | 23.1 ms | 25.0 ms | 🔴 9% slower |
-| Type while a big page opens, fast processor. Longest wait until a letter shows | 9.00 ms | 9.71 ms | ⚪ Unclear |
-| Type in a form, fast processor. One letter, in a form with 5 fields | 1.16 ms | 1.25 ms | ⚪ Unclear |
-| Load 50 more posts, fast processor. At the end of a feed | 4.40 ms | 4.69 ms | ⚪ Unclear |
-| Go to another page, in a transition, fast processor. The old page works until then | 12.2 ms | 12.9 ms | ⚪ Unclear |
-| Data arrives, fast processor. 6 parts of a page show it | 6.11 ms | 6.43 ms | ⚪ Unclear |
-| Go to another page, fast processor. With 100 rows, not open before | 8.83 ms | 9.28 ms | ⚪ Unclear |
-| Close the dialog, fast processor. And go back to the page | 1.43 ms | 1.47 ms | ⚪ About the same |
-| Open a page, fast processor. 790 components that make 1,821 elements | 33.3 ms | 33.9 ms | ⚪ About the same |
-| Go back, in a transition, fast processor. The first page is created again | 12.6 ms | 12.7 ms | ⚪ About the same |
-| Filter 1,000 items, fast processor. Until the list shows what matches | 16.1 ms | 16.3 ms | ⚪ About the same |
-| Open a dialog, fast processor. With a form in it | 2.34 ms | 2.34 ms | ⚪ About the same |
-| Sort the table, fast processor. 1,000 rows, by price or date | 70.1 ms | 69.9 ms | ⚪ About the same |
-| Drag a card, fast processor. Each time the pointer moves | 0.69 ms | 0.68 ms | ⚪ About the same |
-| Live prices, fast processor. 20 prices change at once | 1.11 ms | 1.09 ms | ⚪ About the same |
-| Switch to the dark theme, fast processor. Nearly every component reads it | 4.63 ms | 4.54 ms | ⚪ About the same |
-| Go back, fast processor. The first page is created again | 10.8 ms | 10.6 ms | ⚪ About the same |
-| Type in a search field, fast processor. One letter, above a list of 1,000 | 7.66 ms | 7.44 ms | ⚪ About the same |
-| Star something, fast processor. The star and the count at the top | 1.38 ms | 1.32 ms | ⚪ About the same |
-| Open a big page while typing, fast processor. 1,000 rows, a key every 110 ms | 127 ms | 117 ms | ⚪ Unclear |
-| Check a box in a table, fast processor. 1,000 rows with 10 cells each | 5.70 ms | 5.15 ms | 🟢 11% faster |
+## Memory and size
 
-Measured on [`d14eb92`](https://github.com/sebmck/react/commit/d14eb92c8e).
+**How it’s measured**
 
-**Create, change and clear lists**
+| | |
+| --- | --- |
+| **This branch** | [Release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) |
+| **React today** | `main` at b8346a2, stable, production |
+| **Size** | All the JavaScript of [an app that only calls `createRoot`](fixtures/update-bench/src/size-app.js), or `hydrateRoot`, bundled and minified with esbuild, then gzipped at level 9. It’s exact, so there’s only one run |
+| **Memory** | What’s left in Chrome’s JavaScript memory after collecting garbage. The elements of the page aren’t in it, they’re the same in both |
+| **Machine and browser** | The Mac, Chromium 161 without a window |
+| **Runs** | 5 for memory |
+| **Scripts** | `yarn size`, `yarn memory` |
 
-| | React today | This branch | Change |
-| --- | --- | --- | --- |
-| Clear 10,000 rows. All of them | 11.1 ms | 8.00 ms | 🟢 39% faster |
-| Clear 1,000 rows. All of them | 1.00 ms | 0.70 ms | 🟢 43% faster |
-| Remove one of 1,000 rows. With keys | 0.30 ms | 0.20 ms | ⚪ Unclear |
-| Create 1,000 rows. In an empty list | 1.70 ms | 1.10 ms | 🟢 55% faster |
-| Replace 1,000 rows. All of them | 3.50 ms | 2.10 ms | 🟢 67% faster |
-| Add 1,000 rows. To a list of 10,000 | 3.00 ms | 1.60 ms | 🟢 87% faster |
-| Swap two of 1,000 rows. With keys | 1.90 ms | 1.00 ms | 🟢 90% faster |
-| Reverse 1,000 rows. With keys | 2.00 ms | 1.00 ms | 🟢 2.0x faster |
-| Render the parent of 10,000 rows. None of them changes | 1.40 ms | 0.60 ms | 🟢 2.3x faster |
-| Create 10,000 rows. In an empty list | 88.7 ms | 8.50 ms | 🟢 10x faster |
+<!-- graph cost -->
 
-Measured on [`0db9d4b`](https://github.com/sebmck/react/commit/0db9d4bd59).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/cost-dark.png">
+  <img alt="Memory and size: this branch compared to React today" src="branch-graphs/cost-light.png">
+</picture>
 
-**Long lists and big pages**
+This is [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) against React’s `main` at b8346a2.
 
-| | React today | This branch | Change |
-| --- | --- | --- | --- |
-| Update nested components. 100 chains, each 300 deep | 4.05 ms | 4.20 ms | ⚪ About the same |
-| Mount 10,000 rows. After a warm-up | 10.9 ms | 11.3 ms | ⚪ About the same |
-| Hydrate 10,000 rows. The first time in a page | 29.7 ms | 30.2 ms | ⚪ About the same |
-| Type into 1 of 1,000 fields. All of them share their state | 0.75 ms | 0.70 ms | ⚪ Unclear |
-| Update 10,000 components. Each one sets its own state | 3.70 ms | 3.35 ms | 🟢 10% faster |
-| Change a context. 10,000 components read it | 3.25 ms | 2.80 ms | 🟢 16% faster |
-| Update all 10,000 rows. Every row has new props | 5.40 ms | 4.60 ms | 🟢 17% faster |
-| Update a store. 10,000 components read it | 4.10 ms | 3.40 ms | 🟢 21% faster |
-| Switch pages. While another one still opens, no router | 179.7 ms | 105.3 ms | 🟢 71% faster |
-| Update 100 places in a page. State that is 10 levels deep | 0.21 ms | 0.0900 ms | 🟢 2.3x faster |
-| Remove 10,000 rows. After a warm-up | 4.20 ms | 1.20 ms | 🟢 3.5x faster |
-| Update 100 of 4,000 rows. Each one sets its own state | 0.24 ms | 0.0500 ms | 🟢 4.8x faster |
-| Open a page while someone types. Until it opens | 5.92 s | 0.97 s | 🟢 6.1x faster |
-| Reverse a list. 10,000 rows with their own lists | 373.6 ms | 29.4 ms | 🟢 13x faster |
-| Change a context for 1 reader. In a page with 2,000 rows | 0.13 ms | 0.0050 ms | 🟢 27x faster |
-| Fill an empty list. 16,000 rows, script only | 308.0 ms | 6.40 ms | 🟢 48x faster |
-| Update 1 row of 10,000. The other rows are memoized | 0.50 ms | 0.0010 ms | 🟢 500x faster |
+<!-- /graph cost -->
 
-Measured on [`d14eb92`](https://github.com/sebmck/react/commit/d14eb92c8e).
+## Where the time goes
 
-**Memory and size: this branch compared to React today**
-
-| | React today | This branch | Change |
-| --- | --- | --- | --- |
-| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 83.6 KB | 🔴 21% larger |
-| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 77.6 KB | 🔴 13% larger |
-| Memory of an ordinary page. After 200 updates | 2.59 MB | 2.63 MB | ⚪ About the same |
-| Memory after 10 interruptions. 10,000 rows | 21.4 MB | 19.4 MB | 🟢 9% less |
-| Memory after an update. 10,000 rows | 21.1 MB | 12.3 MB | 🟢 42% less |
-
-Measured on [`d14eb92`](https://github.com/sebmck/react/commit/d14eb92c8e).
-
-</details>
-
-<!-- /numbers -->
+The rest explains the numbers above. These measurements are from different releases, so each says which.
 
 <!-- floor -->
 
 ## How far from the floor
+
+**Conditions:** release 21 against React’s `main` at b8346a2, on the server, in Chromium 161, Firefox 162 and WebKit 27.2 without a window. 15 runs of each, and 30 for the first click.
 
 Two versions of React only show which one is faster, and not how much is left. So we wrote by hand the least that has to happen: call the app's own components once, and make exactly the same changes to the page, without React. We call that the floor.
 
@@ -897,7 +773,21 @@ The first row is what kind of work it is, and the second which function it was f
 
 ## Does the larger bundle matter?
 
-**Yes, a little, each time someone opens an app for the first time. In most apps, faster updates don't make up for it.** This is how much later a page can be used than with React today, bundled with Vite 8's bundler, in Chrome's engine on a server, with 95% ranges:
+**Yes, a little, each time someone opens an app for the first time. In most apps, faster updates don’t make up for it.** This is how much later a page can be used than with React today.
+
+**How it’s measured**
+
+| | |
+| --- | --- |
+| **This branch** | [Release 19](https://github.com/sebmck/react/releases/tag/one-update-path-a225940c1c), the published files |
+| **React today** | React’s `main`, stable, production. We didn’t write down the commit, but it’s most likely b8346a2 |
+| **Bundler** | Rolldown, minified, and gzipped at level 9 |
+| **Machine and browser** | The server with 3 cores for each run, Chromium 161 without a window, 1280 x 900 |
+| **Connection** | Imitated by the browser. Fast: 100 Mbit/s with 20 ms of delay. Slow 4G: 1.6 Mbit/s with 150 ms |
+| **Cache** | Empty. Each visit is a new browser |
+| **When a page can be used** | Its content is there, and the browser has nothing to do for the first time |
+| **After 100 clicks and keys** | **Calculated, not measured.** The 100 were made by a script in separate visits on the fast connection, and their time is added to the opening |
+| **Runs** | 15 of each, with React today twice. In parentheses are 95% intervals |
 
 | App | 100 Mbit/s | 1.6 Mbit/s, like slow 4G | After 100 clicks and keys, on slow 4G |
 | --- | --- | --- | --- |
@@ -938,7 +828,9 @@ The first row is what kind of work it is, and the second which function it was f
 
 ## What the extra size buys
 
-**Where it is.** This is a small app with `createRoot`, bundled with esbuild and gzipped, with release 3e6c119b69. Gzip makes everything smaller together, so each part gets its share by its length:
+**Conditions:** release 18 against React’s `main` at b8346a2. A small app that only calls `createRoot`, bundled and minified with esbuild and gzipped.
+
+**Where it is.** Gzip makes everything smaller together, so each part gets its share by its length:
 
 | Part of React | React today | This branch | Difference | |
 | --- | --- | --- | --- | --- |
@@ -973,51 +865,11 @@ The first row is what kind of work it is, and the second which function it was f
 
 Without the first three, an app would be 0.7 KB larger than with React today. So all fixes together cost about as much as our simplifications saved. We also took out every part that looked unnecessary. Each one that isn't a fix saves work somewhere, or our measurements didn't cover it. One design for the first two parts could save 1 to 1.5 KB, but large pages would open much later if something keeps interrupting them, so we don't build it.
 
-## How to measure it yourself
+## How many instructions actions take
 
-Also in `fixtures/update-bench`:
+**Conditions:** [release 18](https://github.com/sebmck/react/releases/tag/one-update-path-3e6c119b69) against React’s `main` at b8346a2, on the server, in Chromium 161 without a window. It counts the instructions of all of the page’s work, and not only React’s.
 
-```sh
-yarn rows /tmp/before /tmp/after
-ROUNDS=9 yarn rows /tmp/before /tmp/after --only plain portal
-yarn lists /tmp/before /tmp/after
-yarn memory /tmp/before /tmp/after
-yarn interruptions /tmp/before /tmp/after
-yarn hydration /tmp/before /tmp/after
-yarn size /tmp/before /tmp/after
-```
-
-- Compare with a build of React without these changes, and with the previous commit.
-- Close everything else. With other work on the machine, plain rows were 1.12x faster in one run and the same in the next.
-- Compare a build with a copy of itself first. A smaller difference than that means nothing.
-- Check that a new benchmark measures what it says. "Every row reads a store" and "every row has a component that reads a store" gave opposite results.
-
-The numbers in this file are from this machine. Times from another one can't be compared with them, so measure both builds again there.
-
-| | |
-| --- | --- |
-| Processor | Apple M5 Pro, 15 cores (5 super, 10 performance) |
-| Memory | 48 GB |
-| System | macOS 26.7.3, on AC power, without low power mode |
-| Node | 26.15.1 |
-| Browser | Chromium 161.0.8219.4, from Playwright 1.66.1, without a window. The small cases for each browser are from the same Chromium, Firefox 159 and WebKit 27.2. The ordinary app's are from Google Chrome 159 |
-
-Every time in [Status](BRANCH.md#-status) can be repeated: `yarn updates` has the updates, reversing, mounting and removing, `yarn interruptions` opening and switching pages, `yarn lists` filling a list, and `yarn hydration` hydrating.
-
-`yarn lists` also checks that nothing grows faster than the tree. Run it after each change to how children are compared, added or removed. It exits with 1 if four times as many elements take more than eight times as long.
-
-### The apps we test
-
-Our own benchmarks only have the kinds of components that we thought of. So we also compare builds in apps made with popular libraries, which have thousands of components with `forwardRef`, contexts and effects:
-
-| App | What's in it | What we do in it |
-| --- | --- | --- |
-| [react-admin](fixtures/update-bench/src/library-apps/react-admin.js) 5.15.9, which uses MUI | An admin page with a list of 200 people, filters, and a form to edit one | Check one box or all, change the theme, go to the form and back |
-| [antd](fixtures/update-bench/src/library-apps/antd.js) 5.29.3 | A menu, some numbers, a table of 60 people, a form and cards | Type in the search field, check a box, change the theme, go to another page |
-| [tldraw](fixtures/update-bench/src/library-apps/tldraw.js) 3.15.6 | A drawing with 60 shapes | Choose a tool, select everything, move a shape, change the theme |
-| [Our own](fixtures/update-bench/src/realistic-app.js) | An online shop's tasks, orders and news. Its ordinary page has 790 components and about 1,800 elements, more than 9 out of 10 websites | Type, check boxes, change the theme, go to another page. It also has a list of 1,000 products, a table of 1,000 orders, a feed, and 100 parts that load their own data |
-
-This is how many more or fewer instructions an action takes than with React today, with [release 3e6c119b69](https://github.com/sebmck/react/releases/tag/one-update-path-3e6c119b69). "The first times" is the first 80 in a new browser, added up. "After many times" is what one takes after 320, because V8 isn't done before that. It's all of the page's work, not only React's:
+This is how many more or fewer instructions an action takes than with React today, in the same apps as [above](#the-apps). "The first times" is the first 80 in a new browser, added up. "After many times" is what one takes after 320, because V8 isn't done before that:
 
 | | The first times | After many times |
 | --- | --- | --- |
@@ -1048,7 +900,64 @@ This is how many more or fewer instructions an action takes than with React toda
 - **Add up all actions from the first one on.** V8 compiles at another moment in each build, so counting only some of the first can show anything. Moving a shape in tldraw seemed to take 31% more once, and selecting everything 11%. Added up from the start, the latter was 1%.
 - **They only compare with the same versions** of the libraries, on the same kind of processor. The top of [library-apps.js](fixtures/update-bench/library-apps.js) says what to install.
 
-## Profiling
+## What isn’t measured
+
+- **Safari itself,** on a Mac or an iPhone. We only have Playwright’s build of its engine.
+- **Phones.** A slower processor is imitated, and only for the page’s main thread.
+- **A screen and a graphics card.** All browsers run without a window.
+- **Real apps, long lists and memory in Firefox and Safari’s engine.**
+- **An ordinary app on a slow processor in Firefox and Safari’s engine.** They don’t have a setting for that.
+- **Development builds and rendering on a server with a current release.** We had a graph of both from December 22, and it’s too old to show.
+- **Speedometer with React’s `main`,** and everything else with npm’s `react@19.3.1`.
+
+## The rules for these numbers
+
+We’ve had graphs that left out what’s slower, and numbers from old versions next to new ones. Remembering to fix that doesn’t work, so these are the rules:
+
+1. **Every case that we measure is in the graphs.** Nobody picks them. A case without a result shows as "not measured", and one that's left out needs a reason in this guide.
+2. **Every case should run in every browser that can run it.** That isn’t so yet, see above. And in each graph the slowest comes first.
+3. **Numbers belong to a release.** For each release, everything is measured again with exactly the files that people download. Older numbers count as missing.
+4. **A slow case that someone finds is added before it's fixed,** and it stays after that. So the list grows, and a fix can't make a case disappear.
+5. **When we change how we measure,** we show the old and the new way next to each other once, and say what got worse.
+6. **A result counts if it's larger than the noise.** The same build runs twice, and we say how far it's from itself. A gain in instructions is only called faster once it shows in time.
+7. **Someone else looks for what's missing.** For each release, an agent that didn't write the code searches random apps for slower cases, and reads the claims against the data.
+8. **Text gets its numbers from the data** where it can. A number that's written by hand names its version.
+
+**Where we break them today:** this page has numbers from releases 10 and 17 to 25. All timings on the Mac are being repeated with release 25 now. About 350 numbers in the text are written by hand.
+
+## How to measure it yourself
+
+Everything is in [`fixtures/update-bench`](fixtures/update-bench). You need two builds of React, and these make them:
+
+```sh
+CHANNEL=stable node build.js /tmp/before b8346a23d1
+CHANNEL=stable node build.js /tmp/after
+```
+
+Then compare them:
+
+```sh
+yarn small /tmp/before /tmp/after            # Small updates
+CPU=6 yarn scenarios /tmp/before /tmp/after  # An ordinary app
+yarn list-operations /tmp/before /tmp/after  # Create, change and clear lists
+yarn updates /tmp/before /tmp/after          # Long lists
+yarn interruptions /tmp/before /tmp/after
+yarn lists /tmp/before /tmp/after
+yarn hydration /tmp/before /tmp/after
+yarn memory /tmp/before /tmp/after
+yarn size /tmp/before /tmp/after
+```
+
+`BROWSER=firefox` or `BROWSER=webkit` in front uses that browser, and `ROUNDS=9` more rounds. Speedometer and the seven real apps aren’t in this repository yet.
+
+- Compare with a build of React without these changes, and with the previous commit.
+- Close everything else. With other work on the machine, plain rows were 1.12x faster in one run and the same in the next.
+- Compare a build with a copy of itself first. A smaller difference than that means nothing.
+- Check that a new benchmark measures what it says. "Every row reads a store" and "every row has a component that reads a store" gave opposite results.
+
+`yarn lists` also checks that nothing grows faster than the tree. Run it after each change to how children are compared, added or removed. It exits with 1 if four times as many elements take more than eight times as long.
+
+### Profiling
 
 ```sh
 PROFILE=1 yarn rows /tmp/before /tmp/after --only plain
@@ -1063,3 +972,219 @@ Compare the totals of whole phases before single functions. Work often only move
 
 **Other engines.** What's faster in Chromium can be slower in Firefox and Safari, so count in all three. In Firefox, our compiled code costs as much as React's today. What's slower is creating objects that live from the render to the commit. Firefox keeps 16 fields inside of an object, and more need a second allocation. An object that gets its fields one by one has to grow, so create it as a literal with all of them. Reusing objects helped Firefox, but made Chromium slower. What helps everywhere is an object that isn't needed at all.
 
+## All numbers
+
+<!-- numbers -->
+
+<details>
+<summary>All numbers in these graphs</summary>
+
+**Small updates: one element that changes**
+
+| | React today | This branch | Change |
+| --- | --- | --- | --- |
+| Render a parent again, first times. With flushSync, the first 500 times | 8.00 µs | 8.40 µs | ⚪ About the same |
+| Set a state, first times. With setState, the first 500 times | 13.4 µs | 12.3 µs | 🟢 8% faster |
+| Update in a transition, first times. startTransition, the first 500 times | 15.5 µs | 14.1 µs | 🟢 10% faster |
+| Change a title in a whole document, first times. Like with Next.js, the first 500 times | 7.20 µs | 6.40 µs | 🟢 13% faster |
+| Change a title, first times. With flushSync, the first 500 times | 7.40 µs | 6.55 µs | 🟢 13% faster |
+| Change a text, first times. With flushSync, the first 500 times | 7.40 µs | 6.40 µs | 🟢 16% faster |
+| Update in a transition, later. startTransition, after 40,000 times | 3.95 µs | 3.20 µs | 🟢 23% faster |
+| Set a state, later. With setState, after 40,000 times | 3.80 µs | 3.05 µs | 🟢 25% faster |
+| Render a parent again, later. With flushSync, after 40,000 times | 1.05 µs | 0.60 µs | 🟢 75% faster |
+| Change a text, later. With flushSync, after 40,000 times | 0.90 µs | 0.50 µs | 🟢 80% faster |
+| Change a title, later. With flushSync, after 40,000 times | 0.95 µs | 0.50 µs | 🟢 1.9x faster |
+| Change a title in a whole document, later. Like with Next.js, after 40,000 times | 1.20 µs | 0.50 µs | 🟢 2.4x faster |
+
+This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f) against React’s `main` at b8346a2.
+
+**Small changes and events, after a warm-up**
+
+| | React today | This branch | Change |
+| --- | --- | --- | --- |
+| Update a row while others wait, first times. Next to a Suspense boundary, the first 500 times | 36.4 µs | 52.4 µs | 🔴 44% slower |
+| Move the last of 3 rows, first times. Each is a memo component, the first 500 times | 8.00 µs | 9.80 µs | 🔴 22% slower |
+| Show other elements, first times. Like in a menu or a tab, the first 500 times | 10.0 µs | 11.6 µs | 🔴 16% slower |
+| Suspense waits for new data. And then shows it | 9.40 µs | 10.4 µs | 🔴 11% slower |
+| Hide and show an Activity. With a few elements | 1.45 µs | 1.60 µs | 🔴 10% slower |
+| Swap two of 3 rows, first times. With keys, the first 500 times | 9.20 µs | 10.0 µs | 🔴 9% slower |
+| Hide and show, and render hidden. With Activity | 4.60 µs | 4.80 µs | ⚪ About the same |
+| Update 40 nested components, older JSX. With createElement, all get a new prop | 4.65 µs | 4.55 µs | 🟢 2% faster |
+| Update 40 nested components. All get a new prop | 4.45 µs | 4.30 µs | ⚪ About the same |
+| Run a form action. With one field | 16.9 µs | 15.8 µs | 🟢 7% faster |
+| Press a key in a page with 200 rows. With a handler | 4.15 µs | 3.85 µs | ⚪ Unclear |
+| Show another page, first times. Of the same app, the first 500 times | 41.8 µs | 37.6 µs | 🟢 11% faster |
+| An effect sets state, first times. In the same component, the first 500 times | 17.6 µs | 15.8 µs | 🟢 11% faster |
+| Press a key in a page with 20 rows. With a handler | 3.85 µs | 3.45 µs | 🟢 12% faster |
+| Update a row while others wait. Next to a Suspense boundary | 18.6 µs | 16.5 µs | 🟢 12% faster |
+| Update rows with own comparison. memo(Row, compare), 4,000 rows | 1.69 ms | 1.49 ms | 🟢 13% faster |
+| Click in a page with 20 rows. With a handler | 7.15 µs | 6.25 µs | 🟢 14% faster |
+| A child’s effect sets state, first times. And its parent renders too, the first 500 times | 18.1 µs | 15.8 µs | 🟢 15% faster |
+| Remove and add a Suspense root. With one element | 3.95 µs | 3.40 µs | 🟢 16% faster |
+| Scroll in a page with 100 rows. Nothing in it listens | 0.35 µs | 0.30 µs | ⚪ Unclear |
+| Click in a page with 200 rows. With a handler | 7.05 µs | 5.95 µs | 🟢 18% faster |
+| Choose another option. Of a select | 2.80 µs | 2.35 µs | 🟢 19% faster |
+| Move the last of 3 rows. Each is a memo component | 1.45 µs | 1.20 µs | 🟢 21% faster |
+| Open and close a dialog. While 100 rows change | 65.4 µs | 54.0 µs | 🟢 21% faster |
+| Show another page. Of the same app | 25.8 µs | 19.8 µs | 🟢 30% faster |
+| Show other elements. Like in a menu or a tab | 1.90 µs | 1.45 µs | 🟢 31% faster |
+| An effect sets state. In the same component | 4.85 µs | 3.70 µs | 🟢 31% faster |
+| Update 10 nested components. All get a new prop | 1.65 µs | 1.25 µs | 🟢 32% faster |
+| Start a transition. With useTransition | 6.00 µs | 4.50 µs | 🟢 33% faster |
+| A child’s effect sets state. And its parent renders too | 5.90 µs | 4.40 µs | 🟢 34% faster |
+| Swap two of 40 rows. With keys | 15.5 µs | 11.4 µs | 🟢 36% faster |
+| Swap two of 3 rows. With keys | 1.50 µs | 1.10 µs | 🟢 36% faster |
+| Open and close a dialog over rows. 1,000 rows | 525 µs | 320 µs | 🟢 64% faster |
+| Add or remove a row. 10 rows | 3.00 µs | 1.80 µs | 🟢 67% faster |
+| Change a row in a portal. Like in a dialog | 1.40 µs | 0.80 µs | 🟢 75% faster |
+| Update 1 row with own comparison. memo(Row, compare), 4,000 rows | 455 µs | 260 µs | 🟢 75% faster |
+| Change the selection in a page with 100 rows. Nothing in it listens | 0.35 µs | 0.15 µs | 🟢 2.3x faster |
+| Move the mouse in a page with 20 rows. With a handler | 15.3 µs | 5.45 µs | 🟢 2.8x faster |
+| Move the mouse in a page with 200 rows. With a handler | 17.1 µs | 5.85 µs | 🟢 2.9x faster |
+| An error in a transition. That was interrupted | 114 µs | 31.2 µs | 🟢 3.7x faster |
+| Change an unread context. Above 100 rows | 2.55 µs | 0.60 µs | 🟢 4.3x faster |
+
+This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f) against React’s `main` at b8346a2.
+
+**An ordinary app on a slow processor: until people see it**
+
+| | React today | This branch | Change |
+| --- | --- | --- | --- |
+| Go to another page. With 100 rows, not open before | 55.9 ms | 63.6 ms | ⚪ Unclear |
+| Go to another page, in a transition. The old page works until then | 66.5 ms | 73.0 ms | ⚪ Unclear |
+| Type in a search field. One letter, above a list of 1,000 | 21.1 ms | 23.1 ms | ⚪ Unclear |
+| Click before React is ready. On a page from the server | 110 ms | 120 ms | 🔴 9% slower |
+| Drag a card. Each time the pointer moves | 5.04 ms | 5.34 ms | ⚪ Unclear |
+| Sort the table. 1,000 rows, by price or date | 559 ms | 586 ms | ⚪ About the same |
+| Data arrives. 6 parts of a page show it | 30.8 ms | 32.1 ms | ⚪ About the same |
+| Go back, in a transition. The first page is created again | 78.5 ms | 81.0 ms | ⚪ About the same |
+| Open a page. 790 components that make 1,821 elements | 165 ms | 168 ms | ⚪ About the same |
+| Open a dialog. With a form in it | 14.0 ms | 14.1 ms | ⚪ About the same |
+| Filter 1,000 items. Until the list shows what matches | 104 ms | 104 ms | ⚪ About the same |
+| Load 50 more posts. At the end of a feed | 28.8 ms | 28.7 ms | ⚪ About the same |
+| Star something. The star and the count at the top | 9.84 ms | 9.72 ms | ⚪ About the same |
+| Type in a form. One letter, in a form with 5 fields | 8.71 ms | 8.47 ms | ⚪ About the same |
+| Switch to the dark theme. Nearly every component reads it | 34.5 ms | 33.5 ms | ⚪ About the same |
+| Check a box in a table. 1,000 rows with 10 cells each | 36.2 ms | 34.7 ms | ⚪ About the same |
+| Live prices. 20 prices change at once | 7.51 ms | 7.18 ms | ⚪ About the same |
+| Close the dialog. And go back to the page | 8.70 ms | 8.28 ms | ⚪ Unclear |
+| Go back. The first page is created again | 67.4 ms | 63.3 ms | ⚪ Unclear |
+| Type while a big page opens. Longest wait until a letter shows | 46.3 ms | 32.8 ms | 🟢 41% faster |
+| Open a big page while typing. 1,000 rows, a key every 110 ms | 5.56 s | 838 ms | 🟢 6.6x faster |
+
+This is [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e) against React’s `main` at b8346a2.
+
+**An ordinary app on a slow processor: React’s part**
+
+| | React today | This branch | Change |
+| --- | --- | --- | --- |
+| Go to another page, in a transition. The old page works until then | 40.6 ms | 46.2 ms | ⚪ Unclear |
+| Go to another page. With 100 rows, not open before | 34.8 ms | 39.0 ms | ⚪ Unclear |
+| Click before React is ready. On a page from the server | 87.3 ms | 97.0 ms | 🔴 11% slower |
+| Type in a search field. One letter, above a list of 1,000 | 4.14 ms | 4.53 ms | ⚪ Unclear |
+| Data arrives. 6 parts of a page show it | 15.3 ms | 16.7 ms | ⚪ Unclear |
+| Load React. The browser reads its file and runs it | 14.5 ms | 15.6 ms | ⚪ Unclear |
+| Go back, in a transition. The first page is created again | 28.3 ms | 30.3 ms | ⚪ Unclear |
+| Open a page that came from the server. It’s visible already. Until it works | 87.8 ms | 92.4 ms | ⚪ Unclear |
+| Open a dialog. With a form in it | 6.69 ms | 6.99 ms | ⚪ About the same |
+| Open a page. 790 components that make 1,821 elements | 81.6 ms | 84.4 ms | ⚪ About the same |
+| Filter 1,000 items. Until the list shows what matches | 54.9 ms | 54.9 ms | ⚪ About the same |
+| Type in a form. One letter, in a form with 5 fields | 1.80 ms | 1.77 ms | ⚪ About the same |
+| Sort the table. 1,000 rows, by price or date | 88.3 ms | 84.2 ms | ⚪ About the same |
+| Live prices. 20 prices change at once | 1.30 ms | 1.23 ms | ⚪ Unclear |
+| Star something. The star and the count at the top | 2.63 ms | 2.41 ms | ⚪ Unclear |
+| Type while a big page opens. Longest wait until a letter shows | 20.9 ms | 19.1 ms | ⚪ Unclear |
+| Load 50 more posts. At the end of a feed | 9.59 ms | 8.70 ms | ⚪ Unclear |
+| Close the dialog. And go back to the page | 2.50 ms | 2.21 ms | ⚪ Unclear |
+| Switch to the dark theme. Nearly every component reads it | 6.76 ms | 5.93 ms | 🟢 14% faster |
+| Go back. The first page is created again | 25.7 ms | 22.3 ms | 🟢 15% faster |
+| Drag a card. Each time the pointer moves | 1.70 ms | 1.47 ms | 🟢 15% faster |
+| Check a box in a table. 1,000 rows with 10 cells each | 5.64 ms | 4.25 ms | 🟢 33% faster |
+| Open a big page while typing. 1,000 rows, a key every 110 ms | 5.15 s | 368 ms | 🟢 14x faster |
+
+This is [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e) against React’s `main` at b8346a2.
+
+**The same app on a fast processor: until people see it**
+
+| | React today | This branch | Change |
+| --- | --- | --- | --- |
+| Click before React is ready, fast processor. On a page from the server | 23.1 ms | 25.0 ms | 🔴 9% slower |
+| Type while a big page opens, fast processor. Longest wait until a letter shows | 9.00 ms | 9.71 ms | ⚪ Unclear |
+| Type in a form, fast processor. One letter, in a form with 5 fields | 1.16 ms | 1.25 ms | ⚪ Unclear |
+| Load 50 more posts, fast processor. At the end of a feed | 4.40 ms | 4.69 ms | ⚪ Unclear |
+| Go to another page, in a transition, fast processor. The old page works until then | 12.2 ms | 12.9 ms | ⚪ Unclear |
+| Data arrives, fast processor. 6 parts of a page show it | 6.11 ms | 6.43 ms | ⚪ Unclear |
+| Go to another page, fast processor. With 100 rows, not open before | 8.83 ms | 9.28 ms | ⚪ Unclear |
+| Close the dialog, fast processor. And go back to the page | 1.43 ms | 1.47 ms | ⚪ About the same |
+| Open a page, fast processor. 790 components that make 1,821 elements | 33.3 ms | 33.9 ms | ⚪ About the same |
+| Go back, in a transition, fast processor. The first page is created again | 12.6 ms | 12.7 ms | ⚪ About the same |
+| Filter 1,000 items, fast processor. Until the list shows what matches | 16.1 ms | 16.3 ms | ⚪ About the same |
+| Open a dialog, fast processor. With a form in it | 2.34 ms | 2.34 ms | ⚪ About the same |
+| Sort the table, fast processor. 1,000 rows, by price or date | 70.1 ms | 69.9 ms | ⚪ About the same |
+| Drag a card, fast processor. Each time the pointer moves | 0.69 ms | 0.68 ms | ⚪ About the same |
+| Live prices, fast processor. 20 prices change at once | 1.11 ms | 1.09 ms | ⚪ About the same |
+| Switch to the dark theme, fast processor. Nearly every component reads it | 4.63 ms | 4.54 ms | ⚪ About the same |
+| Go back, fast processor. The first page is created again | 10.8 ms | 10.6 ms | ⚪ About the same |
+| Type in a search field, fast processor. One letter, above a list of 1,000 | 7.66 ms | 7.44 ms | ⚪ About the same |
+| Star something, fast processor. The star and the count at the top | 1.38 ms | 1.32 ms | ⚪ About the same |
+| Open a big page while typing, fast processor. 1,000 rows, a key every 110 ms | 127 ms | 117 ms | ⚪ Unclear |
+| Check a box in a table, fast processor. 1,000 rows with 10 cells each | 5.70 ms | 5.15 ms | 🟢 11% faster |
+
+This is [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e) against React’s `main` at b8346a2.
+
+**Create, change and clear lists**
+
+| | React today | This branch | Change |
+| --- | --- | --- | --- |
+| Clear 10,000 rows. All of them | 11.1 ms | 8.00 ms | 🟢 39% faster |
+| Clear 1,000 rows. All of them | 1.00 ms | 0.70 ms | 🟢 43% faster |
+| Remove one of 1,000 rows. With keys | 0.30 ms | 0.20 ms | ⚪ Unclear |
+| Create 1,000 rows. In an empty list | 1.70 ms | 1.10 ms | 🟢 55% faster |
+| Replace 1,000 rows. All of them | 3.50 ms | 2.10 ms | 🟢 67% faster |
+| Add 1,000 rows. To a list of 10,000 | 3.00 ms | 1.60 ms | 🟢 87% faster |
+| Swap two of 1,000 rows. With keys | 1.90 ms | 1.00 ms | 🟢 90% faster |
+| Reverse 1,000 rows. With keys | 2.00 ms | 1.00 ms | 🟢 2.0x faster |
+| Render the parent of 10,000 rows. None of them changes | 1.40 ms | 0.60 ms | 🟢 2.3x faster |
+| Create 10,000 rows. In an empty list | 88.7 ms | 8.50 ms | 🟢 10x faster |
+
+This is [release 17](https://github.com/sebmck/react/releases/tag/one-update-path-0db9d4bd59) against React’s `main` at b8346a2.
+
+**Long lists and big pages**
+
+| | React today | This branch | Change |
+| --- | --- | --- | --- |
+| Update nested components. 100 chains, each 300 deep | 2.30 ms | 2.60 ms | 🔴 13% slower |
+| Mount 10,000 rows. After a warm-up | 7.30 ms | 7.35 ms | ⚪ About the same |
+| Change a context. 10,000 components read it | 2.10 ms | 2.10 ms | ⚪ About the same |
+| Type into 1 of 1,000 fields. All of them share their state | 0.50 ms | 0.50 ms | ⚪ About the same |
+| Hydrate 10,000 rows. The first time in a page | 19.8 ms | 18.4 ms | 🟢 8% faster |
+| Update 10,000 components. Each one sets its own state | 2.80 ms | 2.55 ms | ⚪ Unclear |
+| Update all 10,000 rows. Every row has new props | 3.90 ms | 3.30 ms | ⚪ Unclear |
+| Update a store. 10,000 components read it | 3.15 ms | 2.60 ms | 🟢 21% faster |
+| Switch pages. While another one still opens, no router | 123.3 ms | 72.3 ms | 🟢 71% faster |
+| Update 100 places in a page. State that is 10 levels deep | 0.14 ms | 0.0600 ms | 🟢 2.3x faster |
+| Remove 10,000 rows. After a warm-up | 2.90 ms | 0.80 ms | 🟢 3.6x faster |
+| Update 100 of 4,000 rows. Each one sets its own state | 0.16 ms | 0.0350 ms | 🟢 4.7x faster |
+| Open a page while someone types. Until it opens | 5.92 s | 0.97 s | 🟢 6.1x faster |
+| Reverse a list. 10,000 rows with their own lists | 214.9 ms | 19.8 ms | 🟢 11x faster |
+| Change a context for 1 reader. In a page with 2,000 rows | 0.11 ms | 0.0075 ms | 🟢 15x faster |
+| Fill an empty list. 16,000 rows, script only | 206.8 ms | 4.50 ms | 🟢 46x faster |
+| Update 1 row of 10,000. The other rows are memoized | 0.31 ms | 0.0007 ms | 🟢 440x faster |
+
+This is [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) against React’s `main` at b8346a2.
+
+**Memory and size: this branch compared to React today**
+
+| | React today | This branch | Change |
+| --- | --- | --- | --- |
+| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 83.8 KB | 🔴 22% larger |
+| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 77.7 KB | 🔴 13% larger |
+| Memory of an ordinary page. After 200 updates | 2.55 MB | 2.66 MB | 🔴 4% more |
+| Memory after 10 interruptions. 10,000 rows | 21.4 MB | 19.5 MB | 🟢 9% less |
+| Memory after an update. 10,000 rows | 21.1 MB | 12.3 MB | 🟢 42% less |
+
+This is [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) against React’s `main` at b8346a2.
+
+</details>
+
+<!-- /numbers -->
