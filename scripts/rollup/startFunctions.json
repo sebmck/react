@@ -109,7 +109,7 @@
       "commitEffects",
       "commitHostUpdate",
       "getAddedStaticFlags",
-      "getPlainNodes",
+      "getPlainContent",
       "hasEffectsInPhase"
     ],
     "commitDirectUpdates": [
@@ -223,6 +223,20 @@
       "updateFiberProps",
       "updateProperties"
     ],
+    "compareChild": [
+      "hasNoItems",
+      "hasSameAttributes",
+      "isPlainElement",
+      "isText"
+    ],
+    "compareChildren": [
+      "compareChild",
+      "getEnd",
+      "hasNoNode",
+      "isArray",
+      "isSameChild",
+      "skipChild"
+    ],
     "compareNode": [
       "updateByTag"
     ],
@@ -234,10 +248,10 @@
       "startDirectUpdates"
     ],
     "comparePlainChildren": [
-      "createFibers",
-      "getPlainNodes",
-      "isText",
-      "updateChildren"
+      "compareChildren",
+      "createFibersOfContent",
+      "getPlainContent",
+      "isText"
     ],
     "compareUnchanged": [
       "canGoInside",
@@ -396,8 +410,9 @@
     ],
     "finishLanes": [
       "forgetChildrenWithWork",
+      "getQueuedLanes",
       "includesSomeLane",
-      "isUpdateQueued",
+      "intersectLanes",
       "removeLanes"
     ],
     "finishMount": [
@@ -551,6 +566,9 @@
     "getSiblingInFinishedTree": [
       "hasPartialChildren"
     ],
+    "hasNoItems": [
+      "shouldSetTextContent"
+    ],
     "hasNoNode": [
       "rendersNothing"
     ],
@@ -589,6 +607,9 @@
     ],
     "isPlainElement": [
       "isOptimisticKey"
+    ],
+    "isSameContent": [
+      "unwrapTopLevelFragment"
     ],
     "isSamePlace": [
       "getKey",
@@ -804,7 +825,7 @@
       "readContextForConsumer"
     ],
     "releaseComparedFibers": [
-      "releasePlainNodes"
+      "releasePlainContent"
     ],
     "rememberFocus": [
       "getSelectionInformation"
@@ -905,6 +926,9 @@
     "shouldSkipTask": [
       "getExecutionContext"
     ],
+    "skipChild": [
+      "hasNoNode"
+    ],
     "startDefaultTransitionIndicatorIfNeeded": [
       "hasOngoingIsomorphicIndicator",
       "startIsomorphicDefaultIndicatorIfNeeded"
@@ -928,7 +952,9 @@
     "updateChangedElement": [
       "canSkipUpdate",
       "comparePlainChildren",
+      "getPlainContent",
       "hasSameAttributes",
+      "isSameContent",
       "isText",
       "maySuspendCommit",
       "needsHostUpdate",
@@ -940,10 +966,6 @@
     ],
     "updateChild": [
       "commitTextUpdate",
-      "hasSameAttributes",
-      "isPlainElement",
-      "isText",
-      "shouldSetTextContent",
       "trackHostMutation"
     ],
     "updateChild$2": [
@@ -951,8 +973,8 @@
       "updateNode"
     ],
     "updateChildren": [
+      "getEnd",
       "hasNoNode",
-      "isArray",
       "isSameChild",
       "updateChild"
     ],
@@ -974,6 +996,7 @@
       "updateRestOfChildren"
     ],
     "updateChildrenOfProps": [
+      "isSameContent",
       "updateInsideChanged"
     ],
     "updateComponent": [
@@ -984,6 +1007,7 @@
       "needsFiberAfterRender",
       "pushUpdate",
       "renderEarly",
+      "setInstanceWithChangedProps",
       "updateChildren$1"
     ],
     "updateElement": [
