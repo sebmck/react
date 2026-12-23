@@ -311,6 +311,180 @@ describe('ReactDOMPartialChildren', () => {
     await act(() => root.unmount());
   });
 
+  describe('when many components update at once', () => {
+    let setters;
+    beforeEach(() => {
+      setters = [];
+    });
+
+    function Counter({index}) {
+      const [value, setValue] = React.useState(0);
+      setters[index] = setValue;
+      return <b>{value}</b>;
+    }
+
+    function Levels({depth, children}) {
+      return depth === 0 ? (
+        children
+      ) : (
+        <Levels depth={depth - 1}>{children}</Levels>
+      );
+    }
+
+    function createCounters(from, to) {
+      return Array.from({length: to - from}, (_, i) => (
+        <Counter key={i} index={from + i} />
+      ));
+    }
+
+    function getTexts(node) {
+      return Array.from(node.querySelectorAll('b'), b => +b.textContent);
+    }
+
+    function countMarks(node) {
+      const key = Object.keys(node).find(name =>
+        name.startsWith('__reactFiber'),
+      );
+      const marks = {count: 0};
+      let parent = node[key].return;
+      while (parent !== null) {
+        let childLanes = parent.childLanes;
+        Object.defineProperty(parent, 'childLanes', {
+          get() {
+            return childLanes;
+          },
+          set(next) {
+            marks.count++;
+            childLanes = next;
+          },
+        });
+        parent = parent.return;
+      }
+      return marks;
+    }
+
+    it('marks each parent once', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <Levels depth={50}>
+            <p>{createCounters(0, 100)}</p>
+          </Levels>,
+        ),
+      );
+      const marks = countMarks(container.firstChild);
+      await act(() => setters.forEach(setValue => setValue(1)));
+      expect(getTexts(container)).toEqual(Array(100).fill(1));
+      expect(marks.count).toBeGreaterThan(0);
+      // Rendering and committing them also sets it a few times.
+      expect(marks.count).toBeLessThan(500);
+      await act(() => root.unmount());
+    });
+
+    it('keeps updates with different priorities apart', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <Levels depth={5}>
+            <Levels depth={5}>{createCounters(0, 10)}</Levels>
+            {createCounters(10, 20)}
+          </Levels>,
+        ),
+      );
+      await act(() => {
+        setters.forEach((setValue, i) => {
+          if (i % 2 === 0) {
+            React.startTransition(() => setValue(1));
+          } else {
+            setValue(2);
+          }
+        });
+        ReactDOM.flushSync(() => setters[19](3));
+        expect(getTexts(container)[19]).toBe(3);
+      });
+      expect(getTexts(container)).toEqual(
+        Array.from({length: 20}, (_, i) =>
+          i === 19 ? 3 : i % 2 === 0 ? 1 : 2,
+        ),
+      );
+      await act(() => root.unmount());
+    });
+
+    it('finds out for each of them whether it is hidden', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      const show = mode =>
+        root.render(
+          <Levels depth={5}>
+            {createCounters(0, 10)}
+            <React.Activity mode={mode}>
+              <Levels depth={5}>{createCounters(10, 20)}</Levels>
+              <React.Activity mode="hidden">
+                {createCounters(20, 30)}
+              </React.Activity>
+            </React.Activity>
+            {createCounters(30, 40)}
+          </Levels>,
+        );
+      await act(() => show('hidden'));
+      for (let value = 1; value <= 3; value++) {
+        await act(() => {
+          // The hidden ones come first, last, and in between.
+          for (let i = 0; i < 40; i++) {
+            setters[(i * 17 + value * 10) % 40](value);
+          }
+        });
+        expect(getTexts(container)).toEqual(Array(40).fill(value));
+        await act(() => show(value % 2 === 1 ? 'visible' : 'hidden'));
+        expect(getTexts(container)).toEqual(Array(40).fill(value));
+      }
+      await act(() => root.unmount());
+    });
+
+    it('updates portals, other roots, and what was not removed', async () => {
+      const other = document.createElement('div');
+      const target = document.createElement('div');
+      const root = ReactDOMClient.createRoot(container);
+      const otherRoot = ReactDOMClient.createRoot(other);
+      const show = isShown =>
+        root.render(
+          <Levels depth={5}>
+            {createCounters(0, 10)}
+            {ReactDOM.createPortal(createCounters(10, 20), target)}
+            {isShown ? (
+              <Levels depth={5}>{createCounters(20, 30)}</Levels>
+            ) : null}
+          </Levels>,
+        );
+      await act(() => {
+        show(true);
+        otherRoot.render(<Levels depth={5}>{createCounters(30, 40)}</Levels>);
+      });
+      const update = value => {
+        // One of each after the other.
+        for (let i = 0; i < 40; i++) {
+          setters[(i * 11) % 40](value);
+        }
+      };
+      await act(() => update(1));
+      expect(getTexts(container)).toEqual(Array(20).fill(1));
+      expect(getTexts(target)).toEqual(Array(10).fill(1));
+      expect(getTexts(other)).toEqual(Array(10).fill(1));
+
+      await act(() => {
+        update(2);
+        show(false);
+      });
+      await act(() => update(3));
+      expect(getTexts(container)).toEqual(Array(10).fill(3));
+      expect(getTexts(target)).toEqual(Array(10).fill(3));
+      expect(getTexts(other)).toEqual(Array(10).fill(3));
+      await act(() => {
+        root.unmount();
+        otherRoot.unmount();
+      });
+    });
+  });
+
   it('keeps pending rows across an urgent update and a reorder', async () => {
     const root = ReactDOMClient.createRoot(container);
     const setters = [];
