@@ -54,6 +54,10 @@
       "getTransitionUpdateLaneAfter",
       "laneToIndex"
     ],
+    "cleanUpIndicatorIfDone": [
+      "getCurrentUpdatePriority",
+      "setCurrentUpdatePriority"
+    ],
     "commitAdded": [
       "commitDirectPlacement",
       "finishMount",
@@ -117,6 +121,9 @@
     "commitFragmentInstanceDeletionEffects": [
       "forEachParentFragmentInstance"
     ],
+    "commitHookEffectListMount": [
+      "create"
+    ],
     "commitHookLayoutEffects": [
       "commitHookEffectListMount"
     ],
@@ -162,7 +169,11 @@
       "recursivelyTraverseMutationEffects"
     ],
     "commitOnlyMutations": [
-      "commitOnlyMutationsOfRoot"
+      "commitOnlyMutationsOfRoot",
+      "includesLoadingIndicatorLanes",
+      "markIndicatorHandled",
+      "popMutationContext",
+      "pushRootMutationContext"
     ],
     "commitOnlyMutationsOfRoot": [
       "commitDirectUpdates",
@@ -346,18 +357,18 @@
     "enterContainer": [
       "setRootHostContainer"
     ],
+    "extractEvents": [
+      "extractEvents$3",
+      "extractEvents$4",
+      "extractEvents$6",
+      "extractEvents$7"
+    ],
     "extractEvents$3": [
       "accumulateListeners",
       "queueEvent"
     ],
     "extractEvents$6": [
       "isChangeEvent"
-    ],
-    "extractEvents": [
-      "extractEvents$3",
-      "extractEvents$4",
-      "extractEvents$6",
-      "extractEvents$7"
     ],
     "finalizeInitialChildren": [
       "setInitialProperties"
@@ -414,14 +425,19 @@
     "flushPendingEffectsDelayed": [
       "flushPendingEffects"
     ],
-    "flushSyncWork$1": [
-      "flushSyncWorkOnAllRoots"
-    ],
     "flushSyncWork": [
       "flushSyncWork$1"
     ],
+    "flushSyncWork$1": [
+      "flushSyncWorkOnAllRoots"
+    ],
     "flushSyncWorkAcrossRoots_impl": [
+      "getNextLanes",
+      "getNextLanesToFlushSync",
+      "getWorkInProgressRoot",
+      "getWorkInProgressRootRenderLanes",
       "includesSyncLane",
+      "isGestureRender",
       "performOnlyUpdate"
     ],
     "flushSyncWorkOnAllRoots": [
@@ -495,6 +511,9 @@
     "getNextLanes": [
       "getHighestPriorityLanes",
       "getNewerTransitionLanes"
+    ],
+    "getNextLanesToFlushSync": [
+      "getLanesOfEqualOrHigherPriority"
     ],
     "getOldestTransitionLane": [
       "pickArbitraryLaneIndex"
@@ -575,7 +594,8 @@
     "jsxProd": [
       "ReactElement",
       "getOwner",
-      "hasValidKey"
+      "hasValidKey",
+      "isOptimisticKey"
     ],
     "laneToIndex": [
       "pickArbitraryLaneIndex"
@@ -588,17 +608,30 @@
     "leaveContainer": [
       "setRootHostContainer"
     ],
+    "markIndicatorHandled": [
+      "markIsomorphicIndicatorHandled"
+    ],
     "markOnlyLanesFinished": [
       "getHighestPriorityLane",
+      "includesTransitionLane",
+      "markRootFinished",
       "pickArbitraryLaneIndex",
       "releaseLane"
     ],
-    "markRootUpdated$1": [
+    "markRootFinished": [
       "holdRootLanes",
+      "includesOnlyRetries",
+      "includesSomeLane",
+      "pickArbitraryLaneIndex",
+      "releaseLane",
       "unsuspendLanes"
     ],
     "markRootUpdated": [
       "markRootUpdated$1"
+    ],
+    "markRootUpdated$1": [
+      "holdRootLanes",
+      "unsuspendLanes"
     ],
     "markSkippedUpdateLanes": [
       "mergeLanes"
@@ -653,6 +686,7 @@
       "settlePermanentTree"
     ],
     "performUpdateOfComponent": [
+      "cleanUpIndicatorIfDone",
       "commitDirectEffectEvents",
       "commitDirectLayoutEffects",
       "commitOnlyMutations",
@@ -717,7 +751,8 @@
       "hasPendingCommitEffects",
       "includesSyncLane",
       "scheduleTaskForRootDuringMicrotask",
-      "shouldAttemptEagerTransition"
+      "shouldAttemptEagerTransition",
+      "startDefaultTransitionIndicatorIfNeeded"
     ],
     "processUpdatesOfHook": [
       "applyUpdates",
@@ -782,6 +817,7 @@
       "renderWithHooks"
     ],
     "renderWithHooks": [
+      "Component",
       "finishRenderingHooks"
     ],
     "renderWork": [
@@ -865,6 +901,10 @@
     "shouldSkipTask": [
       "getExecutionContext"
     ],
+    "startDefaultTransitionIndicatorIfNeeded": [
+      "hasOngoingIsomorphicIndicator",
+      "startIsomorphicDefaultIndicatorIfNeeded"
+    ],
     "startOnlyUpdate": [
       "forgetAttempt",
       "forgetComparisons"
@@ -895,6 +935,10 @@
       "updateInsideChanged"
     ],
     "updateChild": [
+      "getNextProps",
+      "updateNode"
+    ],
+    "updateChild$1": [
       "commitTextUpdate",
       "hasSameAttributes",
       "isPlainElement",
@@ -902,11 +946,7 @@
       "shouldSetTextContent",
       "trackHostMutation"
     ],
-    "updateChild": [
-      "getNextProps",
-      "updateNode"
-    ],
-    "updateChildren$1": [
+    "updateChildren": [
       "addChangesOfList",
       "addChild",
       "canRemoveDirectly",
@@ -918,11 +958,11 @@
       "updateChild",
       "updateChildrenByPlace"
     ],
-    "updateChildren": [
+    "updateChildren$1": [
       "hasNoNode",
       "isArray",
       "isSameChild",
-      "updateChild"
+      "updateChild$1"
     ],
     "updateChildrenByPlace": [
       "canPauseRender",
@@ -978,16 +1018,21 @@
       "updateChild$2"
     ],
     "useContext": [
+      "checkIsRendering",
+      "readContext",
       "resolveDispatcher"
     ],
     "useEffect": [
+      "pushPassiveEffect",
       "resolveDispatcher"
     ],
     "useLayoutEffect": [
+      "pushLayoutEffect",
       "resolveDispatcher"
     ],
     "useState": [
-      "resolveDispatcher"
+      "resolveDispatcher",
+      "useStateImpl"
     ],
     "useStateImpl": [
       "getNextHook",
@@ -1000,19 +1045,18 @@
     "addWaitingUpdate",
     "basicStateReducer",
     "checkDidRenderIdHook",
-    "checkIsRendering",
     "compareOnlyComponent",
     "countNestedUpdates",
     "createHook",
     "createStateUpdate",
     "ensureRootIsScheduled",
     "flushSyncWork$1",
+    "forgetAttempt",
     "forgetChildrenWithWork",
     "forgetComparisons",
     "forgetKeptEarlyRenders",
     "getCurrentFiber",
     "hasChildToReuse",
-    "holdRootLanes",
     "isRenderPhaseUpdate",
     "markRootUpdated",
     "markRootUpdated$1",
@@ -1033,6 +1077,7 @@
     "startCheckingTexts",
     "startDirectUpdates",
     "suspendIfUpdateReadFromEntangledAsyncAction",
-    "unsuspendLanes"
+    "unsuspendLanes",
+    "useStateImpl"
   ]
 }

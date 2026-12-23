@@ -8,6 +8,9 @@
 
 /* eslint-disable no-new-func */
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const {
   joinFunctions,
   joinFunctionsIn,
@@ -299,15 +302,63 @@ function odd(n) {
     expect(countCalls(joined, 'odd')).toBe(1);
   });
 
-  it('ignores names that do not exist anymore', () => {
-    const joined = joinFunctionsIn(
-      'function a() {\n  return b();\n}\nfunction b() {\n  return 1;\n}',
-      {
-        updates: {a: ['gone', 'b'], gone: ['b'], old: ['a']},
-        joined: ['gone', 'b'],
-      }
-    ).code;
-    expect(countCalls(joined, 'b')).toBe(0);
+  it('ignores calls that do not exist anymore', () => {
+    const {code} = joinFunctions({
+      updates: {a: ['gone', 'b'], gone: ['b'], old: ['a']},
+      joined: ['b'],
+    }).renderChunk(
+      'function a() {\n  return b();\n}\nfunction b() {\n  return 1;\n}'
+    );
+    expect(countCalls(code, 'b')).toBe(0);
+  });
+
+  it('stops if something that was joined before is not joined anywhere', () => {
+    const plugin = joinFunctions({updates: {a: ['b']}, joined: ['b']});
+    const b = 'function b() {\n  return 1;\n}';
+    // It has another name.
+    expect(() =>
+      plugin.renderChunk(
+        'function a() {\n  return c();\n}\nfunction c() {\n  return 1;\n}'
+      )
+    ).toThrow("there's no function with that name anymore");
+    // So does the one that calls it.
+    expect(() =>
+      plugin.renderChunk(`function c() {\n  return b();\n}\n${b}`)
+    ).toThrow('none of the functions in `updates` calls it anymore');
+    // Another function came in between.
+    expect(() =>
+      plugin.renderChunk(
+        `function a() {\n  return c();\n}\nfunction c() {\n  return b();\n}\n${b}`
+      )
+    ).toThrow('yarn start-functions');
+    // It isn't a declaration anymore.
+    expect(() =>
+      plugin.renderChunk('function a() {\n  return b();\n}\nconst b = () => 1;')
+    ).toThrow("there's no function with that name anymore");
+  });
+
+  it('uses another list, so that making one never changes ours', () => {
+    const file = path.join(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'join-functions-')),
+      'list.json'
+    );
+    fs.writeFileSync(
+      file,
+      JSON.stringify({start: [], updates: {a: ['b']}, joined: ['b']})
+    );
+    process.env.START_FUNCTIONS = file;
+    try {
+      jest.resetModules();
+      const {code} = require('../plugins/join-functions-plugin')
+        .joinFunctions()
+        .renderChunk(
+          'function a() {\n  return b();\n}\nfunction b() {\n  return 1;\n}'
+        );
+      expect(countCalls(code, 'b')).toBe(0);
+    } finally {
+      delete process.env.START_FUNCTIONS;
+      fs.rmSync(path.dirname(file), {recursive: true});
+    }
   });
 
   it('stops if something that was joined before cannot be joined anymore', () => {

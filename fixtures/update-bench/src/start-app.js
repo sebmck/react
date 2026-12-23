@@ -83,5 +83,4 @@ window.start = {
   },
   click: () => finish(app.toggleStar(0)),
   navigate: () => finish(app.goTo('page-6')),
-  goBack: () => finish(app.goTo(PAGE)),
 };

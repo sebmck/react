@@ -13,10 +13,9 @@
 // `joined` of startFunctions.json, and only puts them where `updates` says that a small
 // update calls them. fixtures/update-bench/start-functions.js chooses them.
 //
-// That file only has names, and one that doesn't exist anymore does nothing. So an old list
-// only makes this less useful. But if one of those in `joined` changes in a way that this
-// doesn't support, the build stops and says why. Otherwise updates would get slower again
-// and nobody would notice.
+// If one of those in `joined` isn't there anymore, or changed in a way that this doesn't
+// support, the build stops and says why. Otherwise updates would get slower again and nobody
+// would notice. In `updates`, names that don't exist anymore do nothing.
 //
 // It has to run before Closure, because it needs code with statements, and because Closure
 // shortens what this leaves behind.
@@ -27,7 +26,8 @@ const {
   traverse,
   types: t,
 } = require('@babel/core');
-const LIST = require('../startFunctions.json');
+// The script that makes the list also builds with others.
+const LIST = require(process.env.START_FUNCTIONS || '../startFunctions.json');
 
 // Closure would put a function that no update needs into one that every update needs, if
 // that's its only caller. Then browsers compile both. So those that are longer stay out.
@@ -713,6 +713,14 @@ function joinFunctionsIn(code, {updates, joined}) {
     updates
   );
   for (const name of joined) {
+    if (!functions.has(name)) {
+      obstacles.set(name, "there's no function with that name anymore");
+    } else if (!joinable.has(name) && !obstacles.has(name)) {
+      obstacles.set(
+        name,
+        'none of the functions in `updates` calls it anymore'
+      );
+    }
     // All calls or none, because browsers still have to compile it for a single one. Copies
     // of a call have this too, so what's joined doesn't lose it.
     for (const {node} of joinable.get(name)?.inUpdates ?? []) {

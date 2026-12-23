@@ -105,7 +105,7 @@ function getFunctionsOfReact(build) {
   return names;
 }
 
-function getNameInReact({functionName}, functionsOfReact) {
+function getNameInReact(functionName, functionsOfReact) {
   return [
     functionName,
     // esbuild adds a number if a name is there twice.
@@ -182,7 +182,7 @@ async function rankStartFunctions(build) {
       Object.values(steps).forEach((weight, i) => {
         const times = new Map();
         for (const called of coverage[i]) {
-          const name = getNameInReact(called, functionsOfReact);
+          const name = getNameInReact(called.functionName, functionsOfReact);
           const [{startOffset, endOffset}] = called.ranges;
           if (name !== undefined && !compiled.has(startOffset)) {
             compiled.add(startOffset);
@@ -224,9 +224,13 @@ function findCalls(script, coverage, functionsOfReact) {
       const caller = call.getFunctionParent()?.node;
       if (
         caller?.type !== 'FunctionDeclaration' ||
-        !functionsOfReact.has(caller.id.name) ||
-        !functionsOfReact.has(callee.name)
+        callee.type !== 'Identifier'
       ) {
+        return;
+      }
+      const name = getNameInReact(caller.id.name, functionsOfReact);
+      const called = getNameInReact(callee.name, functionsOfReact);
+      if (name === undefined || called === undefined) {
         return;
       }
       const isCalled = rangesOfSteps.some(rangesOfFunctions => {
@@ -240,8 +244,7 @@ function findCalls(script, coverage, functionsOfReact) {
         return range !== undefined && range.count > 0;
       });
       if (isCalled) {
-        const {name} = caller.id;
-        calls.set(name, (calls.get(name) ?? new Set()).add(callee.name));
+        calls.set(name, (calls.get(name) ?? new Set()).add(called));
       }
     },
   });
@@ -279,14 +282,17 @@ function compareNames(label, names, before) {
   return missing.length > names.length * MAX_MISSING;
 }
 
-// Makes a build with the settings of build.js, and calls `callback` with it.
-async function withBuild(settings, callback) {
+// Makes a build with the settings of build.js and a list, and calls `callback` with it. The
+// list is in a file of its own, so stopping this never leaves the wrong one in the repository.
+async function withBuild(settings, list, callback) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'start-functions-'));
   try {
     const result = path.join(folder, 'build');
+    const listFile = path.join(folder, 'list.json');
+    fs.writeFileSync(listFile, JSON.stringify(list));
     execFileSync(process.execPath, [path.join(__dirname, 'build.js'), result], {
       stdio: 'inherit',
-      env: {...process.env, ...settings},
+      env: {...process.env, ...settings, START_FUNCTIONS: listFile},
     });
     return await callback(findBuilds([result], {allowFastBuilds: true})[0]);
   } finally {
@@ -294,12 +300,11 @@ async function withBuild(settings, callback) {
   }
 }
 
-function writeList(list) {
-  fs.writeFileSync(LIST, JSON.stringify(list, null, 2) + '\n');
+function getCodeOfClient(build) {
+  return readESModule(build, 'react-dom/client');
 }
 
-function getAddedCharactersIn(build, updates) {
-  const code = readESModule(build, 'react-dom/client');
+function getAddedCharactersIn(code, updates) {
   const added = getAddedCharacters(code, updates);
   // Whether a call is in a place where that's possible only turns out by doing it.
   const {obstacles} = joinFunctionsIn(code, {
@@ -318,7 +323,9 @@ async function getFunctionsInMostUpdates(build) {
   const shares = new Map();
   for (const functions of coverage) {
     for (const name of new Set(
-      functions.map(called => getNameInReact(called, functionsOfReact))
+      functions.map(called =>
+        getNameInReact(called.functionName, functionsOfReact)
+      )
     )) {
       shares.set(name, (shares.get(name) ?? 0) + 1 / UPDATES.length);
     }
@@ -326,71 +333,83 @@ async function getFunctionsInMostUpdates(build) {
   return new Map([...shares].filter(([, share]) => share >= 0.5));
 }
 
-// Calls `callback` with a build that has this list.
-function withList(updates, joined, callback) {
-  writeList({start: [], updates, joined});
-  // Only what starts needs react-dom/server.
-  const SERVER = joined.length > 0 ? '1' : '';
-  return withBuild({CHANNEL: 'stable', SERVER}, callback);
+// Which functions call which in small updates, and the code that they're in.
+function findUpdates(channel) {
+  const nothing = {start: [], updates: {}, joined: []};
+  return withBuild({CHANNEL: channel, FAST: '1'}, nothing, async build => {
+    const {script, coverage} = await runUpdates(build);
+    return {
+      calls: findCalls(script, coverage, getFunctionsOfReact(build)),
+      code: getCodeOfClient(build),
+    };
+  });
 }
 
-async function createList() {
-  const [updates, addedInStable] = await withBuild(
-    {CHANNEL: 'stable', FAST: '1'},
-    async build => {
-      const {script, coverage} = await runUpdates(build);
-      const calls = findCalls(script, coverage, getFunctionsOfReact(build));
-      return [calls, getAddedCharactersIn(build, calls)];
-    }
-  );
-  const addedInExperimental = await withBuild(
-    {CHANNEL: 'experimental', FAST: '1'},
-    build => getAddedCharactersIn(build, updates)
-  );
-  const before = await withList(updates, [], getFunctionsInMostUpdates);
-  const joinable = [...addedInStable.keys()].filter(name =>
+async function createList(hasStart) {
+  const stable = await findUpdates('stable');
+  const experimental = await findUpdates('experimental');
+  // Some calls are only in one of them.
+  const updates = {};
+  for (const name of Object.keys({
+    ...stable.calls,
+    ...experimental.calls,
+  }).sort()) {
+    updates[name] = [
+      ...new Set([
+        ...(stable.calls[name] ?? []),
+        ...(experimental.calls[name] ?? []),
+      ]),
+    ].sort();
+  }
+  const added = getAddedCharactersIn(stable.code, updates);
+  const addedInExperimental = getAddedCharactersIn(experimental.code, updates);
+  const joinable = [...added.keys()].filter(name =>
     addedInExperimental.has(name)
   );
-  const getPrice = name => addedInStable.get(name) / before.get(name);
+  const before = await withBuild(
+    {CHANNEL: 'stable'},
+    {start: [], updates, joined: []},
+    getFunctionsInMostUpdates
+  );
+  const getPrice = name => added.get(name) / before.get(name);
   let total = 0;
   const joined = joinable
     .filter(name => before.has(name))
     .sort((a, b) => getPrice(a) - getPrice(b) || (a < b ? -1 : 1))
-    .filter(name => (total += addedInStable.get(name)) <= MAX_ADDED_CHARACTERS);
+    .filter(name => (total += added.get(name)) <= MAX_ADDED_CHARACTERS);
   let start = null;
   while (start === null) {
-    start = await withList(updates, joined, async build => {
-      const after = await getFunctionsInMostUpdates(build);
-      const separateAgain = joinable.filter(
-        name => after.has(name) && !before.has(name) && !joined.includes(name)
-      );
-      joined.push(...separateAgain);
-      return separateAgain.length > 0 ? null : rankStartFunctions(build);
-    });
+    start = await withBuild(
+      // Only what starts needs react-dom/server.
+      {CHANNEL: 'stable', SERVER: hasStart ? '1' : ''},
+      {start: [], updates, joined},
+      async build => {
+        const after = await getFunctionsInMostUpdates(build);
+        const separateAgain = joinable.filter(
+          name => after.has(name) && !before.has(name) && !joined.includes(name)
+        );
+        joined.push(...separateAgain);
+        return separateAgain.length > 0
+          ? null
+          : hasStart
+            ? rankStartFunctions(build)
+            : [];
+      }
+    );
   }
   return {start, updates, joined: joined.sort()};
 }
 
 async function main() {
-  const textBefore = fs.readFileSync(LIST, 'utf8');
-  const before = JSON.parse(textBefore);
-  let list;
-  try {
-    list = await createList();
-  } finally {
-    // The builds needed other lists.
-    fs.writeFileSync(LIST, textBefore);
-  }
-  if (before.start.length === 0) {
-    // Whether browsers compile those early is a decision of its own.
-    list.start = [];
-  }
+  const before = JSON.parse(fs.readFileSync(LIST, 'utf8'));
+  // Whether browsers compile those early is a decision of its own.
+  const list = await createList(before.start.length > 0);
   const isOutdated = [
     compareNames('start', list.start, before.start),
     compareNames('joined', list.joined, before.joined),
   ].includes(true);
   if (!process.argv.includes('--check')) {
-    writeList(list);
+    fs.writeFileSync(LIST, JSON.stringify(list, null, 2) + '\n');
   } else if (isOutdated) {
     console.error('The list is outdated. Run this without --check.');
     process.exit(1);
