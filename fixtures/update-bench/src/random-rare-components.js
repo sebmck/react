@@ -160,7 +160,42 @@ function createRareComponents(React, ReactDOM, tools) {
     );
   }
 
-  const kinds = [ForwardsRef, HasProfiler, FragmentWithRef, CustomElements];
+  const styles = [
+    {color: 'red', width: 10, opacity: 0.5},
+    {color: 'red', width: '50%', '--size': 3},
+    {margin: '1px 2px', lineHeight: 2, '--size': '4px'},
+    {width: 0, color: '', opacity: null, marginLeft: true},
+    null,
+    {},
+  ];
+
+  function Styled({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      'div',
+      {
+        ...getPathProps(id),
+        style: styles[(state + node.id) % styles.length],
+        title: node.variant === 0 ? state : undefined,
+      },
+      // It also goes away.
+      createElement(
+        'span',
+        state % 2 === 0 ? {style: styles[state % 3]} : null,
+        state
+      ),
+      renderChildren(node, id, value)
+    );
+  }
+
+  const kinds = [
+    ForwardsRef,
+    HasProfiler,
+    FragmentWithRef,
+    CustomElements,
+    Styled,
+  ];
 
   return function Rare(props) {
     return createElement(kinds[props.node.id % kinds.length], props);
