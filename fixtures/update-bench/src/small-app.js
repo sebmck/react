@@ -72,6 +72,12 @@ function Nested({depth, value}) {
   );
 }
 
+let onRender;
+function RowThatTells({value}) {
+  onRender?.();
+  return <Row index={0} value={value} />;
+}
+
 const RowWithComparison = memo(
   Title,
   (prevProps, nextProps) => prevProps.value === nextProps.value
@@ -351,6 +357,10 @@ function createUnusedEventCase(getTarget, name) {
   };
 }
 
+// V8 still compiles some of this again after 20,000 steps, and in some versions later than in
+// others.
+const WARM_UP = 40000;
+
 // V8 has compiled little of React by then. People see these more often than the later ones.
 const createFirstTimes = options => ({
   ...options,
@@ -384,12 +394,11 @@ const CASES = {
     update: value => waitForCommit(() => setValue(value)),
     isAsync: true,
   },
-  'one element, startTransition, after 40,000 times': {
+  'one element, startTransition': {
     App: OneElementWithEffect,
     update: value =>
       waitForCommit(() => startTransition(() => setValue(value))),
     isAsync: true,
-    warmUp: 40000,
   },
   'show other elements': {
     App: forValue(value =>
@@ -427,6 +436,21 @@ const CASES = {
         <Row index={0} value={0} />
       </Activity>
     )),
+  },
+  // What an app does: React renders what's hidden once it has nothing else to do. In the case
+  // above, the next step always comes before that.
+  'hide and show a row with Activity, and React renders what is hidden': {
+    App: forValue(value => (
+      <Activity mode={value % 2 === 0 ? 'visible' : 'hidden'}>
+        <RowThatTells value={value} />
+      </Activity>
+    )),
+    async update(value) {
+      const isRendered = new Promise(resolve => (onRender = resolve));
+      flushSync(() => setValue(value));
+      await isRendered;
+    },
+    isAsync: true,
   },
   'Suspense shows its fallback, then new data': {
     App: function App() {
@@ -583,18 +607,29 @@ for (const name of [
   'the text of one element, flushSync',
   'one element in a parent that renders again, flushSync',
   'one element, setState',
+  'one element, startTransition',
+  'show other elements',
+  'swap two of 3 rows',
+  'move the last of 3 memo rows',
 ]) {
   CASES[`${name}, the first 500 times`] = createFirstTimes(CASES[name]);
 }
-CASES['one element, startTransition, the first 500 times'] = createFirstTimes(
-  CASES['one element, startTransition, after 40,000 times']
-);
 for (const count of [20, 200]) {
   for (const name of Object.keys(EVENTS)) {
     CASES[`${name} in a page with ${count} rows`] = createEventCase(
       name,
       count
     );
+  }
+}
+
+// The name says how often it ran before, because that matters more than most other things.
+for (const name of Object.keys(CASES)) {
+  const {warmUp = WARM_UP} = CASES[name];
+  if (warmUp > 0) {
+    const times = warmUp.toLocaleString('en');
+    CASES[`${name}, after ${times} times`] = CASES[name];
+    delete CASES[name];
   }
 }
 
@@ -633,9 +668,7 @@ window.measureCase = async name => {
     update = updateSync,
     isAsync = false,
     empty = isAsync ? async () => {} : () => {},
-    // V8 still compiles some of this again after 20,000 steps, and in some versions later
-    // than in others.
-    warmUp = 40000,
+    warmUp = WARM_UP,
     // The clock of a browser has steps of 0.1 ms, and some of these take 2 microseconds.
     batch = 2000,
     batches = 10,
