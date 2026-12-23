@@ -66,6 +66,18 @@ function createPage(version, options) {
     ({window} = new JSDOM('<!doctype html><head></head><body></body>', {
       pretendToBeVisual: true,
     }));
+    // Only elements of HTML, SVG and MathML have a style in browsers, and jsdom has none for MathML.
+    // React needs one to hide something, so the others have one here too.
+    const styles = new WeakMap();
+    Object.defineProperty(window.Element.prototype, 'style', {
+      configurable: true,
+      get() {
+        if (!styles.has(this)) {
+          styles.set(this, window.document.createElement('i').style);
+        }
+        return styles.get(this);
+      },
+    });
   }
   const {document} = window;
   const {isDocument} = options;
