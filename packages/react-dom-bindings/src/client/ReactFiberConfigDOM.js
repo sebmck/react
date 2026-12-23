@@ -3380,6 +3380,8 @@ fragmentPrototype.compareDocumentPosition = function (
     (firstResult | lastResult) & DOCUMENT_POSITION_CONTAINED_BY ||
     (isFirstContained &&
       isLastContained &&
+      // Browsers can say anything about the order of nodes that aren't connected.
+      !(firstResult & DOCUMENT_POSITION_DISCONNECTED) &&
       firstResult & DOCUMENT_POSITION_FOLLOWING &&
       lastResult & DOCUMENT_POSITION_PRECEDING)
   ) {

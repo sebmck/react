@@ -536,4 +536,219 @@ describe('ReactDOMActivity', () => {
     await act(() => root.render(<App mode="visible" />));
     expect(fakeDocument.children.map(it => it.isHidden)).toEqual([false]);
   });
+
+  // Trees without anything like this are skipped, so each kind has to say that it's there.
+  it('finds everything that has effects deep inside of elements', async () => {
+    class OnlyUnmount extends React.Component {
+      componentWillUnmount() {
+        Scheduler.log('class unmounts');
+      }
+      render() {
+        return <i />;
+      }
+    }
+    function Insertion() {
+      React.useInsertionEffect(() => {
+        return () => Scheduler.log('insertion unmounts');
+      }, []);
+      return <i />;
+    }
+    function Passive() {
+      React.useEffect(() => {
+        Scheduler.log('passive mounts');
+        return () => Scheduler.log('passive unmounts');
+      }, []);
+      return <i />;
+    }
+    function ObservedNodes({children}) {
+      const ref = React.useCallback(fragment => {
+        if (fragment !== null) {
+          fragment.addEventListener('click', () => Scheduler.log('click'));
+        }
+      }, []);
+      return <React.Fragment ref={ref}>{children}</React.Fragment>;
+    }
+    const contents = {
+      class: <OnlyUnmount />,
+      insertion: <Insertion />,
+      passive: <Passive />,
+      ref: <i ref={node => Scheduler.log(node ? 'ref' : 'ref detached')} />,
+      meta: <meta name="description" content="Something" />,
+    };
+    const Deep = ({children}) => (
+      <main>
+        <section>{children}</section>
+      </main>
+    );
+    const App = ({mode, kind}) => (
+      <Activity mode={mode}>
+        <Deep>{kind && contents[kind]}</Deep>
+      </Activity>
+    );
+    const getMeta = () => document.head.querySelectorAll('meta').length;
+    const expected = {
+      class: [[], ['class unmounts'], [], ['class unmounts']],
+      insertion: [[], [], [], ['insertion unmounts']],
+      passive: [
+        ['passive mounts'],
+        ['passive unmounts'],
+        ['passive mounts'],
+        ['passive unmounts'],
+      ],
+      ref: [['ref'], ['ref detached'], ['ref'], ['ref detached']],
+      meta: [[], [], [], []],
+    };
+    for (const kind in contents) {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App mode="visible" />));
+      // Added later, so that only an update could tell its parents.
+      await act(() => root.render(<App mode="visible" kind={kind} />));
+      assertLog(expected[kind][0]);
+      expect(getMeta()).toBe(kind === 'meta' ? 1 : 0);
+      await act(() => root.render(<App mode="hidden" kind={kind} />));
+      assertLog(expected[kind][1]);
+      expect(getMeta()).toBe(0);
+      await act(() => root.render(<App mode="visible" kind={kind} />));
+      assertLog(expected[kind][2]);
+      expect(getMeta()).toBe(kind === 'meta' ? 1 : 0);
+      await act(() => root.unmount());
+      assertLog(expected[kind][3]);
+      expect(getMeta()).toBe(0);
+    }
+
+    const root = ReactDOMClient.createRoot(container);
+    const Row = () => <b />;
+    const AppWithFragment = ({mode}) => (
+      <ObservedNodes>
+        <Activity mode={mode}>
+          <Row />
+        </Activity>
+      </ObservedNodes>
+    );
+    await act(() => root.render(<AppWithFragment mode="visible" />));
+    const row = container.querySelector('b');
+    row.click();
+    assertLog(['click']);
+    await act(() => root.render(<AppWithFragment mode="hidden" />));
+    row.click();
+    assertLog([]);
+    await act(() => root.render(<AppWithFragment mode="visible" />));
+    row.click();
+    assertLog(['click']);
+    await act(() => root.unmount());
+  });
+
+  it('does not run effects of what gets hidden inside of something hidden', async () => {
+    function Effect() {
+      React.useEffect(() => {
+        Scheduler.log('mount');
+        return () => Scheduler.log('unmount');
+      }, []);
+      return <i />;
+    }
+    const App = ({outer, inner, hasEffect}) => (
+      <Activity mode={outer}>
+        <main>
+          <Activity mode={inner}>
+            <section>{hasEffect && <Effect />}</section>
+          </Activity>
+        </main>
+      </Activity>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App outer="visible" inner="visible" />));
+    await act(() => root.render(<App outer="hidden" inner="visible" />));
+    await act(() =>
+      root.render(<App outer="hidden" inner="hidden" hasEffect={true} />),
+    );
+    assertLog([]);
+    await act(() =>
+      root.render(<App outer="visible" inner="hidden" hasEffect={true} />),
+    );
+    assertLog([]);
+    await act(() =>
+      root.render(<App outer="visible" inner="visible" hasEffect={true} />),
+    );
+    assertLog(['mount']);
+    await act(() =>
+      root.render(<App outer="hidden" inner="visible" hasEffect={true} />),
+    );
+    assertLog(['unmount']);
+    await act(() => root.unmount());
+    assertLog([]);
+  });
+
+  it('deletes insertion effects in something hidden that waits to render again', async () => {
+    function Insertion({value}) {
+      Scheduler.log('render ' + value);
+      React.useInsertionEffect(() => {
+        return () => Scheduler.log('unmount');
+      }, []);
+      return <i />;
+    }
+    const App = ({value}) => (
+      <div>
+        {value !== null && (
+          <main>
+            <Activity mode="hidden">
+              <Insertion value={value} />
+            </Activity>
+          </main>
+        )}
+      </div>
+    );
+    const {waitForPaint} = require('internal-test-utils');
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App value={1} />));
+    assertLog(['render 1']);
+    await act(async () => {
+      root.render(<App value={2} />);
+      await waitForPaint([]);
+      ReactDOM.flushSync(() => root.render(<App value={null} />));
+      assertLog(['unmount']);
+    });
+  });
+
+  it('unmounts an error boundary that shows an error when it gets hidden', async () => {
+    class Boundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      componentWillUnmount() {
+        Scheduler.log('unmount');
+      }
+      render() {
+        return this.state.error === null ? this.props.children : 'Error';
+      }
+    }
+    const MaybeThrows = ({isBroken}) => {
+      if (isBroken) {
+        throw new Error('Broken');
+      }
+      return <i />;
+    };
+    // Its children change places, so that it finds out again what's in them.
+    const Parent = ({isBroken}) => [
+      isBroken && <b key="b" />,
+      <Boundary key="a">
+        <MaybeThrows isBroken={isBroken} />
+      </Boundary>,
+      !isBroken && <b key="b" />,
+    ];
+    const App = ({mode, isBroken}) => (
+      <Activity mode={mode}>
+        <main>
+          <Parent isBroken={isBroken} />
+        </main>
+      </Activity>
+    );
+    const root = ReactDOMClient.createRoot(container, {onCaughtError() {}});
+    await act(() => root.render(<App mode="visible" isBroken={false} />));
+    await act(() => root.render(<App mode="visible" isBroken={true} />));
+    expect(container.textContent).toBe('Error');
+    assertLog([]);
+    await act(() => root.render(<App mode="hidden" isBroken={true} />));
+    assertLog(['unmount']);
+  });
 });

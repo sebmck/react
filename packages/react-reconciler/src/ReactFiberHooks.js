@@ -81,6 +81,7 @@ import {
   LayoutStatic as LayoutStaticEffect,
   Passive as PassiveEffect,
   PassiveStatic as PassiveStaticEffect,
+  ContextStatic,
   StaticMask as StaticMaskEffect,
   Update as UpdateEffect,
   StoreConsistency,
@@ -666,8 +667,11 @@ function checkIfEffectsWereAddedInDEV(
   if (__DEV__) {
     if (
       current === null ||
-      (current.flags & StaticMaskEffect) ===
-        (workInProgress.flags & StaticMaskEffect)
+      // Only a context can be read for the first time in an update.
+      ((current.flags ^ workInProgress.flags) &
+        StaticMaskEffect &
+        ~ContextStatic) ===
+        NoFlags
     ) {
       return;
     }
