@@ -66,7 +66,7 @@ Others made this benchmark, and browsers are compared with it. It has nine apps 
 | TodoMVC with React | 🟢 4.8% faster (1.2 to 8.2) | 1.5% |
 | **All of them** | **⚪ 2.1% slower (-0.5 to 4.8)** | **2.8%** |
 
-- **So there's no clear difference overall,** and react-redux is slower. [What we do about it](BRANCH.md#known-gaps).
+- **So there's no clear difference overall,** and react-redux is slower. Release 67155952b4 has a fix for that: completing 100 to-dos was 7% faster than with React today with it, and 9% slower without. Speedometer itself is being run again with the newer releases.
 - **React-Stockcharts is missing.** Its library needs an API that React 19 removed, so it doesn't run with React today either.
 - **What we changed in the apps:** the start files of three of them, because React 19 needs `createRoot`. It's the same for both.
 - **What's still missing:** Firefox, Safari and the other rounds.
@@ -679,13 +679,13 @@ Measured on [`7364769`](https://github.com/sebmck/react/commit/736476934b) and [
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 84.6 KB | 🔴 23% larger |
-| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 78.8 KB | 🔴 15% larger |
+| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 85.5 KB | 🔴 24% larger |
+| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 79.6 KB | 🔴 16% larger |
 | Memory of an ordinary page. After 200 updates | 2.55 MB | 2.69 MB | 🔴 6% more |
 | Memory after 10 interruptions. 10,000 rows | 21.4 MB | 15.7 MB | 🟢 27% less |
 | Memory after an update. 10,000 rows | 21.1 MB | 9.2 MB | 🟢 2.3x less |
 
-Measured on [`e3aeae8`](https://github.com/sebmck/react/commit/e3aeae89e4) and [`3e6c119`](https://github.com/sebmck/react/commit/3e6c119b69).
+Measured on [`6715595`](https://github.com/sebmck/react/commit/67155952b4) and [`3e6c119`](https://github.com/sebmck/react/commit/3e6c119b69).
 
 </details>
 
