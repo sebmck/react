@@ -6,6 +6,9 @@
 // looks wrong. So this knows what has to be there once all data has arrived: only real values.
 // The data of the other values may never arrive.
 //
+// It hardly notices if React doesn't render the real value behind a fallback that never goes
+// away: only 4 of 3,000 apps do. ReactDOMRenderBehindFallback-test.js is what checks that.
+//
 // Two components also defer the same value, and one of them another one too. React may render
 // deferred values one after the other, but these two have to change in the same commit. In about
 // 1 of 3,000 apps of this search they don't, with React today too, so look there first if a new
