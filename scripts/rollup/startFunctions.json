@@ -11,7 +11,7 @@
       "commitEarlyRender",
       "commitHostUpdate",
       "getAddedStaticFlags",
-      "getPlainNodes",
+      "getPlainContent",
       "hasEffectsInPhase"
     ],
     "commitDirectUpdates": [
@@ -251,7 +251,7 @@
       "addUpdate"
     ],
     "releaseComparedFibers": [
-      "releasePlainNodes"
+      "releasePlainContent"
     ],
     "renderEarly": [
       "createUnconnectedWork",
@@ -327,6 +327,7 @@
     "updateChangedElement": [
       "canSkipUpdate",
       "hasSameAttributes",
+      "isSameContent",
       "isText",
       "maySuspendCommit",
       "needsHostUpdate",
@@ -533,6 +534,7 @@
       "insertOrAppendPlacementNode"
     ],
     "commitPlainChildren": [
+      "getKnownStandIns",
       "updateChildren"
     ],
     "commitReconciliationEffects": [
@@ -547,11 +549,25 @@
       "checkText",
       "rememberFocusOfEditor"
     ],
+    "compareChild": [
+      "hasNoItems",
+      "hasSameAttributes",
+      "isPlainElement",
+      "isText"
+    ],
+    "compareChildren": [
+      "compareChild",
+      "getEnd",
+      "hasNoNode",
+      "isArray",
+      "isSameChild",
+      "skipChild"
+    ],
     "comparePlainChildren": [
-      "createFibers",
-      "getPlainNodes",
-      "isText",
-      "updateChildren"
+      "compareChildren",
+      "createFibersOfContent",
+      "getPlainContent",
+      "isText"
     ],
     "compareUnchanged": [
       "canGoInside",
@@ -765,6 +781,9 @@
     "getSiblingInFinishedTree": [
       "hasPartialChildren"
     ],
+    "hasNoItems": [
+      "shouldSetTextContent"
+    ],
     "hasNoNode": [
       "rendersNothing"
     ],
@@ -788,6 +807,9 @@
     ],
     "isPlainElement": [
       "isOptimisticKey"
+    ],
+    "isSameContent": [
+      "unwrapTopLevelFragment"
     ],
     "isSamePlace": [
       "getKey",
@@ -944,6 +966,9 @@
     "shouldSkipTask": [
       "getExecutionContext"
     ],
+    "skipChild": [
+      "hasNoNode"
+    ],
     "takeOnlyUpdates": [
       "createOnlyAdded",
       "getFlagsToRunEffects"
@@ -956,15 +981,12 @@
     ],
     "updateChangedElement": [
       "comparePlainChildren",
+      "getPlainContent",
       "updateChildren$1",
       "updateInsideChanged"
     ],
     "updateChild": [
       "commitTextUpdate",
-      "hasSameAttributes",
-      "isPlainElement",
-      "isText",
-      "shouldSetTextContent",
       "trackHostMutation"
     ],
     "updateChildren$1": [
@@ -978,8 +1000,8 @@
       "updateChildrenByPlace"
     ],
     "updateChildren": [
+      "getEnd",
       "hasNoNode",
-      "isArray",
       "isSameChild",
       "updateChild"
     ],
@@ -989,6 +1011,7 @@
       "updateRestOfChildren"
     ],
     "updateChildrenOfProps": [
+      "isSameContent",
       "updateInsideChanged"
     ],
     "updateInside": [
@@ -1034,6 +1057,7 @@
     "addLanesToNode",
     "addPendingUpdate",
     "addWaitingUpdate",
+    "appendChild",
     "basicStateReducer",
     "canBeDehydrated",
     "canPauseRender",
@@ -1052,6 +1076,7 @@
     "commitOnlyMutationsOfRoot",
     "commitOnlyPassiveEffects",
     "commitPlacement",
+    "compareChild",
     "compareOnlyComponent",
     "countNestedUpdates",
     "create",
@@ -1095,7 +1120,6 @@
     "getOldestTransitionLane",
     "getOnlyLanes",
     "getOnlyUpdatedFiber",
-    "getPlainNodes",
     "getWorkInProgressRoot",
     "getWorkInProgressRootRenderLanes",
     "hasChildToReuse",
@@ -1114,7 +1138,7 @@
     "isFragmentType",
     "isInteractive",
     "isRenderPhaseUpdate",
-    "isSameChild",
+    "isSameContent",
     "isSubsetOfLanes",
     "isTransitionLane",
     "isUpdateQueued",
@@ -1152,7 +1176,7 @@
     "pushMoved",
     "releaseComparedFibers",
     "releaseLanes",
-    "releasePlainNodes",
+    "releasePlainContent",
     "renderEarly",
     "requestCurrentTransition",
     "resetAfterCommit",
