@@ -1793,10 +1793,14 @@ export function continueWithRows(suspenseList: Fiber): void {
   }
 }
 
-// If a list goes through its rows again, what's in this Activity was on the page already.
+// If a list goes through its rows again, what's in this boundary was on the page already.
 // Rendering it again would add it once more, because its HTML has been claimed.
 function didJustHydrate(fiber: Fiber): boolean {
-  return fiber.tag === ActivityComponent && isDehydrated(fiber.alternate);
+  return (
+    (fiber.tag === ActivityComponent || fiber.tag === SuspenseComponent) &&
+    fiber.memoizedState === null &&
+    isDehydrated(fiber.alternate)
+  );
 }
 
 // Boundaries inside of other ones don't depend on the list.
