@@ -226,6 +226,24 @@ function createRareComponents(React, ReactDOM, tools) {
     );
   }
 
+  function useDebuggedCounter(id) {
+    const state = useCounter(id);
+    React.useDebugValue(state, number => `debug ${number}`);
+    const [first] = React.useState(state);
+    return state - first;
+  }
+
+  function HasDebugValue({node, id, value}) {
+    trackRender(id);
+    const state = useDebuggedCounter(id);
+    return createElement(
+      'code',
+      getPathProps(id),
+      state,
+      renderChildren(node, id, value)
+    );
+  }
+
   const kinds = [
     ForwardsRef,
     HasProfiler,
@@ -233,6 +251,7 @@ function createRareComponents(React, ReactDOM, tools) {
     CustomElements,
     Styled,
     Preloads,
+    HasDebugValue,
   ];
 
   return function Rare(props) {
