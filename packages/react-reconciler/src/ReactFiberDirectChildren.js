@@ -73,6 +73,7 @@ import {
   Fragment,
   FunctionComponent,
   HostComponent,
+  HostSingleton,
   HostText,
   MemoComponent,
   Mode,
@@ -139,7 +140,7 @@ export function getHostContextInside(
     return getHostContext();
   }
   const context = getHostContextInside(node.return, parentWithFiber);
-  return node.tag === HostComponent
+  return node.tag === HostComponent || node.tag === HostSingleton
     ? getChildHostContext(context, node.type)
     : context;
 }
