@@ -1459,11 +1459,24 @@ function useSyncExternalStore<T>(
   }
   const inst: StoreSnapshot<T> = hook.queue;
 
-  // Schedule an effect to subscribe to the store.
-  pushPassiveEffect(
-    subscribeToStore.bind(null, getPermanentFiber(fiber), inst, subscribe),
-    [subscribe],
-  );
+  // Schedule an effect to subscribe to the store. Usually that's the same as before. Many
+  // components can read a store, so this doesn't create it again then.
+  const nextCurrentHook = currentHook !== null ? currentHook.next : null;
+  const previousEffect: Effect | null =
+    nextCurrentHook !== null ? (nextCurrentHook.memoizedState as any) : null;
+  if (
+    previousEffect !== null &&
+    previousEffect.deps !== null &&
+    previousEffect.deps !== undefined &&
+    previousEffect.deps[0] === subscribe
+  ) {
+    pushPassiveEffect(previousEffect.create, previousEffect.deps);
+  } else {
+    pushPassiveEffect(
+      subscribeToStore.bind(null, getPermanentFiber(fiber), inst, subscribe),
+      [subscribe],
+    );
+  }
 
   // Whenever getSnapshot or subscribe changes, we need to check in the
   // commit phase if there was an interleaved mutation. In concurrent mode
@@ -1487,7 +1500,7 @@ function useSyncExternalStore<T>(
   // without the HasEffect tag so a regular commit skips it.
   pushSimpleEffect(
     storeChanged ? HookHasEffect | HookPassive : HookPassive,
-    createEffectInstance(),
+    noInstance,
     updateStoreInstance.bind(
       null,
       getPermanentFiber(fiber),
@@ -2162,6 +2175,9 @@ function pushSimpleEffect(
   updateQueue.lastEffect = effect;
   return effect;
 }
+
+// For effects that never return a function to clean up.
+const noInstance: EffectInstance = {destroy: undefined};
 
 function createEffectInstance(): EffectInstance {
   return {destroy: undefined};
