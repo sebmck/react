@@ -161,7 +161,8 @@ const measure = {
       const session = await page.context().newCDPSession(page);
       return forEachAction(page, actions, async run => {
         await session.send('HeapProfiler.startSampling', {
-          samplingInterval: 2048,
+          // A small update only allocates a few KB.
+          samplingInterval: 64,
           includeObjectsCollectedByMajorGC: true,
           includeObjectsCollectedByMinorGC: true,
         });
