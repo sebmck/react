@@ -2160,6 +2160,26 @@ describe('ReactDOMFormFields', () => {
       expect(read()).toEqual([true, 'a']);
     });
 
+    it('keeps the outer change pending while a nested input dispatches', async () => {
+      await renderFields(update => ({
+        onClick() {
+          typeText(get('text'), 'ab');
+          update();
+          log.push(get('box').checked);
+        },
+        onInput(event) {
+          if (event.target === get('text')) {
+            event.stopPropagation();
+            update();
+            log.push(event.target.value);
+          }
+        },
+      }));
+      await click();
+      expect(log).toEqual(['ab', 'ab', true, true]);
+      expect(read()).toEqual([true, 'ab']);
+    });
+
     // An app that rejects a letter puts the caret back, or measures the field.
     // https://github.com/react/react/issues/31358
     it('writes the state before layout effects if onChange rejects a change', async () => {

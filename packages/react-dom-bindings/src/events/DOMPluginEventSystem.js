@@ -63,7 +63,7 @@ type DispatchListener = {
 };
 
 type DispatchEntry = {
-  event: ReactSyntheticEvent,
+  event: ReactSyntheticEvent | (() => void),
   listeners: Array<DispatchListener>,
 };
 
@@ -320,8 +320,16 @@ function processDispatchQueueItemsInOrder(
 export function processDispatchQueue(dispatchQueue: DispatchQueue): void {
   for (let i = 0; i < dispatchQueue.length; i++) {
     const {event, listeners} = dispatchQueue[i];
-    processDispatchQueueItemsInOrder(event, listeners);
-    //  event system doesn't use pooling.
+    if (typeof event === 'function') {
+      // Internal work between handlers doesn't need a synthetic event.
+      try {
+        event();
+      } catch (error) {
+        reportGlobalError(error);
+      }
+    } else {
+      processDispatchQueueItemsInOrder(event, listeners);
+    }
   }
 }
 

@@ -49,6 +49,9 @@ function isChangeEvent(
   target: any,
 ): boolean {
   const {type} = targetInst;
+  if (type === 'input' && target.type === 'text') {
+    return domEventName !== 'click' && updateValueIfChanged(target);
+  }
   if (
     type === 'select' ||
     (type === 'input' && target.type === 'file') ||
@@ -111,7 +114,7 @@ function extractEvents(
       ) {
         // The browser resets the fields after this event, but only if no handler
         // prevents that. Handlers can still find every field in the form.
-        runAfterHandlers(dispatchQueue, nativeEvent, nativeEventTarget, () => {
+        runAfterHandlers(dispatchQueue, () => {
           if (!nativeEvent.defaultPrevented) {
             detachOutputs(nativeEventTarget as any);
             enqueueStateRestore(nativeEventTarget as any as Node);
@@ -128,7 +131,7 @@ function extractEvents(
   const field: Node = nativeEventTarget as any;
   startChange(field);
   const changeIndex = dispatchQueue.length + 1;
-  runAfterHandlers(dispatchQueue, nativeEvent, nativeEventTarget, () => {
+  runAfterHandlers(dispatchQueue, () => {
     callsOnChangeNow(field);
     if (domEventName === 'click' && nativeEvent.defaultPrevented) {
       // The browser is going to undo the change, so there won't be one. It does
@@ -149,16 +152,8 @@ function extractEvents(
 }
 
 // Handlers of the same native event that were found later still run after this.
-function runAfterHandlers(
-  dispatchQueue: DispatchQueue,
-  nativeEvent: AnyNativeEvent,
-  target: any,
-  callback: () => void,
-) {
-  dispatchQueue.push({
-    event: new SyntheticEvent('onChange', 'change', null, nativeEvent, target),
-    listeners: [{instance: null, listener: callback, currentTarget: target}],
-  });
+function runAfterHandlers(dispatchQueue: DispatchQueue, callback: () => void) {
+  dispatchQueue.push({event: callback, listeners: []});
 }
 
 function restoreAfterClick(target: any) {

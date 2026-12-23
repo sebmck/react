@@ -95,7 +95,7 @@ function getTrackedDescriptor(
     ) {
       // A person changed the field, and a listener outside of React does it again
       // before React knows. So the event remembers the value from before both.
-      event._reactValueBefore = getKnownValue(this);
+      event._reactValueBefore = getKnownValue(this, event);
       event._reactField = this;
     }
     tracker.setValue(value);
@@ -189,9 +189,9 @@ export function updateValueIfChanged(node: ElementWithValueTracker): boolean {
   }
 
   const nextValue = getTrackedValue(node);
-  if (nextValue !== getKnownValue(node)) {
-    const event: any = window.event;
-    if (event) {
+  const event: any = window.event;
+  if (nextValue !== getKnownValue(node, event)) {
+    if (event && event._reactField != null) {
       event._reactField = null;
     }
     tracker.setValue(nextValue);
@@ -229,8 +229,7 @@ export function hasSameField(fields: Set<any>, node: any): boolean {
   return false;
 }
 
-function getKnownValue(node: any): string {
-  const event: any = window.event;
+function getKnownValue(node: any, event: any): string {
   return event && event._reactField === node
     ? event._reactValueBefore
     : node._valueTracker.getValue();
@@ -239,7 +238,7 @@ function getKnownValue(node: any): string {
 // Whether something else is in the field than what React knows about.
 export function wasChanged(node: any): boolean {
   return node._valueTracker
-    ? getKnownValue(node) !== getTrackedValue(node)
+    ? getKnownValue(node, window.event) !== getTrackedValue(node)
     : node.options !== undefined && isSelectionChanged(node);
 }
 
