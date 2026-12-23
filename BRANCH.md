@@ -885,6 +885,7 @@ We found these while working on this branch. Each one happens in React today, wi
 - If an urgent update fails while a transition waits for data, [fallbacks replace what's on the page](https://github.com/sebmck/react/commit/286ae06c74).
 - If two parts of a page start to wait for data shortly after each other, React [renders them over and over](https://github.com/sebmck/react/commit/66804d5937) until it arrives. The page looks done, but the processor stays busy. The same happens if a click waits for data and [also changes a deferred value](https://github.com/sebmck/react/commit/b86408eb6a).
 - If a component uses `useDeferredValue` with an initial value behind a fallback, and something else there throws a promise, React [renders it again and again](https://github.com/sebmck/react/commit/36472c01a5) until the data arrives.
+- If a class calls `setState` in `UNSAFE_componentWillMount` or `UNSAFE_componentWillReceiveProps`, and a boundary and its fallback both wait for data, React renders again and again until it arrives, thousands of times in a second.
 - If a component throws an object whose `then` throws when it's read, no error boundary shows, and the root never renders again.
 - If content waits for data while a form is sent, `useFormStatus` has `undefined` for `pending` in it once it appears, instead of `false`.
 - If the `value` of a context throws when it's read, other components can read a wrong value of their contexts after that, even one of React's own objects.

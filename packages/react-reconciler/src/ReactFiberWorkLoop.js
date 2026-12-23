@@ -935,6 +935,14 @@ let rootWithoutSiblings: FiberRoot | null = null;
 let lanesWithoutSiblings: Lanes = NoLanes;
 let didLeaveOutSiblings: boolean = false;
 
+// Track lanes that were updated during the render phase. Such a render can't be paused.
+export function markUpdateDuringRender(lane: Lane): void {
+  workInProgressRootRenderPhaseUpdatedLanes = mergeLanes(
+    workInProgressRootRenderPhaseUpdatedLanes,
+    lane,
+  );
+}
+
 export function scheduleUpdateOnFiber(
   root: FiberRoot,
   fiber: Fiber,
@@ -990,11 +998,7 @@ export function scheduleUpdateOnFiber(
     // an implementation detail, like selective hydration.
     warnAboutRenderPhaseUpdatesInDEV(fiber);
 
-    // Track lanes that were updated during the render phase
-    workInProgressRootRenderPhaseUpdatedLanes = mergeLanes(
-      workInProgressRootRenderPhaseUpdatedLanes,
-      lane,
-    );
+    markUpdateDuringRender(lane);
   } else {
     // This is a normal update, scheduled from outside the render phase. For
     // example, during an input event.
