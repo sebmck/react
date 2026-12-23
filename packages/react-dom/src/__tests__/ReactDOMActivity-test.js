@@ -848,4 +848,51 @@ describe('ReactDOMActivity', () => {
     await act(() => root.render(<App mode="hidden" isBroken={true} />));
     assertLog(['unmount']);
   });
+
+  // The server doesn't render what's hidden, so React hasn't rendered it either when the page
+  // hydrates. It does that last, and people can use the page before.
+  it.each(['urgent', 'normal', 'transition'])(
+    'updates a page from a server before what is hidden in it has rendered, %s',
+    async priority => {
+      const ReactDOMServer = require('react-dom/server');
+      const {waitForPaint} = require('internal-test-utils');
+      let setCount;
+      function App() {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        return (
+          <main>
+            <b>{count}</b>
+            <React.Activity mode="hidden">
+              <p>hidden</p>
+            </React.Activity>
+          </main>
+        );
+      }
+      const page = document.createElement('div');
+      page.innerHTML = ReactDOMServer.renderToString(<App />);
+      const errors = [];
+      let root;
+      await act(async () => {
+        root = ReactDOMClient.hydrateRoot(page, <App />, {
+          onUncaughtError: error => errors.push(error.message),
+        });
+        // Only up to the first commit.
+        await waitForPaint([]);
+        expect(page.querySelector('p')).toBe(null);
+        const update = () => setCount(1);
+        if (priority === 'urgent') {
+          ReactDOM.flushSync(update);
+        } else if (priority === 'normal') {
+          update();
+        } else {
+          React.startTransition(update);
+        }
+      });
+      expect(errors).toEqual([]);
+      expect(page.querySelector('b').textContent).toBe('1');
+      expect(page.querySelector('p').textContent).toBe('hidden');
+      await act(() => root.unmount());
+    },
+  );
 });
