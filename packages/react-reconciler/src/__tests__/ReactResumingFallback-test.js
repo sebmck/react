@@ -520,6 +520,187 @@ describe('ReactResumingFallback', () => {
       expect(log).toEqual(['mount']);
     });
 
+    describe('in a boundary that showed something before', () => {
+      // Each shows another way for new content to get next to what's there.
+      const cases = {
+        'replaces everything': step => (step === 0 ? <hr /> : <New />),
+        'goes next to what was there': step => (
+          <section>
+            <Stateful label="old" />
+            {step === 0 ? null : <New />}
+          </section>
+        ),
+        'goes into components that were there': step => (
+          <Layout>
+            <Layout>{step === 0 ? <hr /> : <New />}</Layout>
+          </Layout>
+        ),
+        'has another key': step =>
+          step === 0 ? <New key="0" isReady={true} /> : <New key="1" />,
+      };
+      function Layout({children}) {
+        return (
+          <section>
+            <hr />
+            {children}
+          </section>
+        );
+      }
+      function New({isReady}) {
+        return (
+          <article>
+            <Stateful label="new" />
+            {isReady ? null : <Data name="data" />}
+            <Stateful label="next" />
+          </article>
+        );
+      }
+      const updates = {
+        urgent: fn => ReactNoop.flushSync(fn),
+        default: fn => fn(),
+        transition: fn => React.startTransition(fn),
+      };
+      Object.keys(cases).forEach(name => {
+        it.each(Object.keys(updates))(
+          `keeps what mounted if it ${name}, with an update that is %s`,
+          async priority => {
+            function App({step}) {
+              return (
+                <React.Suspense fallback="loading">
+                  {cases[name](step)}
+                </React.Suspense>
+              );
+            }
+            const root = ReactNoop.createRoot();
+            await act(() => root.render(<App step={0} />));
+            const before = created;
+            await act(() =>
+              updates[priority](() => root.render(<App step={1} />)),
+            );
+            await act(() => resolvers.data());
+            const expected = ReactNoop.createRoot();
+            const createdByUpdate = created - before;
+            await act(() => expected.render(<App step={1} />));
+            expect(createdByUpdate).toBe(2);
+            const html = JSON.stringify(root.getChildrenAsJSX());
+            expect(html.replace(/\d+/g, '')).toBe(
+              JSON.stringify(expected.getChildrenAsJSX()).replace(/\d+/g, ''),
+            );
+          },
+        );
+      });
+
+      it('uses the context of a provider that was there and changed since', async () => {
+        const Theme = React.createContext('outside');
+        const themed = <Themed />;
+        function Themed() {
+          return <b>{React.useContext(Theme)}</b>;
+        }
+        function App({step, theme}) {
+          return (
+            <Theme value="outside">
+              <React.Suspense fallback="loading">
+                <Theme value={theme}>
+                  <section>
+                    {step === 0 ? null : themed}
+                    {step === 0 ? null : <Data name="data" />}
+                  </section>
+                </Theme>
+              </React.Suspense>
+            </Theme>
+          );
+        }
+        const root = ReactNoop.createRoot();
+        await act(() => root.render(<App step={0} theme="light" />));
+        await act(() => root.render(<App step={1} theme="outside" />));
+        expect(root).toMatchRenderedOutput(
+          <>
+            <section hidden={true} />
+            loading
+          </>,
+        );
+        await act(() => root.render(<App step={1} theme="dark" />));
+        await act(() => resolvers.data());
+        expect(root).toMatchRenderedOutput(
+          <section>
+            <b>dark</b>
+            <i>data</i>
+          </section>,
+        );
+      });
+
+      it('uses the newest state of what was there', async () => {
+        let setText;
+        function Old({children}) {
+          const [text, _setText] = React.useState('a');
+          setText = _setText;
+          return (
+            <section>
+              {text}
+              {children}
+            </section>
+          );
+        }
+        function App({step}) {
+          return (
+            <React.Suspense fallback="loading">
+              <Old>{step === 0 ? null : <New />}</Old>
+            </React.Suspense>
+          );
+        }
+        const root = ReactNoop.createRoot();
+        await act(() => root.render(<App step={0} />));
+        await act(() => root.render(<App step={1} />));
+        await act(() => setText('b'));
+        await act(() => resolvers.data());
+        expect(root).toMatchRenderedOutput(
+          <section>
+            b
+            <article>
+              <b>new1</b>
+              <i>data</i>
+              <b>next2</b>
+            </article>
+          </section>,
+        );
+      });
+
+      it('goes back to what was there if it does not need the data anymore', async () => {
+        const log = [];
+        function Effect({name}) {
+          React.useEffect(() => {
+            log.push('mount ' + name);
+            return () => log.push('unmount ' + name);
+          }, [name]);
+          return null;
+        }
+        function App({step}) {
+          return (
+            <React.Suspense fallback="loading">
+              <section>
+                <Effect name="old" />
+                {step === 0 ? null : (
+                  <>
+                    <Effect name="new" />
+                    <Data name="data" />
+                  </>
+                )}
+              </section>
+            </React.Suspense>
+          );
+        }
+        const root = ReactNoop.createRoot();
+        await act(() => root.render(<App step={0} />));
+        await act(() => root.render(<App step={1} />));
+        await act(() => root.render(<App step={0} />));
+        await act(() => resolvers.data());
+        expect(root).toMatchRenderedOutput(<section />);
+        expect(log).toEqual(['mount old']);
+        await act(() => root.render(<App step={1} />));
+        expect(log).toEqual(['mount old', 'mount new']);
+      });
+    });
+
     it('compares what is kept with the provider that was kept around it', async () => {
       const Theme = React.createContext('outside');
       const Themed = () => <b>{React.useContext(Theme)}</b>;
@@ -561,24 +742,29 @@ describe('ReactResumingFallback', () => {
 
     // The first value is the same as outside of the provider, or another one.
     it.each([
-      ['outside', 'urgent'],
-      ['outside', 'default'],
-      ['light', 'urgent'],
-      ['light', 'default'],
+      ['outside', 'urgent', false],
+      ['outside', 'default', false],
+      ['light', 'urgent', false],
+      ['light', 'default', false],
+      ['outside', 'urgent', true],
+      ['outside', 'default', true],
     ])(
-      'reads the newest value of a provider that was kept too, first %s, in %s updates',
-      async (firstTheme, priority) => {
+      'reads the newest value of a provider that was kept too, first %s, in %s updates, after other content: %s',
+      async (firstTheme, priority, hasContent) => {
         const Theme = React.createContext('outside');
         const Themed = React.memo(() => <b>{React.useContext(Theme)}</b>);
         const shared = <Themed />;
         function App({theme}) {
           return (
             <React.Suspense fallback="loading">
-              <Theme value={theme}>
-                <Data name="data" />
-                <Themed />
-                <p>{shared}</p>
-              </Theme>
+              {hasContent ? <hr /> : null}
+              {theme === null ? null : (
+                <Theme value={theme}>
+                  <Data name="data" />
+                  <Themed />
+                  <p>{shared}</p>
+                </Theme>
+              )}
             </React.Suspense>
           );
         }
@@ -592,20 +778,45 @@ describe('ReactResumingFallback', () => {
               update();
             }
           });
+        if (hasContent) {
+          await render(null);
+        }
         await render(firstTheme);
         await render('dark');
         // It suspends again before it gets to what reads the theme.
         await render('dark');
-        expect(root).toMatchRenderedOutput('loading');
-        await act(() => resolvers.data());
+        const fallback = 'loading';
         expect(root).toMatchRenderedOutput(
-          <>
-            <i>data</i>
+          hasContent ? (
+            <>
+              <hr hidden={true} />
+              {fallback}
+            </>
+          ) : (
+            fallback
+          ),
+        );
+        await act(() => resolvers.data());
+        const themed = (
+          <p>
             <b>dark</b>
-            <p>
+          </p>
+        );
+        expect(root).toMatchRenderedOutput(
+          hasContent ? (
+            <>
+              <hr />
+              <i>data</i>
               <b>dark</b>
-            </p>
-          </>,
+              {themed}
+            </>
+          ) : (
+            <>
+              <i>data</i>
+              <b>dark</b>
+              {themed}
+            </>
+          ),
         );
       },
     );
