@@ -843,6 +843,44 @@ describe('ReactLazyContextPropagation', () => {
     expect(root).toMatchRenderedOutput('Result');
   });
 
+  it('reads the latest context as nested boundaries finish their first mount', async () => {
+    const root = ReactNoop.createRoot();
+    const Context = React.createContext(null);
+    let resolveOuter;
+    let resolveInner;
+    const outer = new Promise(resolve => (resolveOuter = resolve));
+    const inner = new Promise(resolve => (resolveInner = resolve));
+    function Wait({promise}) {
+      return use(promise);
+    }
+    function Reader() {
+      return useContext(Context);
+    }
+    // Reuse the elements so only context changes and retries can reach them.
+    const content = (
+      <Suspense fallback={<Reader />}>
+        <Wait promise={outer} />
+        <Suspense fallback={<Reader />}>
+          <Wait promise={inner} />
+          <Reader />
+        </Suspense>
+        <Reader />
+      </Suspense>
+    );
+    const render = value =>
+      act(() => root.render(<Context value={value}>{content}</Context>));
+    await render('A');
+    expect(root).toMatchRenderedOutput('A');
+    await render('B');
+    expect(root).toMatchRenderedOutput('B');
+    await act(async () => resolveOuter('outer'));
+    expect(root).toMatchRenderedOutput('outerBB');
+    await render('C');
+    expect(root).toMatchRenderedOutput('outerCC');
+    await act(async () => resolveInner('inner'));
+    expect(root).toMatchRenderedOutput('outerinnerCC');
+  });
+
   it('context change propagates to Suspense fallback (memo boundary)', async () => {
     // When a context change occurs above a Suspense boundary that is currently
     // showing its fallback, the fallback's context consumers should re-render

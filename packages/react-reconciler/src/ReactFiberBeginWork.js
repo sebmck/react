@@ -899,14 +899,8 @@ function updateOffscreenComponent(
   return workInProgress.child;
 }
 
-function bailoutOffscreenComponent(
-  current: Fiber | null,
-  workInProgress: Fiber,
-): Fiber | null {
-  if (
-    (current === null || current.tag !== OffscreenComponent) &&
-    workInProgress.stateNode === null
-  ) {
+function bailoutOffscreenComponent(workInProgress: Fiber): Fiber | null {
+  if (workInProgress.stateNode === null) {
     // This only bails out of content that mounts hidden, so that its effects aren't
     // connected.
     workInProgress.stateNode = createOffscreenInstance(OffscreenVisible);
@@ -2113,7 +2107,7 @@ function updateSuspenseComponent(
       );
       workInProgress.memoizedState = SUSPENDED_MARKER;
 
-      return bailoutOffscreenComponent(null, primaryChildFragment);
+      return bailoutOffscreenComponent(primaryChildFragment);
     } else if (
       enableCPUSuspense &&
       nextProps.defer === true &&
@@ -2151,7 +2145,7 @@ function updateSuspenseComponent(
       // RetryLane even if it's the one currently rendering since we're leaving
       // it behind on this node.
       workInProgress.lanes = SomeRetryLane;
-      return bailoutOffscreenComponent(null, primaryChildFragment);
+      return bailoutOffscreenComponent(primaryChildFragment);
     } else {
       pushPrimaryTreeSuspenseHandler(workInProgress);
       return mountSuspensePrimaryChildren(
@@ -2216,23 +2210,22 @@ function updateSuspenseComponent(
         prevOffscreenState === null
           ? mountSuspenseOffscreenState(renderLanes)
           : updateSuspenseOffscreenState(prevOffscreenState, renderLanes);
-      // Since the primary children will resume rendering in a separate
-      // render, we need to propagate parent contexts now so we don't lose
-      // track of which ones changed. This runs on every update that ends
-      // with the fallback showing. That includes a boundary that was already
-      // showing the fallback and suspends again when it is retried.
-      propagateParentContextChangesToDeferredTree(
-        currentPrimaryChildFragment,
-        primaryChildFragment,
-        renderLanes,
-      );
+      if (primaryChildFragment.child !== null) {
+        // The hidden tree resumes later, when we won't know which contexts
+        // changed. A tree that hasn't mounted yet has no consumers to mark.
+        propagateParentContextChangesToDeferredTree(
+          currentPrimaryChildFragment,
+          primaryChildFragment,
+          renderLanes,
+        );
+      }
       primaryChildFragment.childLanes = getRemainingWorkInPrimaryTree(
         current,
         didPrimaryChildrenDefer,
         renderLanes,
       );
       workInProgress.memoizedState = SUSPENDED_MARKER;
-      return bailoutOffscreenComponent(current.child, primaryChildFragment);
+      return bailoutOffscreenComponent(primaryChildFragment);
     } else {
       if (
         prevState !== null &&
@@ -2402,8 +2395,6 @@ function updateSuspenseFallbackChildren(
   primaryChildFragment.return = workInProgress;
   primaryChildFragment.sibling = fallbackChildFragment;
   workInProgress.child = primaryChildFragment;
-
-  return bailoutOffscreenComponent(null, primaryChildFragment);
 }
 
 // Takes a Suspense or an Activity from the server. Its content stays as it is and hydrates
@@ -2430,7 +2421,7 @@ export function mountHydratingBoundary(
       laneStorage: getHiddenLaneStorage(primaryChildFragment),
     };
     primaryChildFragment.memoizedState = nextState;
-    return bailoutOffscreenComponent(null, primaryChildFragment);
+    return bailoutOffscreenComponent(primaryChildFragment);
   }
   // This throws if it isn't in the HTML. Then unwinding pops the handler of a Suspense, but
   // not that of an Activity, because without its HTML there's nothing that could stay
@@ -2562,7 +2553,7 @@ export function updateDehydratedBoundary(
       primaryChildFragment.memoizedState =
         mountSuspenseOffscreenState(renderLanes);
       primaryChildFragment.childLanes = remainingLanes;
-      return bailoutOffscreenComponent(null, primaryChildFragment);
+      return bailoutOffscreenComponent(primaryChildFragment);
     }
   } else {
     // We should never be hydrating at this point because it is the first pass,
