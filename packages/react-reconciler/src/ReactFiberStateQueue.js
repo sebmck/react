@@ -58,7 +58,6 @@ import type {Lane, Lanes} from './ReactFiberLane';
 import type {ScheduledGesture} from './ReactFiberGestureScheduler';
 
 import {enableGestureTransition} from 'shared/ReactFeatureFlags';
-import assign from 'shared/assign';
 
 import {
   NoLane,
@@ -290,19 +289,21 @@ export function applyUpdates<S, A>(
       markSkippedUpdateLanes(remainingLane);
     }
     if (newBaseQueue !== null) {
-      newBaseQueue.push(
-        assign(
-          {},
-          update,
-          enableGestureTransition && !shouldSkipUpdate
-            ? // It's no longer a gesture update.
-              {lane: NoLane, gesture: null}
-            : // An update that isn't skipped is going to be committed so we never
-              // want to uncommit it. Using NoLane works because 0 is a subset of all
-              // bitmasks, so this will never be skipped by the check above.
-              {lane: shouldSkipUpdate ? updateLane : NoLane},
-        ),
-      );
+      const remainingUpdate: StateUpdate<S, A> = {
+        // An update that isn't skipped is going to be committed so we never
+        // want to uncommit it. Using NoLane works because 0 is a subset of all
+        // bitmasks, so this will never be skipped by the check above.
+        lane: shouldSkipUpdate ? updateLane : NoLane,
+        revertLane,
+        action: update.action,
+        hasEagerState: update.hasEagerState,
+        eagerState: update.eagerState,
+      } as any;
+      if (enableGestureTransition) {
+        // If it's not skipped, it's no longer a gesture update.
+        remainingUpdate.gesture = shouldSkipUpdate ? update.gesture : null;
+      }
+      newBaseQueue.push(remainingUpdate);
     }
     if (shouldSkipUpdate) {
       continue;
