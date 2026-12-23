@@ -3644,7 +3644,23 @@ export function canHydrateInstance(
     // the type of an input only if it is one.
     const nodeName = getNodeName(element);
     const isMatch = nodeName === type.toLowerCase();
-    if (inRootOrSingleton) {
+    // Servers and browser extensions add hidden inputs, for example with extra form data. They
+    // aren't in the props, so we skip past them.
+    let isExtraInput =
+      nodeName === 'input' && (element as any).type === 'hidden';
+    if (isExtraInput && isMatch && anyProps.type === 'hidden') {
+      if (__DEV__) {
+        checkAttributeStringCoercion(anyProps.name, 'name');
+      }
+      isExtraInput =
+        element.getAttribute('name') !==
+        (anyProps.name == null ? null : '' + anyProps.name);
+    }
+    if (!isExtraInput) {
+      if (!inRootOrSingleton) {
+        // Usually we error for mismatched tags.
+        return isMatch ? element : null;
+      }
       // We skip past what can't be ours, also if that's all there is.
       if (
         isMatch &&
@@ -3654,22 +3670,7 @@ export function canHydrateInstance(
       ) {
         return element;
       }
-    } else if (nodeName !== 'input' || (element as any).type !== 'hidden') {
-      // Usually we error for mismatched tags.
-      return isMatch ? element : null;
-    } else if (isMatch && anyProps.type === 'hidden') {
-      if (__DEV__) {
-        checkAttributeStringCoercion(anyProps.name, 'name');
-      }
-      if (
-        element.getAttribute('name') ===
-        (anyProps.name == null ? null : '' + anyProps.name)
-      ) {
-        return element;
-      }
     }
-    // If we have extra hidden inputs, we skip past them. This allows us to embed
-    // extra form data in the original form.
     const nextInstance = getNextHydratableSibling(element);
     if (nextInstance === null) {
       break;

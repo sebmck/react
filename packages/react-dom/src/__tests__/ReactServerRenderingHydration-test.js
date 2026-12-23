@@ -835,6 +835,60 @@ describe('ReactDOMServerHydration', () => {
     expect(c.current.value).toBe('C');
   });
 
+  // Browser extensions and servers add them. In the container, other rules apply than in it.
+  it.each([
+    ['the container', '<input type="hidden">', <input name="b" />],
+    ['the container', '<input type="hidden" name="x">', <input name="b" />],
+    ['the container', '<input type="hidden" name="b">', <input name="b" />],
+    [
+      'the container',
+      '<input type="hidden"><input type="hidden">',
+      <input name="b" />,
+    ],
+    [
+      'the container',
+      '<input type="hidden" name="x">',
+      <input type="hidden" name="b" />,
+    ],
+    ['an element', '<input type="hidden" name="x">', <input name="b" />],
+    [
+      'an element',
+      '<input type="hidden" name="x">',
+      <input type="hidden" name="b" />,
+    ],
+  ])(
+    'skips past extra hidden inputs in front of an input in %s: %s',
+    async (place, extra, element) => {
+      const ref = React.createRef();
+      const input = React.cloneElement(element, {ref});
+      const content = (
+        <>
+          <p>a</p>
+          {input}
+          <p>z</p>
+        </>
+      );
+      const container = document.createElement('div');
+      container.innerHTML = ReactDOMServer.renderToString(
+        place === 'the container' ? content : <main>{content}</main>,
+      );
+      const field = container.querySelector('input');
+      field.insertAdjacentHTML('beforebegin', extra);
+      const html = container.innerHTML;
+      const errors = [];
+      await act(() =>
+        ReactDOMClient.hydrateRoot(
+          container,
+          place === 'the container' ? content : <main>{content}</main>,
+          {onRecoverableError: error => errors.push(error.message)},
+        ),
+      );
+      expect(errors).toEqual([]);
+      expect(ref.current).toBe(field);
+      expect(container.innerHTML).toBe(html);
+    },
+  );
+
   it('allows rendering extra hidden inputs immediately before a text instance', async () => {
     const element = document.createElement('div');
     element.innerHTML =
