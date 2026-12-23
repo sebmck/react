@@ -8,7 +8,7 @@
  */
 
 import type {HostContext} from './ReactFiberConfig';
-import type {PlainNodes} from './ReactFiberPlainElements';
+import type {PlainContent} from './ReactFiberPlainElements';
 import type {ReactContext} from 'shared/ReactTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {Fiber} from './ReactInternalTypes';
@@ -82,7 +82,6 @@ import {
 import {
   compareMemo,
   currentRenderId,
-  hasViewTransitions,
   isPausedRenderId,
   mayAnimateMoves,
 } from './ReactFiberPausedRender';
@@ -107,8 +106,9 @@ import {
   PlainNeedsOwnFiber,
   PlainUpdated,
   comparePlainChildren,
-  nextPlainNodes,
-  releasePlainNodes,
+  getPlainContent,
+  nextPlainContent,
+  releasePlainContent,
 } from './ReactFiberPlainElements';
 import {NeedsFiberMode, NeedsFiberOnceMode, NoMode} from './ReactTypeOfMode';
 import {
@@ -153,7 +153,7 @@ export type ListedUpdate = {
   // Its next ref, or undefined if that's the same.
   ref: any,
   // The next nodes of an element that has no fibers for what's in it.
-  plainNodes: PlainNodes | null,
+  plainContent: PlainContent | null,
   // The fiber that it was rendered with if it's a component.
   work: Fiber | null,
   next: ListedUpdate | null,
@@ -794,7 +794,7 @@ function addUpdate(
     child: childOfOwner,
     props,
     ref,
-    plainNodes: null,
+    plainContent: null,
     work,
     next: previous === null ? firstUpdate : previous.next,
   };
@@ -875,12 +875,12 @@ function pushAdded(added: Fiber, parent: Fiber): void {
 function pushMoved(moved: Fiber, parent: Fiber): void {
   const own = listEnd.update;
   if (own !== null && own.fiber === moved) {
-    const {change, props, ref, plainNodes, work} = own;
-    addUpdate(own, moved, change, props, ref, work).plainNodes = plainNodes;
+    const {change, props, ref, plainContent, work} = own;
+    addUpdate(own, moved, change, props, ref, work).plainContent = plainContent;
     own.change = Moved;
     own.props = parent;
     own.ref = undefined;
-    own.plainNodes = own.work = null;
+    own.plainContent = own.work = null;
   } else {
     addUpdate(own, moved, Moved, parent, undefined, null);
   }
@@ -935,11 +935,13 @@ function updateChangedElement(
   }
 
   let status: DirectUpdateStatus = Unchanged;
-  let plainNodes = null;
+  let plainContent = null;
   const hasTextContent = shouldSetTextContent(fiber.type, nextProps);
   if (
     isText(prevChildren) !== isText(nextChildren) ||
-    shouldSetTextContent(fiber.type, prevProps) !== hasTextContent
+    shouldSetTextContent(fiber.type, prevProps) !== hasTextContent ||
+    // Only if the app changed the previous props.
+    (hasTextContent && getPlainContent(fiber) !== null)
   ) {
     return NeedsFiber;
   }
@@ -947,7 +949,7 @@ function updateChangedElement(
     // It's a property of the element. In other renderers, it's a child. A <textarea>
     // or <noscript> never has other children, also if they aren't text.
     status = prevChildren !== nextChildren ? UpdatedDirectly : Unchanged;
-  } else if (prevChildren !== nextChildren) {
+  } else if (!isSameContent(prevChildren, nextChildren)) {
     let plainStatus;
     try {
       plainStatus = comparePlainChildren(
@@ -970,7 +972,7 @@ function updateChangedElement(
     } else if (plainStatus === PlainUpdated) {
       flagsOfUpdates |= HostUpdate;
       status = UpdatedDirectly;
-      plainNodes = nextPlainNodes;
+      plainContent = nextPlainContent;
     }
   } else {
     status = updateInsideChanged(fiber);
@@ -993,7 +995,7 @@ function updateChangedElement(
       return AlwaysNeedsFiber;
     }
     pushUpdate(UpdatedDirectly, fiber, nextProps, null, nextRef);
-    (listEnd.update as any).plainNodes = plainNodes;
+    (listEnd.update as any).plainContent = plainContent;
     if (
       (flagsOfUpdates & HostUpdate) === NoFlags &&
       (mayAnimateMoves || needsHostUpdate(fiber.type, prevProps, nextProps))
@@ -1002,12 +1004,11 @@ function updateChangedElement(
     }
     return UpdatedDirectly;
   }
-  if (hasViewTransitions) {
-    // It's not in the list, so this is the only chance to remember these. They're the
-    // same as the previous ones. But if they render again, it has to know that nothing
-    // rendered since, or that would count as an update.
-    fiber.pendingProps = fiber.memoizedProps = nextProps;
-  }
+  // It's not in the list, so this is the only chance to remember these. They're the same as
+  // the previous ones. But if they render again, it has to know that nothing rendered
+  // since. Otherwise, that would count as an update for a view transition, and an array in
+  // there that the app changed would show up.
+  fiber.pendingProps = fiber.memoizedProps = nextProps;
   return Unchanged;
 }
 
@@ -1120,9 +1121,12 @@ function updateFragment(fiber: Fiber, nextChildren: any): DirectUpdateStatus {
     return AlwaysNeedsFiber;
   }
   const status = updateChildren(fiber, nextChildren);
-  return status === Unchanged
-    ? status
-    : pushUpdate(status, fiber, nextChildren, null, null);
+  if (status === Unchanged) {
+    // Like for an element, it has to know that these are the last ones that it showed.
+    fiber.pendingProps = fiber.memoizedProps = nextChildren;
+    return status;
+  }
+  return pushUpdate(status, fiber, nextChildren, null, null);
 }
 
 // The components inside of it read the value while they render here.
@@ -1206,12 +1210,26 @@ function updateBoundary(
   return pushUpdate(status, fiber, nextProps, null, null);
 }
 
+// An app can change an array, or something else that it iterates, after it rendered. So
+// what's in it is compared even if it's the same one.
+function isSameContent(prevChildren: any, nextChildren: any): boolean {
+  if (prevChildren !== nextChildren) {
+    return false;
+  }
+  const children = unwrapTopLevelFragment(nextChildren);
+  return (
+    typeof children !== 'object' ||
+    children === null ||
+    children.$$typeof !== undefined
+  );
+}
+
 function updateChildrenOfProps(
   parent: Fiber,
   prevProps: any,
   nextProps: any,
 ): DirectUpdateStatus {
-  return prevProps.children === nextProps.children
+  return isSameContent(prevProps.children, nextProps.children)
     ? updateInsideChanged(parent)
     : updateChildren(parent, nextProps.children);
 }
@@ -1847,7 +1865,7 @@ export function releaseComparedFibers(): void {
   if (parentsOfFailed.size !== 0) {
     parentsOfFailed.clear();
   }
-  releasePlainNodes();
+  releasePlainContent();
   ownerOfList = childOfOwner = null as any;
   lastParent = null;
 }

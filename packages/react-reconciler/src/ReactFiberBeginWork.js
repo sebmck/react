@@ -156,13 +156,12 @@ import {
   StrictLegacyMode,
 } from './ReactTypeOfMode';
 import {
-  NoPlainNodes,
   PlainNeedsFibers,
   PlainUpdated,
   comparePlainChildren,
-  getPlainNodes,
-  hasPlainChildren,
-  nextPlainNodes,
+  getPlainContent,
+  listPlainChildren,
+  nextPlainContent,
 } from './ReactFiberPlainElements';
 import {
   discardDirectUpdates,
@@ -1787,17 +1786,16 @@ function updateHostComponent(
       workInProgress.child = null;
       return null;
     }
-    if (hasPlainChildren(type, nextChildren)) {
-      if (!getIsHydrating()) {
-        // They're created when it completes.
-        workInProgress.updateQueue = NoPlainNodes;
+    const content = listPlainChildren(type, nextChildren);
+    if (content !== null) {
+      // They're created when it completes.
+      workInProgress.updateQueue = content;
+      if (!getIsHydrating() || hydration.hydratePlainChildren(workInProgress)) {
         return null;
       }
-      if (hydration.hydratePlainChildren(workInProgress)) {
-        return null;
-      }
+      workInProgress.updateQueue = null;
     }
-  } else if (getPlainNodes(current) !== null) {
+  } else if (getPlainContent(current) !== null) {
     const status = comparePlainChildren(
       current,
       nextProps.children,
@@ -1809,7 +1807,7 @@ function updateHostComponent(
     if (status !== PlainNeedsFibers) {
       if (status === PlainUpdated) {
         workInProgress.flags |= HostUpdate;
-        workInProgress.updateQueue = nextPlainNodes;
+        workInProgress.updateQueue = nextPlainContent;
       }
       return null;
     }

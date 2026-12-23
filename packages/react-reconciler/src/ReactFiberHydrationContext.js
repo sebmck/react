@@ -453,17 +453,12 @@ function tryToClaimNextHydratableInstance(fiber: Fiber): void {
 // Takes what's in a new element from the server, without fibers. Returns false if that's not
 // what it would render. With fibers, it finds out what's different.
 function hydratePlainChildren(fiber: Fiber): boolean {
-  const nodes = mountPlainChildren(
-    fiber,
-    fiber.stateNode,
-    getHostContext(),
-    serverNodes,
-  );
-  if (nodes === null) {
+  if (
+    !mountPlainChildren(fiber, fiber.stateNode, getHostContext(), serverNodes)
+  ) {
     return false;
   }
   nextHydratableInstance = null;
-  fiber.updateQueue = nodes;
   return true;
 }
 
