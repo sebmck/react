@@ -1025,6 +1025,66 @@ describe('ReactDOMActivity', () => {
     },
   );
 
+  it('shows the newest state if two updates in a hidden page had the same lane', async () => {
+    const never = new Promise(() => {});
+    let resolve;
+    const data = new Promise(_resolve => (resolve = _resolve));
+    const set = {};
+    const Data = ({number}) =>
+      number === 1 ? React.use(never) : `page ${number}`;
+    function Page() {
+      const [first, setFirst] = React.useState(0);
+      const [second, setSecond] = React.useState(0);
+      const [, setThird] = React.useState(0);
+      Object.assign(set, {setFirst, setSecond, setThird});
+      return (
+        <p>
+          <Data number={first + second} />
+        </p>
+      );
+    }
+    function Waits() {
+      const [waits, setWaits] = React.useState(false);
+      set.setWaits = setWaits;
+      return waits ? React.use(data) : null;
+    }
+    function App() {
+      const [mode, setMode] = React.useState('hidden');
+      const [, setOther] = React.useState(0);
+      Object.assign(set, {setMode, setOther});
+      return (
+        <>
+          <Activity mode={mode}>
+            <Page />
+          </Activity>
+          <Waits />
+        </>
+      );
+    }
+    const updateInTransition = callback =>
+      act(() => React.startTransition(callback));
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    // Showing the page waits for data that never comes, and React keeps what it rendered.
+    await updateInTransition(() => {
+      set.setMode('visible');
+      set.setFirst(1);
+    });
+    // The first update that commits while the page is hidden.
+    await act(() => set.setThird(1));
+    await updateInTransition(() => set.setOther(1));
+    // The second one in that lane. The page doesn't need its data anymore, but this can't commit
+    // yet, and in the meantime React tries to show the page again.
+    await act(() => {
+      set.setWaits(true);
+      set.setSecond(1);
+    });
+    await updateInTransition(() => set.setOther(2));
+    expect(container.innerHTML).toBe('<p style="display: none;">page 0</p>');
+    await act(() => resolve('.'));
+    expect(container.innerHTML).toBe('<p style="">page 2</p>.');
+  });
+
   it('shows the newest state of a page that waited for older data while it was hidden', async () => {
     const never = new Promise(() => {});
     const setters = {};

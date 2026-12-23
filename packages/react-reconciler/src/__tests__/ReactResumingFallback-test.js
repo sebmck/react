@@ -234,6 +234,231 @@ describe('ReactResumingFallback', () => {
     expect(root).toMatchRenderedOutput('dark second second ');
   });
 
+  [
+    'element',
+    'component',
+    'element that changes',
+    'component that changes',
+  ].forEach(around => {
+    it(`finishes an update of an action inside of an ${around} behind a fallback`, async () => {
+      let finishAction;
+      let startAction;
+      function Counter() {
+        const [state, setState] = React.useState('none');
+        startAction = () =>
+          React.startTransition(async () => {
+            setState('done');
+            await new Promise(resolve => (finishAction = resolve));
+          });
+        return state;
+      }
+      const counter = <Counter />;
+      const Data = ({data}) => (data === null ? null : React.use(data));
+      const Section = ({children}) => <section>{children}</section>;
+      const App = ({data, version}) => {
+        const props = around.includes('changes') ? {title: version} : null;
+        return (
+          <React.Suspense fallback="loading">
+            <p>
+              {around.includes('element') ? (
+                <section {...props}>{counter}</section>
+              ) : (
+                <Section {...props}>{counter}</Section>
+              )}
+              <Data data={data} />
+            </p>
+          </React.Suspense>
+        );
+      };
+      const previousEnvironment = global.IS_REACT_ACT_ENVIRONMENT;
+      global.IS_REACT_ACT_ENVIRONMENT = false;
+      try {
+        const root = ReactNoop.createRoot();
+        const flush = async () => {
+          for (let i = 0; i < 4; i++) {
+            await null;
+            await null;
+            Scheduler.unstable_flushAllWithoutAsserting();
+          }
+        };
+        let resolve;
+        const data = new Promise(_resolve => (resolve = _resolve));
+        root.render(<App data={null} version="1" />);
+        await flush();
+        root.render(<App data={data} version="2" />);
+        await flush();
+        startAction();
+        await flush();
+        resolve('data');
+        await flush();
+        finishAction();
+        await flush();
+        jest.advanceTimersByTime(1000);
+        await flush();
+        jest.advanceTimersByTime(1000);
+        await flush();
+        expect(root.getChildrenAsJSX().props.children[0].props.children).toBe(
+          'done',
+        );
+      } finally {
+        global.IS_REACT_ACT_ENVIRONMENT = previousEnvironment;
+      }
+    });
+  });
+
+  it('shows an update of a page that was finished before its action was done', async () => {
+    let finishAction;
+    let startAction;
+    let setOther;
+    function Counter() {
+      const [state, setState] = React.useState('none');
+      startAction = () =>
+        React.startTransition(async () => {
+          setState('done');
+          await new Promise(resolve => (finishAction = resolve));
+        });
+      Scheduler.log('Counter ' + state);
+      return state;
+    }
+    function Slow({name}) {
+      Scheduler.log(name);
+      return null;
+    }
+    function Other() {
+      const [count, setCount] = React.useState(0);
+      setOther = setCount;
+      return <i>{count}</i>;
+    }
+    const counter = <Counter />;
+    // It renders with pauses. A transition would wait until the action is done.
+    const App = ({mode: nextMode}) => {
+      const mode = React.useDeferredValue(nextMode);
+      return (
+        <>
+          <React.Activity mode={mode}>
+            <p title={mode}>{counter}</p>
+          </React.Activity>
+          <Slow name={'first ' + mode} />
+          <Slow name={'second ' + mode} />
+          <Other />
+        </>
+      );
+    };
+    const previousEnvironment = global.IS_REACT_ACT_ENVIRONMENT;
+    global.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      const root = ReactNoop.createRoot();
+      const flush = async () => {
+        for (let i = 0; i < 4; i++) {
+          await null;
+          await null;
+          Scheduler.unstable_flushAllWithoutAsserting();
+        }
+        Scheduler.unstable_clearLog();
+      };
+      root.render(<App mode="visible" />);
+      await flush();
+      root.render(<App mode="hidden" />);
+      await flush();
+      startAction();
+      await flush();
+      Scheduler.unstable_clearLog();
+
+      root.render(<App mode="visible" />);
+      // The page is finished, and left out the counter. Then something interrupts.
+      await waitFor(['first hidden', 'second hidden', 'first visible']);
+      ReactNoop.flushSync(() => setOther(1));
+      finishAction();
+      await null;
+      await null;
+      let commits = 0;
+      while (Scheduler.unstable_hasPendingWork() && commits < 20) {
+        Scheduler.unstable_flushUntilNextPaint();
+        await null;
+        await null;
+        const page = root.getChildrenAsJSX().props.children[0];
+        if (!page.props.hidden) {
+          commits++;
+          if (page.props.children === 'done') {
+            break;
+          }
+        }
+      }
+      Scheduler.unstable_clearLog();
+      expect(root).toMatchRenderedOutput(
+        <>
+          <p>done</p>
+          <i>1</i>
+        </>,
+      );
+      // It may show the old state first, but only in one commit.
+      expect(commits).toBeLessThanOrEqual(2);
+    } finally {
+      global.IS_REACT_ACT_ENVIRONMENT = previousEnvironment;
+    }
+  });
+
+  it('finishes an action that started while its component was behind a fallback', async () => {
+    let finishAction;
+    let startAction;
+    function Action() {
+      const [state, run, isPending] = React.useActionState(async (_, next) => {
+        await new Promise(resolve => (finishAction = resolve));
+        return next;
+      }, 'none');
+      startAction = () => React.startTransition(() => run('done'));
+      return isPending ? 'pending' : state;
+    }
+    const Data = ({data}) => (data === null ? null : React.use(data));
+    const App = ({data}) => (
+      <React.Suspense fallback="loading">
+        <p>
+          <Action />
+          <Data data={data} />
+        </p>
+      </React.Suspense>
+    );
+    // Without `act`, because that doesn't wait before it shows content after a fallback.
+    const previousEnvironment = global.IS_REACT_ACT_ENVIRONMENT;
+    global.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      const root = ReactNoop.createRoot();
+      const flush = async () => {
+        for (let i = 0; i < 4; i++) {
+          await null;
+          await null;
+          Scheduler.unstable_flushAllWithoutAsserting();
+        }
+      };
+      let resolve;
+      const data = new Promise(_resolve => (resolve = _resolve));
+      root.render(<App data={null} />);
+      await flush();
+      root.render(<App data={data} />);
+      await flush();
+      expect(root).toMatchRenderedOutput(
+        <>
+          <p hidden={true}>none</p>
+          loading
+        </>,
+      );
+      startAction();
+      await flush();
+      // The content is ready, but it's too early to show it. Then the action is done.
+      resolve('data');
+      await flush();
+      finishAction();
+      await flush();
+      jest.advanceTimersByTime(1000);
+      await flush();
+      jest.advanceTimersByTime(1000);
+      await flush();
+      expect(root).toMatchRenderedOutput(<p>donedata</p>);
+    } finally {
+      global.IS_REACT_ACT_ENVIRONMENT = previousEnvironment;
+    }
+  });
+
   // @gate enableSuspenseThrottleConfig
   it('updates a hidden Activity right away if a retry in it had to wait', async () => {
     const never = new Promise(() => {});

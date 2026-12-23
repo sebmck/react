@@ -199,6 +199,9 @@ export type PausedRender = {
   // Components that were mounting when something above them changed. They're called again,
   // but with the hooks that they have, like if they had mounted already.
   mountsWithHooks: WeakSet<Fiber>,
+  // The lanes that each hidden tree rendered with, by its permanent fiber. It adds its own to
+  // those of the root.
+  lanesOfHiddenTrees: Map<Fiber, Lanes>,
   // What the React Compiler had memoized in components that have to begin again.
   memoCaches: WeakMap<Fiber, Array<Array<any>>>,
   // Whether the root handled an error, or something changed that isn't tracked.
@@ -399,6 +402,7 @@ export function getAttemptToKeep(): PausedRender {
       earlyRenders: null,
       behindFallback: null,
       added: null,
+      lanesOfHiddenTrees: new Map(),
       mustStartOver: false,
     } as any;
     if (enableSuspenseThrottleConfig) {
@@ -519,26 +523,6 @@ function didChange(previous: Fiber, finished: Fiber): boolean {
   );
 }
 
-// A commit doesn't render what's hidden, but from then on its updates belong to it. So a paused
-// render that shows it has to have them too.
-function markUpdatesOfHiddenTree(
-  root: FiberRoot,
-  parent: Fiber,
-  lanes: Lanes,
-  change: number,
-): void {
-  let child = parent.child;
-  while (child !== null) {
-    if (includesSomeLane(child.lanes, lanes)) {
-      markChanged(root, child, change);
-    }
-    if (includesSomeLane(child.childLanes, lanes)) {
-      markUpdatesOfHiddenTree(root, child, lanes, change);
-    }
-    child = child.sibling;
-  }
-}
-
 // Called when a tree is about to commit.
 /** @noinline */
 export function trackChangesOfCommit(
@@ -547,6 +531,12 @@ export function trackChangesOfCommit(
   finishedLanes: Lanes,
   pausedRenders: Array<PausedRender>,
 ): void {
+  pausedRenders.forEach(({lanesOfHiddenTrees}) =>
+    lanesOfHiddenTrees.forEach((lanes, tree) =>
+      // Whatever comes in these lanes from now on is new.
+      lanesOfHiddenTrees.set(tree, removeLanes(lanes, finishedLanes)),
+    ),
+  );
   const change = (changeOfInstances = ++lastChange);
   const nodes = [finishedWork];
   while (nodes.length > 0) {
@@ -555,13 +545,6 @@ export function trackChangesOfCommit(
     if (permanent === null) {
       // It was mounted, and so was everything below it.
       continue;
-    }
-    if (
-      finished.tag === OffscreenComponent &&
-      finished.memoizedState !== null &&
-      includesSomeLane(permanent.childLanes, finishedLanes)
-    ) {
-      markUpdatesOfHiddenTree(root, permanent, finishedLanes, change);
     }
     if (didChange(permanent, finished)) {
       if (finished.tag === HostRoot) {
@@ -908,21 +891,44 @@ export function discardPausedRenders(root: FiberRoot): void {
 
 // Called when a paused render continues with other lanes. What it finished is the
 // same with those, unless a node has an update that's only in one of them.
-function markDifferentUpdates(root: FiberRoot, lanes: Lanes): void {
+function markDifferentUpdates(
+  root: FiberRoot,
+  tree: Fiber,
+  lanes: Lanes,
+): void {
   const change = ++lastChange;
-  const nodes = [root.current];
+  const nodes = [tree];
   while (nodes.length > 0) {
     const node: Fiber = nodes.pop() as any;
     if (includesSomeLane(node.lanes, lanes)) {
       markChanged(root, node, change);
     }
-    if (includesSomeLane(node.childLanes, lanes)) {
+    // A hidden tree doesn't say which lanes it has.
+    if (node === tree || includesSomeLane(node.childLanes, lanes)) {
       let child = node.child;
       while (child !== null) {
         nodes.push(child);
         child = child.sibling;
       }
     }
+  }
+}
+
+// What a render leaves out has none of its lanes, and what has one is done with it. That's only
+// right if a tree has the same lanes until the end, also over a pause. The lanes of a hidden tree
+// can change then, for example because an action is done. As for those of the root, what has an
+// update in a lane that's different begins again.
+export function markLanesOfHiddenTree(offscreen: Fiber, lanes: Lanes): void {
+  const root = currentRoot;
+  if (root === null) {
+    return;
+  }
+  const {lanesOfHiddenTrees} = getAttemptToKeep();
+  const permanent = getPermanentFiber(offscreen);
+  const prevLanes = lanesOfHiddenTrees.get(permanent);
+  lanesOfHiddenTrees.set(permanent, lanes);
+  if (prevLanes !== undefined && prevLanes !== lanes) {
+    markDifferentUpdates(root, permanent, prevLanes ^ lanes);
   }
 }
 
@@ -1094,7 +1100,11 @@ function resumePausedRender(
     resumed.added = null;
     markOutdatedReads(root, resumed);
     if (resumed.entangledLanes !== entangledLanes) {
-      markDifferentUpdates(root, resumed.entangledLanes ^ entangledLanes);
+      markDifferentUpdates(
+        root,
+        root.current,
+        resumed.entangledLanes ^ entangledLanes,
+      );
       resumed.skippedLanes = removeLanes(resumed.skippedLanes, entangledLanes);
     }
   } else if (root.pausedRenders === null) {

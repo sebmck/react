@@ -18,6 +18,7 @@ import {
   setEntangledRenderLanes,
 } from './ReactFiberWorkLoop';
 import {NoLanes, mergeLanes} from './ReactFiberLane';
+import {markLanesOfHiddenTree} from './ReactFiberPausedRender';
 
 // TODO: Remove `renderLanes` context in favor of hidden context
 type HiddenContext = {
@@ -65,9 +66,9 @@ export function pushHiddenContext(fiber: Fiber, context: HiddenContext): void {
   // lanes that would have rendered if the hidden subtree hadn't been deferred.
   // That is, in order to reveal content from hidden -> visible, we must commit
   // all the updates that we skipped when we originally hid the tree.
-  setEntangledRenderLanes(
-    mergeLanes(prevEntangledRenderLanes, context.baseLanes),
-  );
+  const lanes = mergeLanes(prevEntangledRenderLanes, context.baseLanes);
+  setEntangledRenderLanes(lanes);
+  markLanesOfHiddenTree(fiber, lanes);
 }
 
 export function reuseHiddenContextOnStack(fiber: Fiber): void {
