@@ -116,8 +116,8 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
       addPendingUpdate(queue, update);
     }
     if (lane !== NoLane) {
+      const source = getPermanentFiber(fiber);
       if (previousParent !== null && lane === previousLane) {
-        const source = getPermanentFiber(fiber);
         // Consecutive visible siblings share the whole path, even in a
         // small batch that doesn't mark parents. Record each child.
         if (source.return === previousParent) {
@@ -136,13 +136,14 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
       }
       if (++updatesWithLane <= MAX_UPDATES_WITHOUT_MARKS) {
         previousParent =
-          markUpdateLaneFromFiberToRoot(fiber, update, lane, null) === root
-            ? getPermanentFiber(fiber).return
+          markUpdateLaneFromFiberToRoot(source, update, lane, null) === root &&
+          next !== null
+            ? source.return
             : null;
         continue;
       }
       previousParent = null;
-      markUpdateLaneFromFiberToRoot(fiber, update, lane, waitingUpdate.root);
+      markUpdateLaneFromFiberToRoot(source, update, lane, waitingUpdate.root);
       const updatesWithMarks = updatesWithLane - MAX_UPDATES_WITHOUT_MARKS;
       if (updatesWithMarks === 1) {
         parentsOfFirst = markedParents.length;
@@ -226,9 +227,9 @@ export function unsafe_markUpdateLaneFromFiberToRoot(
   // that, at the time of this writing, there's an internal product test that
   // happens to rely on this.
   const root = getRootForUpdatedFiber(sourceFiber, null);
-  markUpdateLaneFromFiberToRoot(sourceFiber, null, lane, null);
-  // This render may still clear those lanes when it commits.
   const fiber = getPermanentFiber(sourceFiber);
+  markUpdateLaneFromFiberToRoot(fiber, null, lane, null);
+  // This render may still clear those lanes when it commits.
   addWaitingUpdate({fiber, queue, update: null, lane, root, next: null});
   return root;
 }
@@ -270,12 +271,11 @@ function isInHiddenTree(fiber: Fiber): boolean {
 
 // With the root that the update is for, this stops at a parent that was marked already.
 function markUpdateLaneFromFiberToRoot(
-  updatedFiber: Fiber,
+  sourceFiber: Fiber,
   update: StateUpdate<any, any> | null,
   lane: Lane,
   rootOfMarkedParents: FiberRoot | null,
 ): FiberRoot | null {
-  const sourceFiber = getPermanentFiber(updatedFiber);
   // Update the source fiber's lanes
   addLanesToNode(sourceFiber, lane);
   // Walk the parent path to the root and update the child lanes.
