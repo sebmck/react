@@ -81,7 +81,10 @@ export function track(
     // $FlowFixMe[missing-local-annot]
     // $FlowFixMe[missing-this-annot]
     set: function (value) {
-      const event: any = window.event;
+      // Asking for the event is slow, and a commit can write many fields.
+      const event: any =
+        // eslint-disable-next-line react-internal/safe-string-coercion
+        '' + (get.call(this) as any) !== knownValue ? window.event : null;
       if (
         event &&
         !event._reactHandled &&
@@ -264,22 +267,27 @@ export function updateDefaultValue(
   node: ElementWithValueTracker,
   // Null removes it.
   value: any,
+  // Whether the value is written already, so that this doesn't change it. There can be many
+  // of these in a commit, and reading the value from each is slow.
+  isWritten: boolean,
 ): void {
   const defaultValue =
     value === null ? null : toString(getToStringValue(value));
   if (node.defaultValue === defaultValue) {
     return;
   }
-  const lastValue = getTrackedValue(node);
+  const tracker = isWritten ? null : node._valueTracker;
+  const lastValue = tracker ? getTrackedValue(node) : '';
   if (defaultValue === null) {
     node.removeAttribute('value');
   } else {
     node.defaultValue = defaultValue;
   }
-  const newValue = getTrackedValue(node);
-  const tracker = node._valueTracker;
-  if (tracker && newValue !== lastValue) {
-    tracker.setValue(newValue);
+  if (tracker) {
+    const newValue = getTrackedValue(node);
+    if (newValue !== lastValue) {
+      tracker.setValue(newValue);
+    }
   }
 }
 
