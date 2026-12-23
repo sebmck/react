@@ -201,6 +201,48 @@ describe('ReactDOMOnlyUpdate', () => {
     expectNoCommitOfRoot();
   });
 
+  it('does not let a newer transition overtake an older one', async () => {
+    const Scheduler = require('scheduler');
+    const {assertLog, waitForAll} = require('internal-test-utils');
+    const {flushSync} = require('react-dom');
+    let setChild;
+    const Child = React.memo(() => {
+      const [value, setValue] = React.useState(0);
+      setChild = setValue;
+      Scheduler.log('child ' + value);
+      return value;
+    });
+    await mount(
+      <Updated
+        render={state => {
+          Scheduler.log('parent ' + state);
+          return (
+            <p title={state}>
+              <Child />
+            </p>
+          );
+        }}
+      />,
+    );
+    assertLog(['parent 0', 'child 0']);
+    // Transitions take the next lane each time, and then begin with the first one again. So
+    // the newer one can have the lower lane. There's an even number of them, and each round
+    // takes two. So this one makes sure that a round has the last and the first.
+    await act(() => React.startTransition(() => setState(0.5)));
+    assertLog(['parent 0.5']);
+    for (let i = 1; i <= 20; i++) {
+      React.startTransition(() => setState(i));
+      await null;
+      await null;
+      // After this, the update of the parent isn't in the queue of new ones anymore.
+      flushSync(() => setChild(-i));
+      assertLog(['child ' + -i]);
+      React.startTransition(() => setChild(i));
+      await waitForAll(['parent ' + i, 'child ' + i]);
+      expect(getHTML()).toBe(`<p title="${i}">${i}</p>`);
+    }
+  });
+
   it('does not commit the root for a transition that shows that it is pending', async () => {
     let update;
     function Pending() {
