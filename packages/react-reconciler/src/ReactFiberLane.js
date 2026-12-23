@@ -798,13 +798,24 @@ function claimNextTransitionDeferredLane(): Lane {
   return lane;
 }
 
-export function claimNextRetryLane(): Lane {
+export function claimNextRetryLane(pendingLanes: Lanes): Lane {
+  if ((pendingLanes & RetryLanes) !== RetryLanes) {
+    // In a lane that's already waiting, React couldn't tell that this boundary waits too.
+    // Then it wouldn't prerender what comes after the part that suspended.
+    while ((nextRetryLane & pendingLanes) !== NoLanes) {
+      moveToNextRetryLane();
+    }
+  }
   const lane = nextRetryLane;
+  moveToNextRetryLane();
+  return lane;
+}
+
+function moveToNextRetryLane(): void {
   nextRetryLane <<= 1;
   if ((nextRetryLane & RetryLanes) === NoLanes) {
     nextRetryLane = RetryLane1;
   }
-  return lane;
 }
 
 export function getHighestPriorityLane(lanes: Lanes): Lane {

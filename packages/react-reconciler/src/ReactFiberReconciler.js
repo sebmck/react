@@ -89,6 +89,7 @@ import {
   getHighestPriorityPendingLanes,
   higherPriorityLane,
   getBumpedLaneForHydrationByLane,
+  NoLanes,
   claimNextRetryLane,
 } from './ReactFiberLane';
 import {
@@ -795,7 +796,7 @@ if (__DEV__) {
   };
 
   scheduleRetry = (fiber: Fiber) => {
-    const lane = claimNextRetryLane();
+    const lane = claimNextRetryLane(NoLanes);
     const root = enqueueConcurrentRenderForLane(fiber, lane);
     if (root !== null) {
       scheduleUpdateOnFiber(root, fiber, lane);

@@ -3654,6 +3654,13 @@ function throwAndUnwindWorkLoop(
   }
 }
 
+// Of the root that renders now.
+export function getPendingLanes(): Lanes {
+  return workInProgressRoot === null
+    ? NoLanes
+    : workInProgressRoot.pendingLanes;
+}
+
 export function markSpawnedRetryLane(lane: Lane): void {
   // Keep track of the retry lanes that were spawned by a fallback during the
   // current render and were not later pinged. This will represent the lanes
@@ -5519,7 +5526,7 @@ function retryTimedOutBoundary(boundaryFiber: Fiber, retryLane: Lane) {
   if (retryLane === NoLane) {
     // TODO: Assign this to `suspenseState.retryLane`? to avoid
     // unnecessary entanglement?
-    retryLane = claimNextRetryLane();
+    retryLane = claimNextRetryLane(NoLanes);
   }
   // TODO: Special case idle priority?
   const root = enqueueConcurrentRenderForLane(boundaryFiber, retryLane);
