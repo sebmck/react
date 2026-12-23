@@ -889,6 +889,8 @@ Didn't work out:
 
 | Idea | Why not |
 | --- | --- |
+| Joining functions in the build so that a page opens faster from the browser's cache | The realistic app still takes 2% more instructions than with React today, 5% without it, and a small page stays at 7% more. Joining everything costs 6 KB |
+| Finding only the element under the mouse for the first event in a list, and remembering nothing | Moving over rows afterwards took 10 to 38% more instructions. The first `mouseover` takes as long as in React today anyway |
 | Telling people to render the first time with `flushSync`, so that a page opens faster | A small app opened about 15% faster than with React today in two of three visits. In a realistic one it made no clear difference: 2 to 7% less time, and two copies of the same React were 4 to 5% apart |
 | Setting the props of new elements without going through all rules, [bb355c3](https://github.com/sebmck/react/commit/bb355c3e89) | 9% fewer instructions before the browser optimizes, but only 0 to 2% after, for 0.12 KB. What's left is the browser's own work for each attribute. Opening a page takes 1 to 2.5% fewer, so we may still use it for that |
 | Arrow functions in the bundle | 0.37 KB less with gzip, but Chrome's engine takes 21% longer to parse React, and Safari's 12% |
