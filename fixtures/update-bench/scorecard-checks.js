@@ -28,6 +28,11 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
+const {splitMistakes} = require('./src/planted-mistakes');
+
+// The queue stops a command after 20 minutes, also if the server is busy.
+const MISTAKE_JOBS = 16;
+
 const FILES = {
   esm: 'the ES module, which bundlers use for production',
   'esm-minified': 'the ES module, minified',
@@ -160,16 +165,6 @@ const countRestoredFields = browser => {
   const ways =
     Object.keys(navigations).length * (browser === 'chromium' ? 2 : 1);
   return pages.length * ways;
-};
-
-const countMistakes = () => {
-  const folder = path.join(__dirname, 'searches/mistakes');
-  return fs
-    .readdirSync(folder)
-    .reduce(
-      (sum, name) => sum + fs.readdirSync(path.join(folder, name)).length,
-      0
-    );
 };
 
 // Each search says how many apps it has.
@@ -524,17 +519,16 @@ const CHECKS = [
     against: null,
     unit: 'bugs',
     blind: 'Kinds of bugs that nobody thought of',
-    getJobs: () => [
-      {
+    getJobs: () =>
+      splitMistakes(MISTAKE_JOBS).map(mistakes => ({
         script: 'search.js',
-        args: ['--mistakes'],
-        env: {JOBS: 16},
-        cores: 16,
-        expected: countMistakes(),
-      },
-    ],
+        args: ['--mistakes', ...mistakes],
+        env: {JOBS: 4},
+        cores: 4,
+        expected: mistakes.length,
+      })),
     read: readRows(
-      /^[\w-]+: (?:(?:didn't find|found) .*|.* doesn't apply or build anymore|has no mistake to find)$/gm,
+      /^[\w-]+: (?:(?:didn't find|found|can't say if it finds) .*|.* doesn't apply or build anymore|has no mistake to find)$/gm,
       line => /: found /.test(line)
     ),
   },

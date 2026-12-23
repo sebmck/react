@@ -6,7 +6,8 @@
 // what's right by themselves.
 //
 //   node search.js <build a> <build b> [searches]   About a minute for all of them.
-//   node search.js --mistakes [searches]            Checks the searches, see below.
+//   node search.js --mistakes [searches]            Checks the searches, see below. Or only
+//                                                  one mistake: portals/container-of-the-root
 //   node search.js --today <React today> <build> [searches]   See below.
 //
 //   SEED=812         Only this app, or the first of COUNT.
@@ -67,6 +68,7 @@ const {
 } = require('./src/compare-with-today');
 const {checkChannels} = require('./builds');
 const {checkLoadedFiles} = require('./src/loaded-files');
+const {getMistakes, getSearchNames} = require('./src/planted-mistakes');
 const knownDifferences = require('./searches/known-differences.json');
 
 const FOLDER = path.join(__dirname, 'searches');
@@ -84,10 +86,7 @@ const getOptions = seed => ({
   hasWrapper: seed % 2 === 1,
 });
 
-const allNames = fs
-  .readdirSync(FOLDER)
-  .filter(file => file.endsWith('.js') && file !== 'page.js')
-  .map(file => path.basename(file, '.js'));
+const allNames = getSearchNames();
 
 function loadVersions(folders) {
   return Promise.all(
@@ -153,7 +152,7 @@ async function runPart({name, folders, seeds, isForToday, isShrinking}) {
   if (seeds.length > 20 && checkCount === 0) {
     results.push({
       seed: seeds[0],
-      version: 'b',
+      version: 'a',
       wrong: [{step: 0, message: "React's tree was never checked"}],
     });
   }
@@ -400,14 +399,8 @@ function build(folder, patch) {
   );
 }
 
-function getMistakes(name) {
-  const folder = path.join(MISTAKES, name);
-  return fs.existsSync(folder)
-    ? fs.readdirSync(folder).map(file => path.basename(file, '.patch'))
-    : [];
-}
-
-async function checkMistakes(names) {
+// Each is the name of a search, or of one of its mistakes, like `portals/container-of-the-root`.
+async function checkMistakes(items) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'mistakes-'));
   try {
     const right = path.join(folder, 'right');
@@ -415,8 +408,11 @@ async function checkMistakes(names) {
     // Some mistakes only break pages that come from a server.
     process.env.SERVER = right;
     let hasFailed = false;
-    for (const name of names) {
-      const mistakes = getMistakes(name);
+    for (const item of items) {
+      const [name, only] = item.split('/');
+      const mistakes = getMistakes(name).filter(
+        mistake => only === undefined || mistake === only
+      );
       if (mistakes.length === 0) {
         hasFailed = true;
         console.log(`${name} has no mistake to find`);
@@ -433,10 +429,24 @@ async function checkMistakes(names) {
         const count = getDefaultCount(name);
         const [search] = runSearches([name], [right, wrong], () => count);
         const results = await search;
-        // What's wrong without the mistake too doesn't count.
-        const found = new Set(
-          results.filter(({version}) => version !== 'a').map(({seed}) => seed)
-        ).size;
+        // An app that's wrong anyway says nothing about the mistake. For example, all of them
+        // are if there's no HTML from a server.
+        const wrongAnyway = new Set(
+          results.filter(({version}) => version === 'a').map(({seed}) => seed)
+        );
+        if (wrongAnyway.size > 0) {
+          hasFailed = true;
+          console.log(
+            `${name}: can't say if it finds ${mistake} (${wrongAnyway.size} of ` +
+              `${count} apps are wrong without it too)`
+          );
+          printWrong(
+            results.filter(({version}) => version === 'a'),
+            1
+          );
+          continue;
+        }
+        const found = new Set(results.map(({seed}) => seed)).size;
         hasFailed ||= found === 0;
         console.log(
           `${name}: ${found === 0 ? "didn't find" : 'found'} ${mistake} ` +
@@ -480,7 +490,9 @@ if (process.argv[2] === '--part') {
 } else {
   const args = process.argv.slice(2);
   if (args[0] === '--mistakes') {
-    checkMistakes(getNames(args.slice(1)));
+    const items = args.slice(1);
+    const names = getNames(items.map(item => item.split('/')[0]));
+    checkMistakes(items.length > 0 ? items : names);
   } else if (args.filter(arg => arg !== '--today').length < 2) {
     console.error(
       'Usage: yarn search [--today] <build a> <build b> [searches]'
