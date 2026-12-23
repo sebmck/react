@@ -1326,4 +1326,47 @@ describe('ReactLazyContextPropagation', () => {
     await act(() => React.startTransition(() => render(3)));
     assertLog(['Outer 3']);
   });
+
+  // https://github.com/react/react/issues/38696
+  it('does not look for changed providers again for each component that bails out', async () => {
+    const DEPTH = 20;
+    const originalIs = Object.is;
+    let comparisons = 0;
+    // React keeps the function that it finds when it loads.
+    Object.is = (a, b) => {
+      if (a !== null && typeof a === 'object' && a.isValueOfProvider) {
+        comparisons++;
+      }
+      return originalIs(a, b);
+    };
+    try {
+      jest.resetModules();
+      React = require('react');
+      ReactNoop = require('react-noop-renderer');
+      act = require('internal-test-utils').act;
+      const Context = React.createContext(null);
+      const Leaf = React.memo(() => null);
+      const Level = ({depth}) =>
+        depth === 0 ? null : (
+          <>
+            <Leaf />
+            <Leaf />
+            <Level depth={depth - 1} />
+          </>
+        );
+      const App = () => (
+        <Context.Provider value={{isValueOfProvider: true}}>
+          <Level depth={DEPTH} />
+        </Context.Provider>
+      );
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<App />));
+      comparisons = 0;
+      await act(() => root.render(<App />));
+      expect(comparisons).toBeGreaterThan(0);
+      expect(comparisons).toBeLessThan(DEPTH);
+    } finally {
+      Object.is = originalIs;
+    }
+  });
 });
