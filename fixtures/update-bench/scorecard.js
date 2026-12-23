@@ -504,6 +504,9 @@ function describe(result) {
           : result.last.isComplete
             ? `, ${format(countNewFailures(result))} of them new since the last release`
             : `, at most ${format(countNewFailures(result))} of them new, because the last release didn’t finish`) +
+        (open === result.failed
+          ? ''
+          : `, and ${format(result.failed - open)} are different for a known reason`) +
         (result.isComplete ? '' : ', and it didn’t finish')
       : !result.isComplete
         ? `Not finished: ${format(result.cases)} of ${format(result.expected)}`

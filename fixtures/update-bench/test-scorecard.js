@@ -90,6 +90,21 @@ check(
   ),
   'failed'
 );
+{
+  // Both numbers have to be there, or else the table and the result don't seem to match.
+  const body = DIFFERENCE + DIFFERENCE.replace('Seed 7', 'Seed 8');
+  const {text} = createTable(
+    [findCheck('apps-today')],
+    new Map([
+      ['apps-today', [getResult('apps-today', getApps(48, 2, body), 1, FIFTY)]],
+    ])
+  );
+  assert(
+    text.includes('1 of 50 failed, and 1 are different for a known reason'),
+    text
+  );
+  console.log('ok   an open difference and a known one');
+}
 check(
   'another app is different too, but it was not printed',
   getResult('apps-today', getApps(48, 2, DIFFERENCE), 1, FIFTY),
