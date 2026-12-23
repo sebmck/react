@@ -7,7 +7,7 @@
  * @flow
  */
 
-import type {PlainNodes} from './ReactFiberPlainElements';
+import type {PlainContent} from './ReactFiberPlainElements';
 import type {
   Instance,
   TextInstance,
@@ -128,7 +128,7 @@ import {
 } from './ReactFiberPermanentFiber';
 import {captureCommitPhaseError} from './ReactFiberWorkLoop';
 import {checkMovedText, trackHostMutation} from './ReactFiberMutationTracking';
-import {commitPlainChildren, getPlainNodes} from './ReactFiberPlainElements';
+import {commitPlainChildren, getPlainContent} from './ReactFiberPlainElements';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
 import {
@@ -209,19 +209,13 @@ export function commitHostUpdate(
   finishedWork: Fiber,
   newProps: any,
   oldProps: any,
-  // The nodes of what has no fibers, before and after.
-  prevNodes: PlainNodes | null,
-  nextNodes: PlainNodes | null,
+  // What has no fibers in it, before and after.
+  prevContent: PlainContent | null,
+  nextContent: PlainContent | null,
 ): void {
   const {type, stateNode: instance} = finishedWork;
   try {
-    commitPlainChildren(
-      finishedWork,
-      oldProps.children,
-      newProps.children,
-      prevNodes,
-      nextNodes,
-    );
+    commitPlainChildren(finishedWork, prevContent, nextContent);
     if (!needsHostUpdate(type, oldProps, newProps)) {
       // Only something inside of it changed.
       setInstanceProps(instance, newProps);
@@ -265,7 +259,7 @@ function commitDirectUpdate(
   nextRef: any,
   isHidden: boolean,
   permanentParent: Fiber | null,
-  plainNodes: PlainNodes | null,
+  plainContent: PlainContent | null,
 ): void {
   const addedFlags =
     work !== null || nextRef !== undefined
@@ -284,11 +278,11 @@ function commitDirectUpdate(
       leaf,
       nextProps,
       leaf.memoizedProps,
-      getPlainNodes(leaf),
-      plainNodes,
+      getPlainContent(leaf),
+      plainContent,
     );
-    if (plainNodes !== null) {
-      leaf.updateQueue = plainNodes;
+    if (plainContent !== null) {
+      leaf.updateQueue = plainContent;
     }
   } else if (work !== null) {
     if (leaf.tag === ClassComponent && nextRef !== undefined && !isHidden) {
@@ -436,7 +430,7 @@ export function commitDirectUpdates(
           update.ref,
           isHidden,
           permanentParent,
-          update.plainNodes,
+          update.plainContent,
         );
     }
     update = update.next;

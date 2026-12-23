@@ -62,7 +62,7 @@ import {
   ViewTransitionComponent,
   ActivityComponent,
 } from './ReactWorkTags';
-import {getPlainNodes, mountPlainChildren} from './ReactFiberPlainElements';
+import {getPlainContent, mountPlainChildren} from './ReactFiberPlainElements';
 import {Added, Removed, forEachDirectUpdate} from './ReactFiberDirectUpdates';
 import {continueWithRows} from './ReactFiberPausedRender';
 import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
@@ -1832,8 +1832,8 @@ function completeWork(
           // TODO: For persistent renderers, we should pass children as part
           // of the initial instance creation
           markCloned(workInProgress);
-          if (getPlainNodes(workInProgress) !== null) {
-            workInProgress.updateQueue = mountPlainChildren(
+          if (getPlainContent(workInProgress) !== null) {
+            mountPlainChildren(
               workInProgress,
               instance,
               getChildHostContext(currentHostContext, type),

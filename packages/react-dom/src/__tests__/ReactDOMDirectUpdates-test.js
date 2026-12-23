@@ -1713,7 +1713,7 @@ describe('ReactDOMDirectUpdates', () => {
       const counted = jsx('i', {
         get title() {
           reads++;
-          return 'same';
+          return text + isOpen;
         },
       });
       return (

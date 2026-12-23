@@ -240,7 +240,7 @@ import {
   getFirstUpdate,
   flagsOfOnlyUpdates,
 } from './ReactFiberDirectUpdates';
-import {getPlainNodes} from './ReactFiberPlainElements';
+import {getPlainContent} from './ReactFiberPlainElements';
 import {
   forgetPreviousSiblings,
   getFlagsOfTree,
@@ -2228,8 +2228,8 @@ function commitMutationEffectsOnFiber(
               finishedWork,
               newProps,
               oldProps,
-              current !== null ? getPlainNodes(current) : null,
-              getPlainNodes(finishedWork),
+              current !== null ? getPlainContent(current) : null,
+              getPlainContent(finishedWork),
             );
           }
         }
