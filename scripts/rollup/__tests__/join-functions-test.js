@@ -161,12 +161,12 @@ function read(rest) {
   it('forgets what a function wanted to return if finally throws', () => {
     expectSameResult(`
 function main(a, b) {
-  return [
-    getValue(a) === undefined,
-    getValue(b) === undefined,
-    leaveLoop(a) === undefined,
-    restore(a) === undefined,
-  ].join();
+  // Not in an array, because nothing is joined there.
+  const first = getValue(a);
+  const second = getValue(b);
+  const third = leaveLoop(a);
+  const fourth = restore(a);
+  return [first, second, third, fourth].map(String).join();
 }
 function getValue(value) {
   try {
