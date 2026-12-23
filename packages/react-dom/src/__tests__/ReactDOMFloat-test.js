@@ -9690,6 +9690,166 @@ background-color: green;
       );
     });
 
+    it('does not take a tag that another boundary from the server needs', async () => {
+      let isOnServer = true;
+      let resolveCode;
+      const code = new Promise(resolve => (resolveCode = resolve));
+      function Late() {
+        if (!isOnServer) {
+          React.use(code);
+        }
+        return 'late';
+      }
+      const description = <meta name="description" content="a description" />;
+      // Always the same element, so that an update doesn't change it before it hydrates.
+      const first = (
+        <Suspense fallback="loading">
+          <Late />
+          {description}
+        </Suspense>
+      );
+      function App({hasFirst = true, hasSecond = false}) {
+        return (
+          <html>
+            <head />
+            <body>
+              {hasFirst && first}
+              {hasSecond && <p>second{description}</p>}
+            </body>
+          </html>
+        );
+      }
+      const countTags = () => document.querySelectorAll('meta').length;
+      await act(() => {
+        renderToPipeableStream(<App />).pipe(writable);
+      });
+      expect(countTags()).toBe(1);
+      isOnServer = false;
+      const root = ReactDOMClient.hydrateRoot(document, <App />);
+      await clientAct(() => {});
+
+      // The first one still waits for its code. Another one comes and goes.
+      await clientAct(() => root.render(<App hasSecond={true} />));
+      expect(countTags()).toBe(2);
+      await clientAct(() => root.render(<App />));
+      expect(countTags()).toBe(1);
+
+      await clientAct(() => resolveCode());
+      expect(countTags()).toBe(1);
+      await clientAct(() => root.render(<App hasSecond={true} />));
+      expect(countTags()).toBe(2);
+      await clientAct(() =>
+        root.render(<App hasFirst={false} hasSecond={true} />),
+      );
+      expect(countTags()).toBe(1);
+      await clientAct(() => root.render(<App hasFirst={false} />));
+      expect(countTags()).toBe(0);
+    });
+
+    it('does not take the tags in the HTML file of an app', async () => {
+      document.head.innerHTML =
+        '<title>a title</title><link rel="icon" href="icon">';
+      const tags = document.head.innerHTML;
+      function App({hasTags = false}) {
+        return (
+          <p>
+            {hasTags && (
+              <>
+                <title>a title</title>
+                <link rel="icon" href="icon" />
+              </>
+            )}
+            text
+          </p>
+        );
+      }
+      await act(() => {
+        renderToPipeableStream(<App />).pipe(writable);
+      });
+      const root = ReactDOMClient.hydrateRoot(container, <App />);
+      await clientAct(() => {});
+      await clientAct(() => root.render(<App hasTags={true} />));
+      expect(document.querySelectorAll('title, link').length).toBe(4);
+      await clientAct(() => root.render(<App />));
+      expect(document.head.innerHTML).toBe(tags);
+    });
+
+    it('does not load a preload from the server again if its boundary failed', async () => {
+      let isOnServer = true;
+      function Content() {
+        if (isOnServer) {
+          throw new Error('only in the browser');
+        }
+        return 'content';
+      }
+      function App() {
+        return (
+          <html>
+            <head />
+            <body>
+              <Suspense fallback="loading">
+                <link rel="preload" as="image" imageSrcSet="a.png 1x" />
+                <link rel="preconnect" href="https://example.com" />
+                <Content />
+              </Suspense>
+            </body>
+          </html>
+        );
+      }
+      await act(() => {
+        renderToPipeableStream(<App />, {onError() {}}).pipe(writable);
+      });
+      // The experimental channel has another one.
+      const links = Array.from(document.querySelectorAll('link[rel^=pre]'));
+      expect(links.length).toBe(2);
+      isOnServer = false;
+      ReactDOMClient.hydrateRoot(document, <App />, {onRecoverableError() {}});
+      await clientAct(() => {});
+      expect(document.body.textContent).toContain('content');
+      expect(links.map(link => link.isConnected)).toEqual([true, true]);
+    });
+
+    it.each([
+      ['was there before', true, null, false],
+      ['was there before, with another attribute', true, 'data-script', false],
+      ['came after that', false, null, true],
+    ])(
+      'takes the tag of a script while the page hydrates, but not later (it %s)',
+      async (_, isBefore, attribute, stays) => {
+        const tag = document.createElement('meta');
+        tag.name = 'description';
+        tag.content = 'a description';
+        if (attribute !== null) {
+          tag.setAttribute(attribute, '');
+        }
+        function App({hasTag}) {
+          return (
+            <p>
+              text
+              {hasTag && <meta name="description" content="a description" />}
+            </p>
+          );
+        }
+        await act(() => {
+          renderToPipeableStream(<App hasTag={false} />).pipe(writable);
+        });
+        if (isBefore) {
+          document.head.appendChild(tag);
+        }
+        const root = ReactDOMClient.hydrateRoot(
+          container,
+          <App hasTag={isBefore} />,
+        );
+        await clientAct(() => {});
+        if (!isBefore) {
+          document.head.appendChild(tag);
+          await clientAct(() => root.render(<App hasTag={true} />));
+        }
+        await clientAct(() => root.render(<App hasTag={false} />));
+        expect(tag.isConnected).toBe(stays);
+      },
+    );
+
     it('can hoist meta tags on the client', async () => {
       const root = ReactDOMClient.createRoot(container);
       await act(() => {
