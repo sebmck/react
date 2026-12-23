@@ -2348,6 +2348,7 @@ function deferHiddenUpdate(
 }
 
 // This is a function of its own, so that V8 doesn't compile it to mount or unmount a root.
+/** @noinline */
 function performUpdateOfComponent(
   root: FiberRoot,
   lanes: Lanes,
