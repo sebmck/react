@@ -90,6 +90,27 @@ function setRootHostContainer(container: Container | null): void {
     container !== null ? getRootHostContext(container) : null;
 }
 
+// While something is created in a portal that has no fiber, this is the container.
+export type ReplacedHostContainer = {
+  container: Container | null,
+  context: HostContext | null,
+};
+
+/** @noinline */
+export function replaceHostContainer(portal: Fiber): ReplacedHostContainer {
+  const replaced = {
+    container: rootInstanceStackCursor.current,
+    context: contextStackCursor.current,
+  };
+  setRootHostContainer(portal.stateNode.containerInfo);
+  return replaced;
+}
+
+export function restoreHostContainer(replaced: ReplacedHostContainer): void {
+  rootInstanceStackCursor.current = replaced.container;
+  contextStackCursor.current = replaced.context;
+}
+
 function popHostContainer(fiber: Fiber) {
   pop(contextStackCursor, fiber);
   pop(contextFiberStackCursor, fiber);

@@ -43,6 +43,7 @@ import {
   createDirectly,
   getFlagsOfTree,
   getHostContextInside,
+  getPortalAround,
 } from './ReactFiberDirectChildren';
 import {
   canRenderEarly,
@@ -59,7 +60,12 @@ import {
 } from './ReactFiberEarlyRender';
 import {DidBailOut} from './ReactFiberBeginWork';
 import {NoLanes, includesSomeLane} from './ReactFiberLane';
-import {setRootHostContainer} from './ReactFiberHostContext';
+import type {ReplacedHostContainer} from './ReactFiberHostContext';
+import {
+  replaceHostContainer,
+  restoreHostContainer,
+  setRootHostContainer,
+} from './ReactFiberHostContext';
 import {
   PermanentFiberId,
   getChildrenWithWork,
@@ -316,6 +322,7 @@ let staticFlagsOfUpdates: Flags = NoFlags;
 
 // How many portals what's compared now is in, up to the one with the list.
 let portalDepth: number = 0;
+let didAddInPortal: boolean = false;
 
 // What's between here and the node that needed a fiber the last time. The way down gets
 // fibers now, one after the other, and each of them compares its children. Without this,
@@ -547,7 +554,7 @@ export function takeOnlyUpdates(isTransition: boolean): ListedUpdate | null {
 function createOnlyAdded(): Flags | null {
   needsContainer = true;
   enterContainer();
-  const added = createAddedInstances(firstUpdate, ownerOfList);
+  const added = createAddedInstances(firstUpdate, ownerOfList, didAddInPortal);
   leaveContainer();
   return added;
 }
@@ -904,12 +911,19 @@ export function shouldPauseComparing(): boolean {
   return false;
 }
 
+// Set while plain elements are added in a portal.
+let containerOutsideOfPortal: ReplacedHostContainer | null = null;
+
 function getContextToAdd(fiber: Fiber, count: number): HostContext | null {
   if (count !== 0 && !canAddElement(count)) {
     return null;
   }
   enterContainer();
-  return getHostContextInside(fiber, ownerOfList);
+  const portal = portalDepth > 0 ? getPortalAround(fiber, ownerOfList) : null;
+  if (portal !== null) {
+    containerOutsideOfPortal = replaceHostContainer(portal);
+  }
+  return getHostContextInside(fiber, portal || ownerOfList);
 }
 
 function updateChangedElement(
@@ -955,13 +969,17 @@ function updateChangedElement(
         fiber,
         nextChildren,
         true,
-        portalDepth === 0,
         getContextToAdd,
       );
     } catch {
       // Something that it adds can't be created. It throws again when this element renders
       // with a fiber, so that the right boundary handles it.
       return NeedsFiber;
+    } finally {
+      if (containerOutsideOfPortal !== null) {
+        restoreHostContainer(containerOutsideOfPortal);
+        containerOutsideOfPortal = null;
+      }
     }
     if (plainStatus === PlainNeedsOwnFiber) {
       return NeedsFiber;
@@ -1822,18 +1840,23 @@ function updateNode(
 
 // Often, several children are added to the same parent.
 let lastParent: Fiber | null = null;
-let contextInLastParent: HostContext = null as any;
+let contextInLastParent: HostContext | null = null;
+let portalOfLastParent: Fiber | null = null;
 
 function create(parent: Fiber, nextChild: any, index: number): Fiber | null {
-  if (portalDepth > 0) {
-    return null;
-  }
   if (lastParent !== parent) {
     enterContainer();
-    contextInLastParent = getHostContextInside(parent, ownerOfList);
     lastParent = parent;
+    portalOfLastParent =
+      portalDepth > 0 ? getPortalAround(parent, ownerOfList) : null;
+    contextInLastParent = null;
   }
-  return createDirectly(
+  const portal = portalOfLastParent;
+  const replaced = portal !== null ? replaceHostContainer(portal) : null;
+  if (contextInLastParent === null) {
+    contextInLastParent = getHostContextInside(parent, portal || ownerOfList);
+  }
+  const added = createDirectly(
     parent,
     nextChild,
     index,
@@ -1841,6 +1864,11 @@ function create(parent: Fiber, nextChild: any, index: number): Fiber | null {
     renderLanes,
     canRenderNow,
   );
+  if (replaced !== null) {
+    restoreHostContainer(replaced);
+    didAddInPortal = true;
+  }
+  return added;
 }
 
 // Called if a child was added, removed or moved. That often happens in every update,
@@ -1882,7 +1910,7 @@ export function startDirectUpdates(
   didContextChange = mayHaveContextChange;
   portalDepth = 0;
   lastParent = null;
-  didAddDirectly = didChangeChildren = false;
+  didAddDirectly = didChangeChildren = didAddInPortal = false;
   addedElements = 0;
   comparedDepth = 0;
   firstUpdate = null;
@@ -1913,7 +1941,11 @@ export function finishDirectUpdates(workInProgress: Fiber): boolean {
   workInProgress.flags |= flagsOfUpdates;
   workInProgress.subtreeFlags |= staticFlagsOfUpdates;
   if (didAddDirectly) {
-    const added = createAddedInstances(firstUpdate, ownerOfList);
+    const added = createAddedInstances(
+      firstUpdate,
+      ownerOfList,
+      didAddInPortal,
+    );
     if (added === null) {
       return false;
     }

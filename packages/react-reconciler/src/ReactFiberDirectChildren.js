@@ -55,7 +55,12 @@ import {
   Update,
 } from './ReactFiberFlags';
 import {appendAllChildren} from './ReactFiberCompleteWork';
-import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
+import {
+  getHostContext,
+  getRootHostContainer,
+  replaceHostContainer,
+  restoreHostContainer,
+} from './ReactFiberHostContext';
 import {
   finishEarlyMount,
   isEarlyRenderedType,
@@ -80,6 +85,7 @@ import {
   Fragment,
   FunctionComponent,
   HostComponent,
+  HostPortal,
   HostSingleton,
   HostText,
   MemoComponent,
@@ -150,6 +156,20 @@ export function getHostContextInside(
   return node.tag === HostComponent || node.tag === HostSingleton
     ? getChildHostContext(context, node.type)
     : context;
+}
+
+// The closest portal around something that's added, if it has no fiber in this render either.
+export function getPortalAround(
+  node: Fiber | null,
+  parentWithFiber: Fiber,
+): Fiber | null {
+  while (node !== null && node !== parentWithFiber) {
+    if (node.tag === HostPortal) {
+      return node;
+    }
+    node = node.return;
+  }
+  return null;
 }
 
 // This is recursive, but a tree can be deeper than the stack. What's deeper gets fibers.
@@ -367,10 +387,11 @@ function createInstances(
 export function createAddedInstances(
   first: ListedUpdate | null,
   parentWithFiber: Fiber,
+  hasPortal: boolean,
 ): Flags | null {
-  const container = getRootHostContainer();
   let previousParent: Fiber | null = null;
-  let hostContext: HostContext = null as any;
+  let portal: Fiber | null = null;
+  let hostContext: HostContext | null = null;
   let didCreateAll = true;
   let flags = NoFlags;
   for (let update = first; update !== null; update = update.next) {
@@ -381,8 +402,14 @@ export function createAddedInstances(
     const parent: Fiber = update.props;
     if (parent !== previousParent) {
       previousParent = parent;
-      hostContext = getHostContextInside(parent, parentWithFiber);
+      portal = hasPortal ? getPortalAround(parent, parentWithFiber) : null;
+      hostContext = null;
     }
+    const replaced = portal !== null ? replaceHostContainer(portal) : null;
+    if (hostContext === null) {
+      hostContext = getHostContextInside(parent, portal || parentWithFiber);
+    }
+    const container = getRootHostContainer();
     try {
       if (__DEV__) {
         runWithFiberInDEV(
@@ -399,6 +426,9 @@ export function createAddedInstances(
       // It throws again when it renders with a fiber.
       needsFiberToAdd.add(parent);
       didCreateAll = false;
+    }
+    if (replaced !== null) {
+      restoreHostContainer(replaced);
     }
     flags |= getFlagsOfTree(added);
   }

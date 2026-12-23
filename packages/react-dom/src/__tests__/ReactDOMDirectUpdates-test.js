@@ -4317,4 +4317,153 @@ describe('ReactDOMDirectUpdates', () => {
       expect(errors).toEqual([]);
     });
   });
+
+  describe('adds and removes what is in a portal', () => {
+    let otherDocument;
+    let outside;
+    let svg;
+
+    beforeEach(() => {
+      otherDocument = document.implementation.createHTMLDocument('');
+      outside = otherDocument.body;
+      svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    });
+
+    const Row = ({id}) => (
+      <li>
+        <b>{id}</b> <i title={id}>text</i>
+      </li>
+    );
+    const getNodes = parent => Array.from(parent.querySelectorAll('*'));
+
+    it('with the document and namespace of its container', async () => {
+      const create = jest.spyOn(document, 'createElement');
+      const App = ({ids}) => (
+        <main>
+          <p>{ids.length}</p>
+          {ids.map(id => (
+            <u key={id}>{id}</u>
+          ))}
+          {ReactDOM.createPortal(
+            <ul>
+              {ids.map(id => (
+                <Row key={id} id={id} />
+              ))}
+            </ul>,
+            outside,
+          )}
+          {ReactDOM.createPortal(
+            <g>
+              {ids.map(id => (
+                <a key={id}>{id}</a>
+              ))}
+            </g>,
+            svg,
+          )}
+        </main>
+      );
+      await render(<App ids={['a']} />);
+      const steps = [['a', 'b', 'c'], ['c'], ['d', 'c', 'e'], []];
+      for (let i = 0; i < steps.length; i++) {
+        const ids = steps[i];
+        create.mockClear();
+        await act(() =>
+          ReactDOM.flushSync(() => root.render(<App ids={ids} />)),
+        );
+        const items = ids
+          .map(id => `<li><b>${id}</b> <i title="${id}">text</i></li>`)
+          .join('');
+        expect(outside.innerHTML).toBe(`<ul>${items}</ul>`);
+        expect(container.querySelectorAll('u').length).toBe(ids.length);
+        expect(svg.textContent).toBe(ids.join(''));
+        getNodes(svg).forEach(node =>
+          expect(node.namespaceURI).toBe(svg.namespaceURI),
+        );
+        // Those would only move to the other document when they're inserted.
+        const names = create.mock.calls.map(([name]) => name);
+        expect(names).not.toContain('li');
+        expect(names).not.toContain('b');
+        expect(names).not.toContain('i');
+      }
+    });
+
+    it('if only a component in it updates', async () => {
+      const create = jest.spyOn(document, 'createElement');
+      let setIds;
+      let clicked = null;
+      const List = () => {
+        const [ids, set] = React.useState(['a']);
+        setIds = set;
+        return (
+          <ul onClick={event => (clicked = event.target.textContent)}>
+            {ids.map(id => (
+              <Row key={id} id={id} />
+            ))}
+          </ul>
+        );
+      };
+      const App = () => {
+        Scheduler.log('App');
+        return ReactDOM.createPortal(<List />, outside);
+      };
+      await render(<App />);
+      Scheduler.unstable_clearLog();
+      create.mockClear();
+      await act(() => ReactDOM.flushSync(() => setIds(['b', 'a', 'c'])));
+      expect(outside.textContent).toBe('b texta textc text');
+      expect(create).not.toHaveBeenCalled();
+      outside
+        .querySelector('li')
+        .querySelector('b')
+        .dispatchEvent(new Event('click', {bubbles: true}));
+      expect(clicked).toBe('b');
+      await act(() => ReactDOM.flushSync(() => setIds(['c'])));
+      expect(outside.textContent).toBe('c text');
+      await act(() => setIds(['c', 'd']));
+      expect(outside.textContent).toBe('c textd text');
+      expect(Scheduler.unstable_clearLog()).toEqual([]);
+    });
+
+    it('if it is a portal in a portal, or next to one', async () => {
+      const App = ({value}) => (
+        <main>
+          {ReactDOM.createPortal(
+            <div>
+              {value % 2 === 1 && <b>{value}</b>}
+              {ReactDOM.createPortal(
+                <g>
+                  {value % 2 === 1 && <a>{value}</a>}
+                  <text>{value}</text>
+                </g>,
+                svg,
+              )}
+              <p>
+                {value % 2 === 1 && <i>{value}</i>}
+                <u>{value}</u>
+              </p>
+            </div>,
+            outside,
+          )}
+          <section>{value % 2 === 1 && <s>{value}</s>}</section>
+        </main>
+      );
+      await render(<App value={0} />);
+      for (let value = 3; value >= 0; value--) {
+        await act(() =>
+          ReactDOM.flushSync(() => root.render(<App value={value} />)),
+        );
+        const text = value % 2 === 1 ? String(value) : '';
+        expect(container.textContent).toBe(text);
+        expect(outside.textContent).toBe(text + text + value);
+        expect(svg.textContent).toBe(text + value);
+        getNodes(svg).forEach(node =>
+          expect(node.namespaceURI).toBe(svg.namespaceURI),
+        );
+        getNodes(container).forEach(node => {
+          expect(node.ownerDocument).toBe(document);
+          expect(node.namespaceURI).toBe('http://www.w3.org/1999/xhtml');
+        });
+      }
+    });
+  });
 });

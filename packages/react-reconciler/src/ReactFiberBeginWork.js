@@ -1808,7 +1808,6 @@ function updateHostComponent(
       nextProps.children,
       // It clones what changed.
       !isGestureRender(renderLanes),
-      true,
       getHostContext,
     );
     if (status !== PlainNeedsFibers) {
