@@ -8,8 +8,10 @@ import {
   Suspense,
   use,
   useActionState,
+  useContext,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   useTransition,
 } from 'react';
@@ -44,6 +46,77 @@ function Row({index, value}) {
       <i>text</i>
     </li>
   );
+}
+
+const PageContext = createContext('page');
+
+function PageItem({index}) {
+  const [title] = useState(index);
+  const ref = useRef(null);
+  const page = useContext(PageContext);
+  useLayoutEffect(() => {
+    handledEvents++;
+    return () => handledEvents--;
+  }, []);
+  useEffect(() => {
+    handledEvents++;
+    return () => handledEvents--;
+  }, []);
+  return (
+    <li ref={ref} title={title}>
+      <b>{index}</b>
+      <span>
+        <i>{page}</i>
+        <u>text</u>
+      </span>
+      <p>
+        <em>more</em>
+        <s>text</s>
+        <a href="/">link</a>
+        <q>end</q>
+      </p>
+    </li>
+  );
+}
+
+function Page() {
+  return (
+    <ul>
+      {range(30, i => (
+        <PageItem key={i} index={i} />
+      ))}
+    </ul>
+  );
+}
+
+const taskChannel = new MessageChannel();
+let onTask;
+taskChannel.port1.onmessage = () => onTask();
+// Comes after the task that React scheduled before.
+const nextTask = () =>
+  new Promise(resolve => {
+    onTask = resolve;
+    taskChannel.port2.postMessage(null);
+  });
+
+function createPageCase(isSameElement) {
+  const page = <Page />;
+  return {
+    App: forValue(value => (
+      <Activity mode={value % 2 === 0 ? 'visible' : 'hidden'}>
+        {isSameElement ? page : <Page />}
+      </Activity>
+    )),
+    async update(value) {
+      flushSync(() => setValue(value));
+      // React renders what's hidden, and runs effects.
+      await nextTask();
+      await nextTask();
+    },
+    isAsync: true,
+    warmUp: 500,
+    batch: 100,
+  };
 }
 
 function OneElement() {
@@ -622,6 +695,11 @@ const CASES = {
     },
     isAsync: true,
   },
+  // Tabs, or a router that keeps its pages: 30 items with 300 elements, state, a context, a ref
+  // and effects. Most apps create a new element for the page each time.
+  'hide and show a page with 300 elements with Activity': createPageCase(false),
+  'hide and show the same page with 300 elements with Activity':
+    createPageCase(true),
   'Suspense shows its fallback, then new data': {
     App: function App() {
       const [promise, setPromise] = useState(() => Promise.resolve(0));
