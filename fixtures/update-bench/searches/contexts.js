@@ -121,10 +121,12 @@ module.exports = {
         }))
         .filter(() => random(2));
 
-    function changeSomething() {
-      const name = lists[random(lists.length)];
+    function changeSomething(
+      kind = random(5),
+      name = lists[random(lists.length)]
+    ) {
       const setList = setters[name];
-      switch (random(5)) {
+      switch (kind) {
         case 0: {
           const value = values[random(3)];
           return () => setters.app(value);
@@ -166,8 +168,23 @@ module.exports = {
     const priority = ['urgent', 'default', 'transition', 'transition'][
       random(4)
     ];
+    // In some, a transition adds rows, and they all get another value while it's paused. Then
+    // what it has rendered in the new ones is old, and nothing on the page knows about them.
+    const changesNewRows = random(3) === 0;
     for (let i = 0; i < 9; i++) {
-      const changes = Array.from({length: 1 + random(3)}, changeSomething);
+      if (changesNewRows) {
+        const name = lists[random(lists.length)];
+        page.update('transition', changeSomething(4, name));
+        await page.renderUntil(2 + random(10));
+        page.update('urgent', changeSomething(3, name));
+        check(`step ${i}, new rows get another value`);
+        await page.settle();
+        check(`step ${i}, with the new rows`);
+        continue;
+      }
+      const changes = Array.from({length: 1 + random(3)}, () =>
+        changeSomething()
+      );
       page.update(priority, () => changes.forEach(change => change()));
       if (priority === 'transition' && random(4) > 0) {
         for (let j = random(2); j >= 0; j--) {

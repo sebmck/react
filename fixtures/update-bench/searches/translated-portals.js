@@ -51,6 +51,27 @@ module.exports = {
     const parts = [0, 1].map(() =>
       Array.from({length: 1 + random(3)}, () => createPart(0))
     );
+    // In a page that doesn't look translated, React only checks the first few texts of a commit.
+    // So in some, many appear before one that changes. They were hidden from the start, so
+    // nobody translated them.
+    if (random(8) === 0) {
+      const createText = () => ({
+        ...createPart(4),
+        kind: 'text',
+        children: [],
+        from: 0,
+        until: NEVER,
+      });
+      parts[0].unshift(
+        {
+          ...createText(),
+          kind: 'appears',
+          children: Array.from({length: 5 + random(4)}, createText),
+        },
+        createText(),
+        createText()
+      );
+    }
     const steps = Array.from({length: 9}, () => ({
       kind: random(5),
       root: random(3) === 0 ? 1 : 0,
@@ -99,6 +120,12 @@ module.exports = {
             return h(
               React.Activity,
               {key: id, mode: (version + id) % 3 === 0 ? 'hidden' : 'visible'},
+              render()
+            );
+          case 'appears':
+            return h(
+              React.Activity,
+              {key: id, mode: version % 4 === 0 ? 'hidden' : 'visible'},
               render()
             );
           case 'suspense':
