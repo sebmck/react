@@ -664,6 +664,8 @@ let pendingEffectsRoot: FiberRoot = null as any;
 let pendingFinishedWork: Fiber = null as any;
 // The same if the root had no fiber, see performOnlyUpdate.
 let pendingOnlyUpdates: ListedUpdate | null = null;
+// Those of the commit that runs, or whose passive effects are left. One that waits has its
+// own in root.suspendedCommitLanes.
 let pendingEffectsLanes: Lanes = NoLanes;
 let pendingEffectsRenderEndTime: number = -0; // Profiling-only
 let pendingRecoverableErrors: null | Array<CapturedValue<mixed>> = null;
@@ -1651,7 +1653,6 @@ function finishConcurrentRender(
         // immediately, wait for more data to arrive.
         // TODO: Combine retry throttling with Suspensey commits. Right now they
         // run one after the other.
-        pendingEffectsLanes = lanes;
         root.suspendedCommitLanes = lanes;
         root.timeoutHandle = scheduleTimeout(
           completeRootWhenReady.bind(
@@ -1782,7 +1783,6 @@ function completeRootWhenReady(
       // Not yet ready to commit. Delay the commit until the renderer notifies
       // us that it's ready. This will be canceled if we start work on the
       // root again.
-      pendingEffectsLanes = lanes;
       root.suspendedCommitLanes = lanes;
       root.cancelPendingCommit = schedulePendingCommit(
         completeRoot.bind(
@@ -2824,8 +2824,6 @@ function prepareFreshStack(
   if (rootAboutToCommit === root) {
     rootAboutToCommit = null;
   }
-
-  pendingEffectsLanes = NoLanes;
 
   if (workInProgressRoot === root) {
     markReplacedLanes(root, workInProgressRootRenderLanes, lanes);
@@ -4660,7 +4658,7 @@ function commitRoot(
       enableProfilerTimer ? suspendedViewTransition : (null as any),
       enableProfilerTimer
         ? // This callback fires after "pendingEffects" so we need to snapshot the arguments.
-          finishedViewTransition.bind(null, lanes)
+          finishedViewTransition.bind(null, root, lanes)
         : (null as any),
     );
   } else {
@@ -4700,7 +4698,7 @@ function suspendedViewTransition(reason: string): void {
   }
 }
 
-function finishedViewTransition(lanes: Lanes): void {
+function finishedViewTransition(root: FiberRoot, lanes: Lanes): void {
   if (enableProfilerTimer && enableComponentPerformanceTrack) {
     if ((animatingLanes & lanes) === NoLanes) {
       // Was already stopped by some other action or maybe other root.
@@ -4708,37 +4706,27 @@ function finishedViewTransition(lanes: Lanes): void {
     }
     const task = animatingTask;
     stopAnimating(lanes);
+    const isCommitWaiting =
+      root.cancelPendingCommit !== null || root.timeoutHandle !== noTimeout;
+    const busyLanes =
+      workInProgressRootRenderLanes |
+      pendingEffectsLanes |
+      (isCommitWaiting ? root.suspendedCommitLanes : NoLanes);
     // If an affected track isn't in the middle of rendering or committing, log from the previous
     // finished render until the end of the animation.
-    if (
-      isGestureRender(lanes) &&
-      !isGestureRender(workInProgressRootRenderLanes) &&
-      !isGestureRender(pendingEffectsLanes)
-    ) {
+    if (isGestureRender(lanes) && !includesSomeLane(busyLanes, GestureLane)) {
       setCurrentTrackFromLanes(GestureLane);
       logAnimatingPhase(gestureClampTime, now(), task);
     }
-    if (
-      includesTransitionLane(lanes) &&
-      !includesTransitionLane(workInProgressRootRenderLanes) &&
-      !includesTransitionLane(pendingEffectsLanes)
-    ) {
+    if (includesTransitionLane(lanes) && !includesTransitionLane(busyLanes)) {
       setCurrentTrackFromLanes(SomeTransitionLane);
       logAnimatingPhase(transitionClampTime, now(), task);
     }
-    if (
-      includesRetryLane(lanes) &&
-      !includesRetryLane(workInProgressRootRenderLanes) &&
-      !includesRetryLane(pendingEffectsLanes)
-    ) {
+    if (includesRetryLane(lanes) && !includesRetryLane(busyLanes)) {
       setCurrentTrackFromLanes(SomeRetryLane);
       logAnimatingPhase(retryClampTime, now(), task);
     }
-    if (
-      includesIdleGroupLanes(lanes) &&
-      !includesIdleGroupLanes(workInProgressRootRenderLanes) &&
-      !includesIdleGroupLanes(pendingEffectsLanes)
-    ) {
+    if (includesIdleGroupLanes(lanes) && !includesIdleGroupLanes(busyLanes)) {
       setCurrentTrackFromLanes(IdleLane);
       logAnimatingPhase(idleClampTime, now(), task);
     }
@@ -5221,7 +5209,7 @@ function applyGestureOnRoot(
     reportViewTransitionError,
     enableProfilerTimer
       ? // This callback fires after "pendingEffects" so we need to snapshot the arguments.
-        finishedViewTransition.bind(null, pendingEffectsLanes)
+        finishedViewTransition.bind(null, root, pendingEffectsLanes)
       : (null as any),
   );
 }
@@ -5869,7 +5857,9 @@ export function restartGestureRoot(root: FiberRoot): void {
     }
   } else if (
     root.cancelPendingCommit !== null &&
-    isGestureRender(pendingEffectsLanes)
+    // One that waits for its gesture to finish has no lanes there, see commitRoot.
+    (root.suspendedCommitLanes === NoLanes ||
+      isGestureRender(root.suspendedCommitLanes))
   ) {
     // We have a suspended commit which we'll discard.
     const cancelPendingCommit = root.cancelPendingCommit;

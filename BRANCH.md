@@ -896,6 +896,8 @@ We found these while working on this branch. Each one happens in React today, wi
 - Elements [keep the names](https://github.com/sebmck/react/commit/4f62c0f0d2) they had during a view transition.
 - A boundary is animated in a view transition [if only a `ref` changed](https://github.com/sebmck/react/commit/29a853d967).
 - If many empty components in a list each show an element, [it gets slow much faster](https://github.com/sebmck/react/commit/df92b0a516) than the list gets longer: 4,000 take 44 ms, and here 2.3. With [two elements each](https://github.com/sebmck/react/commit/c1c16532a3), it's 113 ms, and here 3.5.
+- If a layout effect updates another root that waits for a stylesheet, the effects of an urgent update run later instead of right after it.
+- If someone stops a swipe that animates between pages while a transition waits, the transition doesn't show until something else updates.
 - Content in a hidden `Activity` [can go missing for good](https://github.com/sebmck/react/commit/cd8ad5f778) if it needs a stylesheet.
 - HTML that React has hidden itself [is thrown away as a mismatch](https://github.com/sebmck/react/commit/71469f8c4e) when it hydrates.
 - A `<textarea>` that has its text as children [becomes empty](https://github.com/sebmck/react/commit/34d16bf4a8) when its component renders again.

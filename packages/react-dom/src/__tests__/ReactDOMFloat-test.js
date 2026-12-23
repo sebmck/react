@@ -3015,6 +3015,46 @@ body {
     ]);
   });
 
+  it('runs the effects of an urgent update right away if another root waits for a stylesheet', async () => {
+    const otherContainer = document.createElement('div');
+    const otherRoot = ReactDOMClient.createRoot(otherContainer);
+    function App({step}) {
+      React.useLayoutEffect(() => {
+        if (step === 1) {
+          React.startTransition(() => otherRoot.render('other 1'));
+        }
+      }, [step]);
+      React.useEffect(() => {
+        Scheduler.log(`effect ${step}`);
+      }, [step]);
+      return step;
+    }
+    const root = ReactDOMClient.createRoot(container);
+    ReactDOM.flushSync(() => {
+      root.render(<App step={0} />);
+      otherRoot.render('other 0');
+    });
+    assertLog(['effect 0']);
+
+    React.startTransition(() => {
+      otherRoot.render(
+        <>
+          <link rel="stylesheet" href="foo" precedence="default" />
+          with styles
+        </>,
+      );
+    });
+    await waitForAll([]);
+    expect(otherContainer.textContent).toBe('other 0');
+
+    // This cancels the commit that waits. The effects still run before anything else can.
+    ReactDOM.flushSync(() => root.render(<App step={1} />));
+    assertLog(['effect 1']);
+    expect(container.textContent).toBe('1');
+    await waitForAll([]);
+    expect(otherContainer.textContent).toBe('other 1');
+  });
+
   // https://github.com/react/react/issues/27585
   it('does not reinsert already inserted stylesheets during a delayed commit', async () => {
     await act(() => {
