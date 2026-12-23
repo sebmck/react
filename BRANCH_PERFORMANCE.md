@@ -106,10 +106,17 @@ Others made this benchmark, and browsers are compared with it. It has nine apps 
 
 **Of the 89 mistakes that make a difference, our checks noticed 78, so about 9 in 10.** For the other 11, a test was missing. Now each has one.
 
-- **Who noticed:** React's own tests and ours noticed 69 of them. Random apps and browsers noticed 9 more, for which no test failed.
+- **Who noticed:** React's own tests and ours noticed 73 of them. Random apps noticed 5 more, for which no test failed. Now there's a test for each of those, too.
 - **How sure that is:** with 89 mistakes, the real share is somewhere between 79 and 93%. The new tests are only for these 11, so there are more like them: about 1 in 10 mistakes still gets through.
 - **The other 11 of the 100 make no difference** that we could find, for example a value that's only worked out twice.
-- **What it doesn't say:** nothing about the server, or about mistakes of another kind. The tests of libraries, Firefox and WebKit didn't run on them, so they may notice more.
+- **What it doesn't say:** nothing about mistakes of another kind. The tests of libraries, Firefox and WebKit didn't run on them, so they may notice more.
+
+**On the server it's fewer: about 8 in 10.** We did the same with `react-dom/server`. Of the 86 mistakes that make a difference, our checks noticed 68. The real share is somewhere between 69 and 86%.
+
+- **Who noticed:** tests noticed 65, and random pages 3 more.
+- **What the 18 others have in common:** 7 are about a page that was prerendered and is continued later, above all with an array inside of another one. 5 are about details of single elements, for example the `formTarget` of a button. Most of the rest are about what comes after something else failed or was stopped.
+- **Now:** 17 of the 18 have a test, and so do the 3 that only random pages noticed. The last one only changes a name in the stack of an error. Random pages can also compare every byte now, which notices 5 of the 18. That's only for two builds that should write the same. One more shows up in more pages that are continued.
+- **What it doesn't say:** random pages ran with the file for Node. The one for browsers was too slow for that.
 
 Of the 1,169 tests that this branch added, we checked whether each can fail, by undoing the change it's for or by breaking the code on purpose, and for a few only by reading. Two couldn't and are repaired, and one we couldn't check. That says that a test can fail, not how many mistakes the tests would find.
 
