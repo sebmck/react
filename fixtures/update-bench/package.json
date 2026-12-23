@@ -46,6 +46,7 @@
     "check-failed-calls": "node check-failed-calls.js",
     "check-fixtures": "node check-fixtures.js",
     "check-loading": "node check-loading.js",
+    "check-old-states": "node check-old-states.js",
     "check-early-use": "node check-early-use.js",
     "check-view-transitions": "node check-view-transitions.js",
     "check-devtools": "node check-devtools.js",
