@@ -19,7 +19,11 @@ import type {Fiber} from './ReactInternalTypes';
 import type {WorkTag} from './ReactWorkTags';
 import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Lanes} from './ReactFiberLane';
-import type {ActivityInstance, SuspenseInstance} from './ReactFiberConfig';
+import type {
+  ActivityInstance,
+  HostContext,
+  SuspenseInstance,
+} from './ReactFiberConfig';
 import type {OffscreenProps} from './ReactFiberOffscreenComponent';
 import {
   supportsResources,
@@ -93,7 +97,7 @@ import {
   REACT_VIEW_TRANSITION_TYPE,
   REACT_ACTIVITY_TYPE,
 } from 'shared/ReactSymbols';
-import {getHostContext} from './ReactFiberHostContext';
+import {contextStackCursor, getHostContext} from './ReactFiberHostContext';
 import type {ReactComponentInfo} from '../../shared/ReactTypes';
 import isArray from 'shared/isArray';
 import getComponentNameFromType from 'shared/getComponentNameFromType';
@@ -411,7 +415,8 @@ export function createFiberFromTypeAndProps(
     }
   } else if (typeof resolvedType === 'string') {
     if (supportsResources && supportsSingletons) {
-      const hostContext = getHostContext();
+      // This is for each element that's added, so it doesn't call getHostContext.
+      const hostContext: HostContext = contextStackCursor.current as any;
       fiberTag = isHostHoistableType(type, pendingProps, hostContext)
         ? HostHoistable
         : isHostSingletonType(type)

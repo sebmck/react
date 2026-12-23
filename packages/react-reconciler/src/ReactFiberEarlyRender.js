@@ -416,7 +416,7 @@ function needsMountWarning(type: any): boolean {
 // rendered, which is the one of the page. What created the element can render again before
 // that, so nothing in here keeps these in memory.
 type EarlyMounts = WeakMap<any, Array<EarlyRender>>;
-let mountedEarly: EarlyMounts | null = null;
+export let mountedEarly: EarlyMounts | null = null;
 // The same for components that were there already. Their permanent fibers point to these,
 // until another render works on them.
 let updatedEarly: Array<Fiber> = [];

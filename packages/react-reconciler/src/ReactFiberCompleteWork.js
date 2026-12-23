@@ -17,6 +17,7 @@ import type {
   Props,
   Container,
   ChildSet,
+  HostContext,
   Resource,
 } from './ReactFiberConfig';
 import type {ActivityState} from './ReactFiberActivityComponent';
@@ -117,6 +118,7 @@ import {
   getChildHostContext,
 } from './ReactFiberConfig';
 import {
+  contextStackCursor,
   getRootHostContainer,
   popHostContext,
   getHostContext,
@@ -1797,7 +1799,9 @@ function completeWork(
           return null;
         }
 
-        const currentHostContext = getHostContext();
+        // This is for each element that's added, so it doesn't call getHostContext.
+        const currentHostContext: HostContext =
+          contextStackCursor.current as any;
         // TODO: Move createInstance to beginWork and keep it on a context
         // "stack" as the parent. Then append children as we go in beginWork
         // or completeWork depending on whether we want to add them top->down or

@@ -928,4 +928,121 @@ describe('ReactDOMServerHydration', () => {
     expect(errors.length).toBe(1);
     expect(errors[0]).not.toContain('off');
   });
+
+  // Hydration looks at the name of each element. These are the special ones.
+  it.each([
+    [
+      'input',
+      '<input type="hidden" name="a" value="A">',
+      () => <input type="hidden" name="a" defaultValue="A" />,
+    ],
+    [
+      'INPUT',
+      '<INPUT TYPE="hidden" NAME="a" VALUE="A">',
+      () => <input type="hidden" name="a" defaultValue="A" />,
+    ],
+    [
+      'input',
+      '<input name="b"><input type="hidden">',
+      () => <input name="b" />,
+    ],
+    [
+      'input',
+      '<input type="hidden"><input name="b">',
+      () => <input name="b" />,
+    ],
+    ['div', '<input type="hidden"><DIV>b</DIV>', () => <div>b</div>],
+    [
+      'my-element',
+      '<my-element>b</my-element>',
+      () => <my-element>b</my-element>,
+    ],
+    [
+      'my-element',
+      '<MY-ELEMENT>b</MY-ELEMENT>',
+      () => <my-element>b</my-element>,
+    ],
+    [
+      'button',
+      '<button is="my-button">b</button>',
+      () => <button is="my-button">b</button>,
+    ],
+    [
+      'foreignObject',
+      '<svg><foreignObject><p>b</p></foreignObject></svg>',
+      () => (
+        <svg>
+          <foreignObject>
+            <p>b</p>
+          </foreignObject>
+        </svg>
+      ),
+    ],
+    [
+      'font-face',
+      '<svg><font-face></font-face></svg>',
+      () => (
+        <svg>
+          <font-face />
+        </svg>
+      ),
+    ],
+    [
+      'annotation-xml',
+      '<math><annotation-xml>b</annotation-xml></math>',
+      () => (
+        <math>
+          <annotation-xml>b</annotation-xml>
+        </math>
+      ),
+    ],
+  ])('hydrates <%s> from %s', async (name, html, render) => {
+    const container = document.createElement('div');
+    container.innerHTML = '<main><p>before</p>' + html + '<p>after</p></main>';
+    const nodes = Array.from(container.querySelectorAll('*')).filter(
+      node => node.outerHTML !== '<input type="hidden">',
+    );
+    const errors = [];
+    await act(() =>
+      ReactDOMClient.hydrateRoot(
+        container,
+        <main>
+          <p>before</p>
+          {render()}
+          <p>after</p>
+        </main>,
+        {onRecoverableError: error => errors.push(error.message)},
+      ),
+    );
+    expect(errors).toEqual([]);
+    // None of them was created again.
+    nodes.forEach(node => expect(container.contains(node)).toBe(true));
+    expect(
+      nodes.some(node => node.nodeName.toLowerCase() === name.toLowerCase()),
+    ).toBe(true);
+  });
+
+  it('only listens to custom events of elements with a custom name after hydration', async () => {
+    const events = [];
+    const listen = name => () => events.push(name);
+    function App() {
+      return (
+        <>
+          <my-element onmy-event={listen('my-element')} />
+          <annotation-xml onmy-event={listen('annotation-xml')} />
+        </>
+      );
+    }
+    const container = document.createElement('div');
+    container.innerHTML =
+      '<my-element></my-element><annotation-xml></annotation-xml>';
+    spyOnDev(console, 'error').mockImplementation(() => {});
+    await act(() => ReactDOMClient.hydrateRoot(container, <App />));
+    Array.from(container.children).forEach(node => {
+      const event = document.createEvent('Event');
+      event.initEvent('my-event', true, true);
+      node.dispatchEvent(event);
+    });
+    expect(events).toEqual(['my-element']);
+  });
 });

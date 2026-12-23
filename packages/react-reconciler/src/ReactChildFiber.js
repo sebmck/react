@@ -96,6 +96,7 @@ import {
 import {
   getEarlyRenderedWork,
   releaseWork,
+  mountedEarly,
   takeMount,
 } from './ReactFiberEarlyRender';
 import {hasChangedProvider, mayReadContext} from './ReactFiberNewContext';
@@ -458,7 +459,8 @@ function createOrTakeFiber(
   lanes: Lanes,
 ): Fiber {
   return (
-    takeMount(element, mode, lanes) ||
+    // This is for each child, and usually nothing was kept.
+    (mountedEarly !== null && takeMount(element, mode, lanes)) ||
     createFiberFromElement(element, mode, lanes)
   );
 }

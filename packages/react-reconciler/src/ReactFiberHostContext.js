@@ -193,6 +193,7 @@ function popHostContext(fiber: Fiber): void {
 }
 
 export {
+  contextStackCursor,
   setRootHostContainer,
   getHostContext,
   getCurrentRootHostContainer,

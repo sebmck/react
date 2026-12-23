@@ -682,7 +682,9 @@ export function finalizeHydratedChildren(
       return true;
     // TODO: Should we replay onLoad events of images?
     default:
-      return isCustomElement(type, props);
+      // This is for each element, so it only looks for what every custom element has in its name.
+      // commitHydratedInstance checks the rest.
+      return type.indexOf('-') !== -1;
   }
 }
 
@@ -3667,7 +3669,10 @@ export function canHydrateInstance(
   while (instance.nodeType === ELEMENT_NODE) {
     const element: Element = instance as any;
     const anyProps = props as any;
-    const isMatch = getNodeName(element) === type.toLowerCase();
+    // Reading this leaves JavaScript, and it's for each element. So it's only read once, and
+    // the type of an input only if it is one.
+    const nodeName = getNodeName(element);
+    const isMatch = nodeName === type.toLowerCase();
     if (inRootOrSingleton) {
       // We skip past what can't be ours, also if that's all there is.
       if (
@@ -3678,7 +3683,7 @@ export function canHydrateInstance(
       ) {
         return element;
       }
-    } else if (!isHiddenInput(element)) {
+    } else if (nodeName !== 'input' || (element as any).type !== 'hidden') {
       // Usually we error for mismatched tags.
       return isMatch ? element : null;
     } else if (isMatch && anyProps.type === 'hidden') {
