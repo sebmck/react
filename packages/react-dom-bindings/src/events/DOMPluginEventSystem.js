@@ -444,7 +444,9 @@ export function listenToLateEvent(
   }
 }
 
-function forEachContainer(callback: (container: EventTarget) => void): void {
+export function forEachContainer(
+  callback: (container: EventTarget) => void,
+): void {
   containers.forEach(ref => {
     const container = ref.deref();
     if (container !== undefined) {
