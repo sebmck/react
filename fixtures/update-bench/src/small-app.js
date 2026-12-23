@@ -93,6 +93,30 @@ function Nested({depth, value}) {
   );
 }
 
+function ListPage() {
+  return (
+    <main>
+      <h1>List</h1>
+      <ul>
+        {range(20, i => (
+          <Row key={i} index={i} value={0} />
+        ))}
+      </ul>
+    </main>
+  );
+}
+
+function TextPage() {
+  return (
+    <article>
+      <h1>Text</h1>
+      {range(20, i => (
+        <p key={i}>text</p>
+      ))}
+    </article>
+  );
+}
+
 let onRender;
 function RowThatTells({value}) {
   onRender?.();
@@ -425,6 +449,7 @@ const createFirstTimes = options => ({
 // - App: what's on the page
 // - update: does one step, for a number that's one more each time. If it's `isAsync`, it
 //   returns a promise.
+// - createRoot: if it isn't in an element of its own
 // - empty: what the browser and the benchmark do without React
 // - warmUp: how many steps before the first one that counts
 // - batch, batches: how many steps for one duration, and how many durations. The batch is
@@ -462,6 +487,26 @@ const CASES = {
       </div>
     )),
     ...updateUntilEffectSetState,
+  },
+  'one element in an app that renders the whole document, flushSync': {
+    App: () => (
+      <html>
+        <head>
+          <title>App</title>
+        </head>
+        <body style={{display: 'none'}}>
+          <main>
+            <OneElement />
+          </main>
+        </body>
+      </html>
+    ),
+    createRoot: () => createRoot(document),
+    getState: () => document.body.innerHTML,
+  },
+  // Nothing is around the page, like in an app that only has a router at the top.
+  'the app shows another page': {
+    App: forValue(value => (value % 2 === 0 ? <ListPage /> : <TextPage />)),
   },
   'show other elements': {
     App: forValue(value =>
@@ -695,6 +740,8 @@ for (const name of [
   'one element, startTransition',
   'an effect sets state',
   'an effect of a child sets state',
+  'one element in an app that renders the whole document, flushSync',
+  'the app shows another page',
   'show other elements',
   'swap two of 3 rows',
   'move the last of 3 memo rows',
@@ -767,6 +814,9 @@ window.measureCase = async name => {
     batches = 10,
     isUnused = false,
   } = options;
+  if (options.createRoot !== undefined) {
+    root = options.createRoot();
+  }
   flushSync(() => root.render(<App />));
   if (isAsync) {
     // The first data of Suspense.
