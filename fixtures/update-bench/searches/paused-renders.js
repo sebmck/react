@@ -334,12 +334,8 @@ module.exports = {
         storeValue++;
         page.update('urgent', () => listeners.forEach(listener => listener()));
       } else {
-        if (page.isForToday) {
-          const id = waitingIds[random(Math.max(1, waitingIds.length))];
-          page.resolveName(`${id} ${random(valueCount)}`);
-        } else {
-          page.resolve(random(1000));
-        }
+        const id = waitingIds[random(Math.max(1, waitingIds.length))];
+        page.resolveName(`${id} ${random(valueCount)}`);
       }
       if (random(6) > 0) {
         await page.renderUntil(1 + random(9));

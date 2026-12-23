@@ -34,6 +34,8 @@ module.exports = {
     // By the id of the row.
     const setCounts = new Map();
     const setLoads = new Map();
+    // Everything that rows can wait for.
+    const names = [];
     const setLists = new Map();
     const setHidden = new Map();
 
@@ -209,16 +211,21 @@ module.exports = {
       list.rows = rows;
       setRows(rows);
     };
+    const load = row => {
+      const id = getComponent(row);
+      row.loads = (row.loads ?? 0) + 1;
+      names.push(`${id} ${row.loads}`);
+      setLoads.get(id)?.(previous => previous + 1);
+    };
     const count = () => {
       const rows = getRows();
       if (rows.length > 0) {
         const row = rows[random(rows.length)];
-        const set = (
-          row.kind === 'row that loads' && random(2) === 0
-            ? setLoads
-            : setCounts
-        ).get(getComponent(row));
-        set?.(previous => previous + 1);
+        if (row.kind === 'row that loads' && random(2) === 0) {
+          load(row);
+        } else {
+          setCounts.get(getComponent(row))?.(previous => previous + 1);
+        }
       }
     };
 
@@ -244,7 +251,7 @@ module.exports = {
       const rows = getRowsInside(app, app.kind.includes('boundary'));
       if (rows.length > 0) {
         const row = rows[random(rows.length)];
-        setLoads.get(getComponent(row))?.(previous => previous + 1);
+        load(row);
       }
     };
 
@@ -290,7 +297,7 @@ module.exports = {
           page.update('transition', count);
         }
         if (random(4) === 0) {
-          page.resolve(random(5));
+          page.resolveName(names[random(Math.max(1, names.length))]);
         }
       }
       await page.settle();

@@ -250,8 +250,9 @@ function createPage(version, options) {
       }
     },
 
-    // The same promise for the same name. `resolve` is for one of them, or for all, and then
-    // also for stylesheets. A transition that adds one waits for it before it commits.
+    // The same promise for the same name. `resolveName` is for one of them, and `resolve` for all
+    // that something asked for, and for stylesheets. A transition that adds one waits for it
+    // before it commits.
     load(name) {
       let entry = promises.get(name);
       if (entry === undefined) {
@@ -261,21 +262,17 @@ function createPage(version, options) {
       }
       return entry.promise;
     },
-    // Also if nothing asked for it yet, so that it's the same in each version.
+    // Also if nothing asked for it yet. One version can ask for more than another, so choose from
+    // all names that there can be, and not from those that something asked for.
     resolveName(name) {
       page.load(name);
       promises.get(name).resolve();
     },
-    resolve(index) {
-      const entries = Array.from(promises.values());
-      if (index === undefined) {
-        entries.forEach(entry => entry.resolve());
-        document
-          .querySelectorAll('link[rel=stylesheet]')
-          .forEach(link => link.dispatchEvent(new window.Event('load')));
-      } else if (entries.length > 0) {
-        entries[index % entries.length].resolve();
-      }
+    resolve() {
+      promises.forEach(entry => entry.resolve());
+      document
+        .querySelectorAll('link[rel=stylesheet]')
+        .forEach(link => link.dispatchEvent(new window.Event('load')));
     },
 
     // What React does in microtasks, but none of its tasks.

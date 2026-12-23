@@ -16,7 +16,7 @@ const KINDS = ['boundary', 'boundary', 'list', 'activity', 'toggle', 'element'];
 
 module.exports = {
   description: 'deferred values that never become the real ones',
-  count: 700,
+  count: 3000,
   async run(page, random) {
     const {React} = page;
     const {createElement: h, Suspense} = React;
@@ -32,6 +32,9 @@ module.exports = {
     const values = new Map();
     const isOn = new Map();
     const withOwnState = new Set();
+    // Which of them wait for the data of each value, or for other data.
+    const waitingValues = [];
+    const otherNames = [];
 
     function createNode(depth) {
       nodesLeft--;
@@ -42,26 +45,33 @@ module.exports = {
         if (hasOwnState) {
           withOwnState.add(id);
         }
-        return {
-          kind: 'deferred',
-          id,
-          hasInitial: random(2) === 0,
-          // Then only this component updates, without what's around it.
-          hasOwnState,
-          waits: [null, 'use', 'throw'][random(3)],
-        };
+        const hasInitial = random(2) === 0;
+        const waits = [null, 'use', 'throw'][random(3)];
+        if (waits !== null) {
+          waitingValues.push(id);
+          if (hasInitial) {
+            otherNames.push(`${id}: initial`);
+          }
+        }
+        // With a state of its own, only this component updates, without what's around it.
+        return {kind: 'deferred', id, hasInitial, hasOwnState, waits};
       }
       const kind = KINDS[random(KINDS.length)];
       isOn.set(id, random(3) > 0);
+      const order = ORDERS[random(ORDERS.length)];
+      // Something else in it that waits.
+      const waits = random(3) === 0;
+      if (waits) {
+        otherNames.push(`data of ${id}`);
+      }
       if (kind === 'list') {
         hasList = true;
       }
       return {
         kind: kind === 'list' && !SuspenseList ? 'boundary' : kind,
         id,
-        order: ORDERS[random(ORDERS.length)],
-        // Something else in it that waits.
-        waits: random(3) === 0,
+        order,
+        waits,
         children: Array.from({length: 1 + random(3)}, () =>
           createNode(depth + 1)
         ),
@@ -182,6 +192,25 @@ module.exports = {
     page.update(priorities[random(3)], update);
     page.step('mount');
 
+    // In every other app, only the data of real values arrives. What an old or initial value
+    // needs never does, and the page has to become right without it.
+    // Not in a list. Those can keep a fallback then, with React today too.
+    const onlyRealData = !hasList && random(2) === 0;
+    const pickName = () => {
+      const kind = random(3);
+      if (kind === 0 && waitingValues.length > 0) {
+        const id = waitingValues[random(waitingValues.length)];
+        const value = values.get(id);
+        return `${id}: ${onlyRealData ? value : random(value + 1)}`;
+      }
+      if (kind === 1 && otherNames.length > 0) {
+        const name = otherNames[random(otherNames.length)];
+        if (!onlyRealData || !name.endsWith('initial')) {
+          return name;
+        }
+      }
+      return `shared ${onlyRealData ? shared : 1 + random(shared + 1)}`;
+    };
     const ids = Array.from(values.keys());
     const switches = Array.from(isOn.keys());
     for (let i = 6 + random(12); i > 0; i--) {
@@ -208,7 +237,7 @@ module.exports = {
         page.update(priority, update);
         description = `${priority}: switch ${id}`;
       } else if (kind < 7) {
-        page.resolve(random(20));
+        page.resolveName(pickName());
         description = 'some data arrives';
       } else if (kind === 8) {
         const urgent = priorities[random(2)];
@@ -231,10 +260,6 @@ module.exports = {
       page.step(description);
     }
 
-    // In every other app, only the data of real values arrives. What an old or initial value
-    // needs never does, and the page has to become right without it.
-    // Not in a list. Those can keep a fallback then, with React today too.
-    const onlyRealData = !hasList && random(2) === 0;
     const letDataArrive = async () => {
       // What's shown last can need more data.
       for (let i = 0; i < 8; i++) {
