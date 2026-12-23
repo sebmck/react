@@ -449,20 +449,8 @@ export function attemptSynchronousHydration(fiber: Fiber): void {
       }
       break;
     }
-    case ActivityComponent:
-    case SuspenseComponent: {
-      const root = enqueueConcurrentRenderForLane(fiber, SyncLane);
-      if (root !== null) {
-        scheduleUpdateOnFiber(root, fiber, SyncLane);
-      }
-      flushSyncWork();
-      // If we're still blocked after this, we need to increase
-      // the priority of any promises resolving within this
-      // boundary so that they next attempt also has higher pri.
-      const retryLane = SyncLane;
-      markRetryLaneIfNotHydrated(fiber, retryLane);
-      break;
-    }
+    default:
+      attemptHydrationAtLane(fiber, SyncLane);
   }
 }
 
@@ -477,16 +465,7 @@ function markRetryLaneImpl(fiber: Fiber, retryLane: Lane) {
   }
 }
 
-// Increases the priority of thenables when they resolve within this boundary.
-function markRetryLaneIfNotHydrated(fiber: Fiber, retryLane: Lane) {
-  markRetryLaneImpl(fiber, retryLane);
-  const alternate = fiber.alternate;
-  if (alternate) {
-    markRetryLaneImpl(alternate, retryLane);
-  }
-}
-
-export function attemptContinuousHydration(fiber: Fiber): void {
+function attemptHydrationAtLane(fiber: Fiber, lane: Lane): void {
   if (fiber.tag !== SuspenseComponent && fiber.tag !== ActivityComponent) {
     // We ignore HostRoots here because we can't increase
     // their priority and they should not suspend on I/O,
@@ -494,28 +473,31 @@ export function attemptContinuousHydration(fiber: Fiber): void {
     // Suspense.
     return;
   }
-  const lane = SelectiveHydrationLane;
   const root = enqueueConcurrentRenderForLane(fiber, lane);
   if (root !== null) {
     scheduleUpdateOnFiber(root, fiber, lane);
   }
-  markRetryLaneIfNotHydrated(fiber, lane);
+  if (lane === SyncLane) {
+    flushSyncWork();
+  }
+  // If it still isn't hydrated after this, promises that resolve within it also
+  // have to retry at that priority.
+  markRetryLaneImpl(fiber, lane);
+  if (fiber.alternate !== null) {
+    markRetryLaneImpl(fiber.alternate, lane);
+  }
+}
+
+export function attemptContinuousHydration(fiber: Fiber): void {
+  attemptHydrationAtLane(fiber, SelectiveHydrationLane);
 }
 
 /** @noinline */
 export function attemptHydrationAtCurrentPriority(fiber: Fiber): void {
-  if (fiber.tag !== SuspenseComponent && fiber.tag !== ActivityComponent) {
-    // We ignore HostRoots here because we can't increase
-    // their priority other than synchronously flush it.
-    return;
-  }
-  let lane = requestUpdateLane(fiber);
-  lane = getBumpedLaneForHydrationByLane(lane);
-  const root = enqueueConcurrentRenderForLane(fiber, lane);
-  if (root !== null) {
-    scheduleUpdateOnFiber(root, fiber, lane);
-  }
-  markRetryLaneIfNotHydrated(fiber, lane);
+  attemptHydrationAtLane(
+    fiber,
+    getBumpedLaneForHydrationByLane(requestUpdateLane(fiber)),
+  );
 }
 
 export {findHostInstance};

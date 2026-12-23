@@ -2474,22 +2474,10 @@ export function hydrateProperties(
     listenToNonDelegatedEvent('toggle', domElement);
   }
 
-  if (props.onClick != null) {
-    listenForEventProp(domElement, 'onClick');
-  }
-  if (props.onScroll != null) {
-    listenForEventProp(domElement, 'onScroll');
-  }
-  if (props.onScrollEnd != null) {
-    listenForEventProp(domElement, 'onScrollEnd');
-  }
   for (const propKey in props) {
-    if (
-      // It has the name of an event that nothing listens to yet.
-      typeof registrationNames[propKey] === 'string' &&
-      props[propKey] != null
-    ) {
-      listenToLateEvent(propKey, domElement);
+    // Only events have a name here. Looking at the letters of each prop takes longer.
+    if (registrationNames[propKey] !== undefined && props[propKey] != null) {
+      listenForEventProp(domElement, propKey);
     }
   }
 
@@ -2629,15 +2617,11 @@ export function hydrateText(
   parentProps: null | Object,
 ): boolean {
   const serverText = getServerText(textNode);
-  const isDifferent = serverText !== text;
-  if (
-    isDifferent &&
-    (parentProps === null || parentProps.suppressHydrationWarning !== true) &&
-    !checkForUnmatchedText(serverText, text)
-  ) {
-    return false;
-  }
-  return true;
+  return (
+    serverText === text ||
+    (parentProps !== null && parentProps.suppressHydrationWarning === true) ||
+    checkForUnmatchedText(serverText, text)
+  );
 }
 
 export function diffHydratedText(textNode: Text, text: string): null | string {

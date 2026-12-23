@@ -132,8 +132,7 @@ import {getLaneStorageOfPosition} from './ReactFiberLaneStorage';
 import {findFirstSuspended, canBeLeftOut} from './ReactFiberSuspenseComponent';
 import {popProvider} from './ReactFiberNewContext';
 import {
-  prepareToHydrateHostActivityInstance,
-  prepareToHydrateHostSuspenseInstance,
+  prepareToHydrateBoundary,
   popHydrationState,
   resetHydrationState,
   getIsHydrating,
@@ -959,170 +958,59 @@ function bubbleProperties(completedWork: Fiber) {
   return didBailout;
 }
 
-export function completeDehydratedActivityBoundary(
+// Completes a Suspense or an Activity that is or was dehydrated. Returns true if it's like
+// any other one now.
+export function completeDehydratedBoundary(
   current: Fiber | null,
   workInProgress: Fiber,
-  nextState: ActivityState | null,
 ): boolean {
-  const wasHydrated = popHydrationState(workInProgress);
+  popHydrationState(workInProgress);
+  const nextState: null | ActivityState | SuspenseState =
+    workInProgress.memoizedState;
 
-  if (nextState !== null) {
-    // We might be inside a hydration state the first time we're picking up this
-    // Activity boundary, and also after we've reentered it for further hydration.
-    if (current === null) {
-      if (!wasHydrated) {
-        throw new Error(
-          'A dehydrated suspense component was completed without a hydrated node. ' +
-            'This is probably a bug in React.',
-        );
-      }
-      prepareToHydrateHostActivityInstance(workInProgress);
-      bubbleProperties(workInProgress);
-      if (enableProfilerTimer) {
-        if ((workInProgress.mode & ProfileMode) !== NoMode) {
-          // $FlowFixMe[invalid-compare]
-          const isTimedOutSuspense = nextState !== null;
-          if (isTimedOutSuspense) {
-            // Don't count time spent in a timed out Suspense subtree as part of the base duration.
-            const primaryChildFragment = workInProgress.child;
-            if (primaryChildFragment !== null) {
-              // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
-              workInProgress.treeBaseDuration -=
-                primaryChildFragment.treeBaseDuration as any as number;
-            }
-          }
-        }
-      }
-      return false;
-    } else {
-      emitPendingHydrationWarnings();
-      // We might have reentered this boundary to hydrate it. If so, we need to reset the hydration
-      // state since we're now exiting out of it. popHydrationState doesn't do that for us.
-      resetHydrationState();
-      if ((workInProgress.flags & DidCapture) === NoFlags) {
-        // This boundary did not suspend so it's now hydrated and unsuspended.
-        nextState = workInProgress.memoizedState = null;
-      }
-      // If nothing suspended, we need to schedule an effect to mark this boundary
-      // as having hydrated so events know that they're free to be invoked.
-      // It's also a signal to replay events and the suspense callback.
-      // If something suspended, schedule an effect to attach retry listeners.
-      // So we might as well always mark this.
-      workInProgress.flags |= Update;
-      bubbleProperties(workInProgress);
-      if (enableProfilerTimer) {
-        if ((workInProgress.mode & ProfileMode) !== NoMode) {
-          const isTimedOutSuspense = nextState !== null;
-          if (isTimedOutSuspense) {
-            // Don't count time spent in a timed out Suspense subtree as part of the base duration.
-            const primaryChildFragment = workInProgress.child;
-            if (primaryChildFragment !== null) {
-              // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
-              workInProgress.treeBaseDuration -=
-                primaryChildFragment.treeBaseDuration as any as number;
-            }
-          }
-        }
-      }
-      return false;
-    }
-  } else {
-    // Successfully completed this tree. If this was a forced client render,
-    // there may have been recoverable errors during first hydration
-    // attempt. If so, add them to a queue so we can log them in the
-    // commit phase. We also add them to prev state so we can get to them
-    // from the Suspense Boundary.
+  if (nextState === null || nextState.dehydrated === null) {
+    // It rendered on the client. If that's because something was wrong, report the errors
+    // once this commits. They're also in the state, so that a profiler finds them.
     const hydrationErrors = upgradeHydrationErrorsToRecoverable();
     if (current !== null && current.memoizedState !== null) {
-      const prevState: ActivityState = current.memoizedState;
-      prevState.hydrationErrors = hydrationErrors;
+      current.memoizedState.hydrationErrors = hydrationErrors;
     }
-    // Fall through to normal Offscreen path
     return true;
   }
-}
 
-export function completeDehydratedSuspenseBoundary(
-  current: Fiber | null,
-  workInProgress: Fiber,
-  nextState: SuspenseState | null,
-): boolean {
-  const wasHydrated = popHydrationState(workInProgress);
-
-  if (nextState !== null && nextState.dehydrated !== null) {
-    // We might be inside a hydration state the first time we're picking up this
-    // Suspense boundary, and also after we've reentered it for further hydration.
-    if (current === null) {
-      if (!wasHydrated) {
-        throw new Error(
-          'A dehydrated suspense component was completed without a hydrated node. ' +
-            'This is probably a bug in React.',
-        );
-      }
-      prepareToHydrateHostSuspenseInstance(workInProgress);
-      bubbleProperties(workInProgress);
-      if (enableProfilerTimer) {
-        if ((workInProgress.mode & ProfileMode) !== NoMode) {
-          // $FlowFixMe[invalid-compare]
-          const isTimedOutSuspense = nextState !== null;
-          if (isTimedOutSuspense) {
-            // Don't count time spent in a timed out Suspense subtree as part of the base duration.
-            const primaryChildFragment = workInProgress.child;
-            if (primaryChildFragment !== null) {
-              // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
-              workInProgress.treeBaseDuration -=
-                primaryChildFragment.treeBaseDuration as any as number;
-            }
-          }
-        }
-      }
-      return false;
-    } else {
-      emitPendingHydrationWarnings();
-      // We might have reentered this boundary to hydrate it. If so, we need to reset the hydration
-      // state since we're now exiting out of it. popHydrationState doesn't do that for us.
-      resetHydrationState();
-      if ((workInProgress.flags & DidCapture) === NoFlags) {
-        // This boundary did not suspend so it's now hydrated and unsuspended.
-        nextState = workInProgress.memoizedState = null;
-      }
-      // If nothing suspended, we need to schedule an effect to mark this boundary
-      // as having hydrated so events know that they're free to be invoked.
-      // It's also a signal to replay events and the suspense callback.
-      // If something suspended, schedule an effect to attach retry listeners.
-      // So we might as well always mark this.
-      workInProgress.flags |= Update;
-      bubbleProperties(workInProgress);
-      if (enableProfilerTimer) {
-        if ((workInProgress.mode & ProfileMode) !== NoMode) {
-          const isTimedOutSuspense = nextState !== null;
-          if (isTimedOutSuspense) {
-            // Don't count time spent in a timed out Suspense subtree as part of the base duration.
-            const primaryChildFragment = workInProgress.child;
-            if (primaryChildFragment !== null) {
-              // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
-              workInProgress.treeBaseDuration -=
-                primaryChildFragment.treeBaseDuration as any as number;
-            }
-          }
-        }
-      }
-      return false;
-    }
+  if (current === null) {
+    prepareToHydrateBoundary(workInProgress);
   } else {
-    // Successfully completed this tree. If this was a forced client render,
-    // there may have been recoverable errors during first hydration
-    // attempt. If so, add them to a queue so we can log them in the
-    // commit phase. We also add them to prev state so we can get to them
-    // from the Suspense Boundary.
-    const hydrationErrors = upgradeHydrationErrorsToRecoverable();
-    if (current !== null && current.memoizedState !== null) {
-      const prevState: SuspenseState = current.memoizedState;
-      prevState.hydrationErrors = hydrationErrors;
+    emitPendingHydrationWarnings();
+    // We might have reentered this boundary to hydrate it. If so, we need to reset the hydration
+    // state since we're now exiting out of it. popHydrationState doesn't do that for us.
+    resetHydrationState();
+    if ((workInProgress.flags & DidCapture) === NoFlags) {
+      // This boundary did not suspend so it's now hydrated and unsuspended.
+      workInProgress.memoizedState = null;
     }
-    // Fall through to normal Suspense path
-    return true;
+    // If nothing suspended, we need to schedule an effect to mark this boundary
+    // as having hydrated so events know that they're free to be invoked.
+    // It's also a signal to replay events and the suspense callback.
+    // If something suspended, schedule an effect to attach retry listeners.
+    // So we might as well always mark this.
+    workInProgress.flags |= Update;
   }
+  bubbleProperties(workInProgress);
+  if (
+    enableProfilerTimer &&
+    (workInProgress.mode & ProfileMode) !== NoMode &&
+    workInProgress.memoizedState !== null
+  ) {
+    // Don't count time spent in a timed out Suspense subtree as part of the base duration.
+    const primaryChildFragment = workInProgress.child;
+    if (primaryChildFragment !== null) {
+      // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
+      workInProgress.treeBaseDuration -=
+        primaryChildFragment.treeBaseDuration as any as number;
+    }
+  }
+  return false;
 }
 
 // This is rare. As a part of completeWork, it would be compiled in every app.
@@ -1775,90 +1663,41 @@ function completeWork(
       bubbleProperties(workInProgress);
       return null;
     }
-    case ActivityComponent: {
-      const nextState: null | ActivityState = workInProgress.memoizedState;
-      if (nextState !== null) {
-        workInProgress.flags |= ContextStatic;
-      }
-
-      if (
-        (hydration as any) !== null &&
-        (current === null || current.memoizedState !== null)
-      ) {
-        const fallthroughToNormalOffscreenPath =
-          hydration.completeDehydratedActivityBoundary(
-            current,
-            workInProgress,
-            nextState,
-          );
-        if (!fallthroughToNormalOffscreenPath) {
-          if (workInProgress.flags & ForceClientRender) {
-            popSuspenseHandler(workInProgress);
-            // Special case. There were remaining unhydrated nodes. We treat
-            // this as a mismatch. Revert to client rendering.
-            return workInProgress;
-          } else {
-            popSuspenseHandler(workInProgress);
-            // Did not finish hydrating, either because this is the initial
-            // render or because something suspended.
-            return null;
-          }
-        }
-
-        if ((workInProgress.flags & DidCapture) !== NoFlags) {
-          // We called retryActivityComponentWithoutHydrating and tried client rendering
-          // but now we suspended again. We should never arrive here because we should
-          // not have pushed a suspense handler during that second pass and it should
-          // instead have suspended above.
-          throw new Error(
-            'Client rendering an Activity suspended it again. This is a bug in React.',
-          );
-        }
-
-        // Continue with the normal Activity path.
-      }
-
-      bubbleProperties(workInProgress);
-      return null;
-    }
+    case ActivityComponent:
     case SuspenseComponent: {
       const nextState: null | SuspenseState = workInProgress.memoizedState;
       if (nextState !== null) {
         workInProgress.flags |= ContextStatic;
       }
 
-      // Special path for dehydrated boundaries. We may eventually move this
-      // to its own fiber type so that we can add other kinds of hydration
-      // boundaries that aren't associated with a Suspense tree. In anticipation
-      // of such a refactor, all the hydration logic is contained in
-      // this branch.
       if (
         (hydration as any) !== null &&
         (current === null ||
           (current.memoizedState !== null &&
-            current.memoizedState.dehydrated !== null))
+            current.memoizedState.dehydrated !== null)) &&
+        !hydration.completeDehydratedBoundary(current, workInProgress)
       ) {
-        const fallthroughToNormalSuspensePath =
-          hydration.completeDehydratedSuspenseBoundary(
-            current,
-            workInProgress,
-            nextState,
-          );
-        if (!fallthroughToNormalSuspensePath) {
-          if (workInProgress.flags & ForceClientRender) {
-            popSuspenseHandler(workInProgress);
-            // Special case. There were remaining unhydrated nodes. We treat
-            // this as a mismatch. Revert to client rendering.
-            return workInProgress;
-          } else {
-            popSuspenseHandler(workInProgress);
-            // Did not finish hydrating, either because this is the initial
-            // render or because something suspended.
-            return null;
-          }
-        }
+        popSuspenseHandler(workInProgress);
+        // Either this is the initial render, or something suspended. If something was left
+        // in the HTML that didn't hydrate, it's a mismatch, and it renders on the client.
+        return workInProgress.flags & ForceClientRender ? workInProgress : null;
+      }
 
-        // Continue with the normal Suspense path.
+      if (workInProgress.tag === ActivityComponent) {
+        if (
+          (hydration as any) !== null &&
+          current !== null &&
+          current.memoizedState !== null &&
+          (workInProgress.flags & DidCapture) !== NoFlags
+        ) {
+          // While it renders on the client, it has no handler. So a parent should have
+          // handled what suspended.
+          throw new Error(
+            'Client rendering an Activity suspended it again. This is a bug in React.',
+          );
+        }
+        bubbleProperties(workInProgress);
+        return null;
       }
 
       popSuspenseHandler(workInProgress);
