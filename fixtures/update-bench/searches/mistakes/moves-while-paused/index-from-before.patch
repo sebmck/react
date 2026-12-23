@@ -1,0 +1,48 @@
+diff --git b/packages/react-reconciler/src/ReactFiberPermanentTree.js a/packages/react-reconciler/src/ReactFiberPermanentTree.js
+index 088bdbcf2e..20ccdd376c 100644
+--- b/packages/react-reconciler/src/ReactFiberPermanentTree.js
++++ a/packages/react-reconciler/src/ReactFiberPermanentTree.js
+@@ -138,6 +138,7 @@ export function markViewTransitionInParents(viewTransition: Fiber): void {
+ function moveContent(work: Fiber, permanent: Fiber): void {
+   permanent.pendingProps = work.pendingProps;
+   permanent.memoizedProps = work.memoizedProps;
++  permanent.index = work.index;
+   permanent.flags = work.flags;
+   permanent.lanes = work.lanes;
+   permanent.alternate = null;
+@@ -209,7 +210,7 @@ function settleChildren(
+ ): void {
+   let child = firstChild;
+   if (hasPartialChildren(work)) {
+-    // The list of children stays as it is, and so does their index.
++    // The list of children stays as it is.
+     while (child !== null) {
+       const childPermanent: Fiber = child.alternate as any;
+       if (
+@@ -234,7 +235,6 @@ function settleChildren(
+     if (childPermanent !== null) {
+       kept = childPermanent;
+       settle(child, childPermanent, depth);
+-      kept.index = child.index;
+     }
+     kept.return = permanent;
+     if (previous === null) {
+diff --git b/packages/react-reconciler/src/ReactChildFiber.js a/packages/react-reconciler/src/ReactChildFiber.js
+index 6121236027..10ae23a87e 100644
+--- b/packages/react-reconciler/src/ReactChildFiber.js
++++ a/packages/react-reconciler/src/ReactChildFiber.js
+@@ -464,13 +464,8 @@ function createOrTakeFiber(
+ }
+ 
+ export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
+-  const earlyWork = getEarlyRenderedWork(current, pendingProps);
+-  if (earlyWork !== null) {
+-    // It can have moved if the render was paused since.
+-    earlyWork.index = current.index;
+-    return earlyWork;
+-  }
+   return (
++    getEarlyRenderedWork(current, pendingProps) ||
+     reuseChild(current, pendingProps) ||
+     createWorkInProgress(current, pendingProps)
+   );

@@ -14,7 +14,8 @@
 //   DEV=1            Development builds. STRICT=1 also puts StrictMode around each app.
 //   PAUSE=0          Renders never pause. Then each commit has to be the same too.
 //   SHOW=10          Print the first 10 differences of each search, instead of 2.
-//   JOBS=4           How many run at the same time. The default is one for each processor.
+//   JOBS=4           How many run at the same time. The default is CORES, which the queue of a
+//                    server sets, or one for each processor.
 //
 // It exits with 1 if anything is different, or wrong in one of them.
 //
@@ -156,7 +157,9 @@ function runInProcess(part) {
 }
 
 async function runParts(parts) {
-  const jobs = Number(process.env.JOBS || os.availableParallelism());
+  const jobs = Number(
+    process.env.JOBS || process.env.CORES || os.availableParallelism()
+  );
   const waiting = parts.map((part, index) => ({part, index}));
   const results = [];
   await Promise.all(
