@@ -30,7 +30,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 | **Is it faster?** | In Chrome, more things are faster than slower: [everything we time](#whats-slower) | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.5x as long](BRANCH.md#known-gaps) |
 | **Does the larger bundle matter?** | We don't know yet. React is 14 to 22% larger, which is 2 to 3% of [a real app](#real-apps). We're measuring from which click on someone is better off, on fast and slow connections | On a slow connection, [a small page shows a bit later](BRANCH.md#known-gaps) |
 | **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 57% of the functions for the edge. Most of it is only measured in Chrome so far. Real Safari and phones aren't measured at all |
-| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the [graphs for each browser](#in-each-browser) still only have those | Nearly all benchmarks are our own. Speedometer, js-framework-benchmark and JetStream, which others made, come next |
+| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the [graphs for each browser](#in-each-browser) still only have those | Nearly all benchmarks are our own. Speedometer, js-framework-benchmark and JetStream, which others made, come next |
 
 ## How the numbers stay honest
 
@@ -125,7 +125,18 @@ One small thing changes, again and again, after a warm-up. [The benchmark](fixtu
 
 What someone waits for in an app with pages, forms, a table, a feed and a dialog, on a slow processor. Most of that is the browser’s own work, so nearly everything looks the same.
 
-**With Vite 8, opening a page and the first click are slower than this says.** These apps are bundled with esbuild, and React is in the page as text instead of in a file of its own. Neither is what a new Vite app does, and esbuild favors us: the browser reads all of React today’s file twice with it, and only once with Vite 8’s bundler. With that and React in a file, on a slower server, the first click while a page opens is done after 58 ms instead of 49, and opening a page after 59 instead of 54. The runs are far apart, but all six numbers that we took point the same way. We’re measuring everything again like this, on the same Mac as the rest and with webpack too.
+**With Vite 8 and webpack, the first click while a page opens is slower than with React today.** The graphs below are bundled with esbuild, and React is in the page as text. That favors us, because the browser reads all of React today’s file twice with esbuild. So here is what new apps do, with React in a file of its own, for release a225940c1c on the same Mac:
+
+| From React today to this branch | Vite 8, slow | Vite 8, fast | webpack, slow | webpack, fast |
+| --- | --- | --- | --- | --- |
+| First click while a page opens, until React is done | 🔴 59.1 → 69.0 ms | 🔴 14.1 → 16.6 ms | 🔴 65.0 → 72.4 ms | 🔴 14.3 → 15.7 ms |
+| The same, until people see it | 🔴 76.1 → 87.4 ms | 🔴 16.6 → 18.9 ms | 🔴 82.4 → 89.9 ms | 🔴 17.0 → 18.3 ms |
+| Open a page from a server, until React is done | 🔴 59.7 → 66.9 ms | ⚪ 13.8 → 15.6 ms | ⚪ 64.4 → 68.8 ms | ⚪ 14.1 → 15.6 ms |
+| Open a page, until React is done | ⚪ 71.4 → 78.9 ms | ⚪ 15.3 → 20.1 ms | ⚪ 72.2 → 75.0 ms | ⚪ 18.8 → 16.8 ms |
+| The same, until people see it | ⚪ 146.5 → 153.4 ms | ⚪ 25.7 → 32.0 ms | ⚪ 143.9 → 144.0 ms | ⚪ 29.7 → 27.1 ms |
+| Load React | 🔴 10.0 → 11.0 ms | ⚪ 10.3 → 11.2 ms | 🟢 13.2 → 10.5 ms | ⚪ 8.7 → 9.2 ms |
+
+🔴 and 🟢 are only there if the difference is larger than the noise, and ⚪ is unclear. Each is the median of 15 runs. “Slow” means that the page is slowed down 6 times, but not the thread that reads scripts, so a slow phone may be different. The other actions of this app still have to be measured like this.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-seen-dark.png">
