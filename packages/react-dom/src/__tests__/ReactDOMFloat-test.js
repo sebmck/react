@@ -5903,6 +5903,58 @@ body {
     expect(document.body.textContent).not.toContain('loading...');
   });
 
+  it('finishes hidden content that needs a stylesheet once the content around it is ready', async () => {
+    const resolves = [];
+    const createData = () => new Promise(r => resolves.push(r));
+    function Data({data, children}) {
+      if (data !== null) {
+        React.use(data);
+      }
+      return children;
+    }
+    const render = (visibleData, hiddenData) =>
+      root.render(
+        <Suspense fallback="Loading">
+          <React.Activity mode="hidden">
+            <div>
+              <Data data={hiddenData}>
+                hidden
+                <link rel="stylesheet" href="A" precedence="default" />
+              </Data>
+            </div>
+          </React.Activity>
+          <Data data={visibleData}>visible</Data>
+        </Suspense>,
+      );
+    const flush = async () => {
+      for (let i = 0; i < 4; i++) {
+        await waitForAll([]);
+        Scheduler.unstable_advanceTime(1000);
+        jest.advanceTimersByTime(1000);
+        await waitForAll([]);
+        loadPreloads();
+        loadStylesheets();
+        Scheduler.unstable_clearLog();
+      }
+    };
+    const root = ReactDOMClient.createRoot(container);
+    // What's hidden hasn't rendered yet.
+    ReactDOM.flushSync(() => render(null, null));
+    expect(container.textContent).toBe('visible');
+
+    render(createData(), createData());
+    await flush();
+    expect(container.textContent).toContain('Loading');
+
+    // The boundary shows its content, and renders what's hidden in it at the same time.
+    resolves.forEach(resolve => resolve());
+    await flush();
+    expect(getMeaningfulChildren(container)).toEqual([
+      <div style="display: none;">hidden</div>,
+      'visible',
+    ]);
+  });
+
   it('does not wait for stylesheets of completed fallbacks', async () => {
     function Unblock({value}) {
       resolveText(value);

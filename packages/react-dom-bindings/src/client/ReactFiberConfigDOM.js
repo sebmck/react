@@ -1347,6 +1347,7 @@ function hideOrUnhideDehydratedBoundary(
         textNode.nodeValue = '';
       } else {
         textNode.nodeValue = textNode._stashedText || '';
+        textNode._stashedText = undefined;
       }
     }
   });
