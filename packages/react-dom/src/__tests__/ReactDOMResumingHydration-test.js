@@ -485,6 +485,29 @@ describe('ReactDOMResumingHydration', () => {
     },
   );
 
+  it('renders something new that reads a store after a page was hydrated', async () => {
+    function Reader() {
+      return React.useSyncExternalStore(
+        () => () => {},
+        () => 'store',
+        () => 'store',
+      );
+    }
+    container.innerHTML = ReactDOMServer.renderToString(<Reader />);
+    await act(() => ReactDOMClient.hydrateRoot(container, <Reader />));
+
+    let show;
+    function App() {
+      const [isShown, setIsShown] = React.useState(false);
+      show = setIsShown;
+      return isShown ? <Reader /> : null;
+    }
+    const other = document.createElement('div');
+    await act(() => ReactDOMClient.createRoot(other).render(<App />));
+    await act(() => React.startTransition(() => show(true)));
+    expect(other.textContent).toBe('store');
+  });
+
   it('retries a boundary like every other one if its fallback rendered again', async () => {
     let resolve;
     const data = new Promise(r => (resolve = r));
