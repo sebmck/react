@@ -2778,6 +2778,32 @@ body {
     ]);
   });
 
+  it('does not take the preload of a module for that of a stylesheet', async () => {
+    const getLinks = () =>
+      Array.from(document.head.querySelectorAll('link'), link => [
+        link.rel,
+        link.getAttribute('as'),
+        link.getAttribute('href'),
+      ]);
+    function App({show}) {
+      ReactDOM.preloadModule('/a', {as: 'style'});
+      return show ? (
+        <link rel="stylesheet" href="/a" precedence="default" />
+      ) : null;
+    }
+    const root = ReactDOMClient.createRoot(container);
+    root.render(<App />);
+    await waitForAll([]);
+    expect(getLinks()).toEqual([['modulepreload', 'style', '/a']]);
+
+    React.startTransition(() => root.render(<App show={true} />));
+    await waitForAll([]);
+    expect(getLinks()).toEqual([
+      ['modulepreload', 'style', '/a'],
+      ['preload', 'style', '/a'],
+    ]);
+  });
+
   it('hydrates a <link> without a rel in the head', async () => {
     // It isn't hoisted, because it's unknown what it's for.
     const app = (

@@ -5027,23 +5027,11 @@ function preload(href: string, as: string, options?: ?PreloadImplOptions) {
     } else {
       preloadSelector += getAttributeSelector('href', href);
     }
-    // Some preloads are keyed under their selector. This happens when the preload is for
-    // an arbitrary type. Other preloads are keyed under the resource key they represent a preload for.
-    // Here we figure out which key to use to determine if we have a preload already.
-    let key = preloadSelector;
-    let resourceSelector = null;
-    if (as === 'style') {
-      key = getStyleKey(href);
-      resourceSelector = getStylesheetSelectorFromKey(key);
-    } else if (as === 'script') {
-      key = getScriptKey(href);
-      resourceSelector = getScriptSelectorFromKey(key);
-    }
     const instance = insertPreload(
       ownerDocument,
-      key,
+      as,
+      href,
       preloadSelector,
-      resourceSelector,
       Object.assign(
         {
           rel: 'preload',
@@ -5073,26 +5061,14 @@ function preloadModule(href: string, options?: ?PreloadModuleImplOptions) {
       'as',
       as,
     )}${getAttributeSelector('href', href)}`;
-    // See preload for how this is keyed.
-    let key = preloadSelector;
-    let resourceSelector = null;
-    switch (as) {
-      case 'audioworklet':
-      case 'paintworklet':
-      case 'serviceworker':
-      case 'sharedworker':
-      case 'worker':
-      case 'script': {
-        key = getScriptKey(href);
-        resourceSelector = getScriptSelectorFromKey(key);
-        break;
-      }
-    }
     insertPreload(
       ownerDocument,
-      key,
+      // A module is never the preload of a stylesheet, also not with as="style".
+      /^(script|(audio|paint)worklet|(service|shared)?worker)$/.test(as)
+        ? 'script'
+        : '',
+      href,
       preloadSelector,
-      resourceSelector,
       Object.assign(
         {
           rel: 'modulepreload',
@@ -5107,11 +5083,24 @@ function preloadModule(href: string, options?: ?PreloadModuleImplOptions) {
 // Returns the element if there was neither a preload nor the resource itself.
 function insertPreload(
   ownerDocument: Document,
-  key: string,
+  // What this loads early, if it can also be there itself: 'style' or 'script'.
+  resourceType: string,
+  href: string,
   preloadSelector: string,
-  resourceSelector: null | string,
   props: PreloadProps | PreloadModuleProps,
 ): null | Instance {
+  // Some preloads are keyed under their selector. This happens when the preload is for
+  // an arbitrary type. Other preloads are keyed under the resource key they represent a preload for.
+  // Here we figure out which key to use to determine if we have a preload already.
+  let key = preloadSelector;
+  let resourceSelector = null;
+  if (resourceType === 'style') {
+    key = getStyleKey(href);
+    resourceSelector = getStylesheetSelectorFromKey(key);
+  } else if (resourceType === 'script') {
+    key = getScriptKey(href);
+    resourceSelector = getScriptSelectorFromKey(key);
+  }
   if (preloadPropsMap.has(key)) {
     return null;
   }
