@@ -297,8 +297,9 @@ describe('ReactDOMDirectUpdates', () => {
             name.startsWith('__reactFiber$'),
           );
           const row = node[key].return;
-          let {index} = row;
-          Object.defineProperty(row, 'index', {
+          const name = getFieldName(row, 'index');
+          let index = row[name];
+          Object.defineProperty(row, name, {
             get() {
               looks++;
               return index;
@@ -3992,7 +3993,8 @@ describe('ReactDOMDirectUpdates', () => {
     await waitForPaint([]);
     expect(container.textContent).toBe('store11');
     // The hidden content of a boundary would render in this lane.
-    expect(root._internalRoot.pendingLanes).toBe(0);
+    const fiberRoot = root._internalRoot;
+    expect(fiberRoot[getFieldName(fiberRoot, 'pendingLanes')]).toBe(0);
     await waitForAll([]);
   });
 
@@ -4033,7 +4035,8 @@ describe('ReactDOMDirectUpdates', () => {
     React.startTransition(() => setCount(1));
     await waitForAll(['slow']);
     expect(container.innerHTML).toBe('<main><div></div>falsefalse</main>');
-    expect(root._internalRoot.pendingLanes).toBe(0);
+    const fiberRoot = root._internalRoot;
+    expect(fiberRoot[getFieldName(fiberRoot, 'pendingLanes')]).toBe(0);
   });
 
   // A transition removed it and paused. What it had to clean up was decided then.

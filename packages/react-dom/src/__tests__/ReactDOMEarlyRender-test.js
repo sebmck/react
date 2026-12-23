@@ -1958,7 +1958,7 @@ describe('ReactDOMEarlyRender', () => {
       Scheduler.unstable_flushUntilNextPaint();
       expect(container.textContent).toBe('bstoreb');
       // Everything is done, so there's nothing left to try.
-      expect(fiberRoot.pendingLanes).toBe(0);
+      expect(fiberRoot[getFieldName(fiberRoot, 'pendingLanes')]).toBe(0);
       // And it still finds out if the store changes before this commits, also silently.
       shown.length = 0;
       await act(() =>
