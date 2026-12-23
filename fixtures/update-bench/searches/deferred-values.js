@@ -6,8 +6,12 @@
 // looks wrong. So this knows what has to be there once all data has arrived: only real values.
 // The data of the other values may never arrive.
 //
+// Most components also read a context, because that leaves a lane on them too. A third of the
+// apps only load, and it looks at all of them before the last update: an update brings back
+// what was lost.
+//
 // It hardly notices if React doesn't render the real value behind a fallback that never goes
-// away: only 4 of 3,000 apps do. ReactDOMRenderBehindFallback-test.js is what checks that.
+// away: only 16 of 3,000 apps do. ReactDOMRenderBehindFallback-test.js is what checks that.
 //
 // Two components also defer the same value, and one of them another one too. React may render
 // deferred values one after the other, but these two have to change in the same commit. In about
@@ -39,6 +43,10 @@ module.exports = {
     const waitingValues = [];
     const otherNames = [];
 
+    // Every third app only loads: its data arrives in parts, and nothing else happens. An
+    // update renders everything again, and that brings back what was lost.
+    const onlyLoads = random(3) === 0;
+
     function createNode(depth) {
       nodesLeft--;
       const id = nextId++;
@@ -48,23 +56,27 @@ module.exports = {
         if (hasOwnState) {
           withOwnState.add(id);
         }
-        const hasInitial = random(2) === 0;
-        const waits = [null, 'use', 'throw'][random(3)];
+        const hasInitial = random(onlyLoads ? 4 : 2) > 0;
+        const waits = [null, 'use', 'throw'][onlyLoads ? 0 : random(3)];
         if (waits !== null) {
           waitingValues.push(id);
           if (hasInitial) {
             otherNames.push(`${id}: initial`);
           }
         }
+        // How many contexts it reads. A context that changes also leaves a lane on it.
+        const contexts = onlyLoads ? 1 + random(2) : random(3);
         // With a state of its own, only this component updates, without what's around it.
-        return {kind: 'deferred', id, hasInitial, hasOwnState, waits};
+        return {kind: 'deferred', id, hasInitial, hasOwnState, waits, contexts};
       }
       const kind = KINDS[random(KINDS.length)];
       isOn.set(id, random(3) > 0);
       const order = ORDERS[random(ORDERS.length)];
       // Something else in it that waits.
-      const waits = random(3) === 0;
-      if (waits) {
+      const waits =
+        random(onlyLoads ? 2 : 3) === 0 ? ['use', 'throw'][random(2)] : null;
+      const waitsFirst = random(2) === 0;
+      if (waits !== null) {
         otherNames.push(`data of ${id}`);
       }
       if (kind === 'list') {
@@ -75,6 +87,7 @@ module.exports = {
         id,
         order,
         waits,
+        waitsFirst,
         children: Array.from({length: 1 + random(3)}, () =>
           createNode(depth + 1)
         ),
@@ -91,11 +104,20 @@ module.exports = {
         throw promise;
       }
     }
-    function Waits({id}) {
-      read(`data of ${id}`, 'throw');
+    function Waits({id, how}) {
+      read(`data of ${id}`, how);
       return null;
     }
-    function Deferred({node: {id, hasInitial, hasOwnState, waits}, value}) {
+    function Deferred({
+      node: {id, hasInitial, hasOwnState, waits, contexts},
+      value,
+    }) {
+      if (contexts > 0) {
+        React.useContext(SharedContext);
+      }
+      if (contexts > 1) {
+        React.useContext(OtherContext);
+      }
       const [ownValue, setOwnValue] = React.useState(value);
       const realValue = hasOwnState ? ownValue : value;
       const shown = hasInitial
@@ -110,7 +132,7 @@ module.exports = {
       if (waits !== null) {
         read(`${id}: ${shown}`, waits);
       }
-      return h('b', {'data-id': id}, String(shown));
+      return h('b', {'data-id': id, 'data-real': realValue}, String(shown));
     }
 
     function render(node) {
@@ -119,11 +141,14 @@ module.exports = {
         return h(Deferred, {key: id, node, value: values.get(id)});
       }
       const children = node.children.map(render);
-      const other = node.waits ? h(Waits, {key: 'waits', id}) : null;
+      if (node.waits !== null) {
+        const other = h(Waits, {key: 'waits', id, how: node.waits});
+        children.splice(node.waitsFirst ? 0 : children.length, 0, other);
+      }
       const isShown = isOn.get(id);
       switch (kind) {
         case 'boundary':
-          return h(Suspense, {key: id, fallback: 'Loading'}, children, other);
+          return h(Suspense, {key: id, fallback: 'Loading'}, children);
         case 'list':
           return h(SuspenseList, {key: id, revealOrder: node.order}, children);
         case 'activity':
@@ -134,7 +159,7 @@ module.exports = {
           );
         case 'toggle':
           return isShown
-            ? h(Suspense, {key: id, fallback: 'Loading'}, children, other)
+            ? h(Suspense, {key: id, fallback: 'Loading'}, children)
             : null;
         default:
           return h('div', {key: id}, children);
@@ -180,6 +205,9 @@ module.exports = {
       h(Two, null)
     );
 
+    if (onlyLoads) {
+      otherNames.push('data of page');
+    }
     const tree = [createNode(0), createNode(0)];
     const {container, render: renderRoot} = page.createRoot();
     const update = () =>
@@ -187,13 +215,26 @@ module.exports = {
         h(
           SharedContext,
           {value: shared},
-          h(OtherContext, {value: other}, sharedContent),
-          h(Suspense, {fallback: 'Loading'}, tree.map(render))
+          // It would load at another time than the rest.
+          onlyLoads ? null : h(OtherContext, {value: other}, sharedContent),
+          h(
+            Suspense,
+            {fallback: 'Loading'},
+            onlyLoads ? h(Waits, {id: 'page', how: 'use'}) : null,
+            tree.map(render)
+          )
         )
       );
     const priorities = ['urgent', 'default', 'transition'];
     page.update(priorities[random(3)], update);
     page.step('mount');
+    if (onlyLoads && random(2) === 0) {
+      // The page comes first, and then what's in it.
+      await page.settle();
+      page.resolveName('data of page');
+      await page.settle();
+      page.step('the page arrives');
+    }
 
     // In every other app, only the data of real values arrives. What an old or initial value
     // needs never does, and the page has to become right without it.
@@ -217,7 +258,7 @@ module.exports = {
     const ids = Array.from(values.keys());
     const switches = Array.from(isOn.keys());
     for (let i = 6 + random(12); i > 0; i--) {
-      const kind = random(10);
+      const kind = onlyLoads ? 5 + random(3) : random(10);
       const priority = priorities[random(3)];
       let description;
       if (kind < 3) {
@@ -240,7 +281,11 @@ module.exports = {
         page.update(priority, update);
         description = `${priority}: switch ${id}`;
       } else if (kind < 7) {
-        page.resolveName(pickName());
+        page.resolveName(
+          onlyLoads && otherNames.length > 0 && random(2) === 0
+            ? otherNames[random(otherNames.length)]
+            : pickName()
+        );
         description = 'some data arrives';
       } else if (kind === 8) {
         const urgent = priorities[random(2)];
@@ -257,7 +302,9 @@ module.exports = {
         page.letTimePass(time);
         description = `${time} ms later`;
       }
-      if (random(3) > 0) {
+      if (onlyLoads && random(2) === 0) {
+        await page.settle();
+      } else if (random(3) > 0) {
         await page.tasks();
       }
       page.step(description);
@@ -269,6 +316,7 @@ module.exports = {
         if (onlyRealData) {
           values.forEach((value, id) => page.resolveName(`${id}: ${value}`));
           switches.forEach(id => page.resolveName(`data of ${id}`));
+          page.resolveName('data of page');
           page.resolveName(`shared ${shared}`);
         } else {
           page.resolve();
@@ -280,6 +328,12 @@ module.exports = {
     page.step(
       onlyRealData ? 'the real data has arrived' : 'everything has arrived'
     );
+    // The next update can bring back a value that was lost, so this looks before that.
+    container.querySelectorAll('b').forEach(({dataset, textContent}) => {
+      if (textContent !== dataset.real) {
+        page.fail(`${dataset.id} keeps ${textContent}, not ${dataset.real}`);
+      }
+    });
     // Something that waited has a state from when it mounted.
     page.update('default', () => {
       setters.forEach((setOwnValue, id) => setOwnValue(values.get(id)));
