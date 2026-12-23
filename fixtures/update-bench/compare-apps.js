@@ -64,6 +64,9 @@
  *                     only compares the page, the inputs and the errors once
  *                     everything is done, because the order depends on how much a
  *                     build renders. The end of the output says how often it happened.
+ *                     Some deferred values have old or first values whose data never
+ *                     comes, and the page has to be right without it. React today
+ *                     often renders without an end then, so this takes longer.
  *     roots           A second root in the same document, with its own components. Its
  *                     updates are in the same transitions as those of the first one.
  *                     With `time`, view transitions take time too, so that both
@@ -788,6 +791,32 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
     return createElement('dfn', null, state, renderChildren(node, id, state));
   }
 
+  // Only the old or first value needs data, and that never comes. So the boundary around this
+  // can't keep its fallback.
+  const dataThatNeverComes = new Promise(() => {});
+  function WaitsForOldValue({value, hasFirstValue}) {
+    const deferred = hasFirstValue
+      ? React.useDeferredValue(value, 'first')
+      : React.useDeferredValue(value);
+    if (deferred !== value) {
+      React.use(dataThatNeverComes);
+    }
+    return createElement('b', null, 'value ', deferred);
+  }
+  // With memo, so that nothing else renders it again.
+  const WaitingValue = React.memo(function WaitingValue({id, value}) {
+    return createElement(
+      React.Suspense,
+      {fallback: createElement('s', null, 'waiting for the value of ', id)},
+      createElement(WaitsForOldValue, {
+        // It mounts again with each value.
+        key: value % 3 === 2 ? value : 'same',
+        value,
+        hasFirstValue: value % 3 === 2,
+      })
+    );
+  });
+
   function DeferredValue({node, id}) {
     trackRender(id);
     const state = useCounter(id);
@@ -801,6 +830,9 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
       state,
       '~',
       deferred,
+      app.time !== null && node.variant === 2
+        ? createElement(WaitingValue, {id, value: state})
+        : null,
       renderChildren(node, id, deferred)
     );
   }
