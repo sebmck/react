@@ -13,9 +13,9 @@
     "Seed 1931, step 12: different log [b5212b05]": "onMouseEnter runs once for a parent. In React today, it can run twice while the page hydrates",
     "Seed 464, step 6: different log [13956095]": "HTML that arrives while its content is hidden hydrates. In React today, it stays as the server sent it",
     "Seed 470, step 10: different DOM [63438d6b]": "HTML that arrives while its content is hidden hydrates. In React today, it stays as the server sent it",
-    "Seed 980, step 13: different steps [c2adb428]": "What someone typed before the page hydrated also reaches onChange",
+    "Seed 980, step 13: different steps [c2adb428]": "HTML that arrives while its content is hidden hydrates. In React today, it stays as the server sent it",
     "Seed 1304, step 14: different DOM [0b8744f5]": "HTML that arrives while its content is hidden hydrates. In React today, it stays as the server sent it",
-    "Seed 1834, step 14: different log [86a701ec]": "A focus event in a part that isn’t hydrated yet reaches the app once it is. React today drops it"
+    "Seed 1834, step 14: different log [86a701ec]": "A focus event in a part that isn’t hydrated yet reaches the app once it is. In this case, React today doesn’t send it again"
   },
   "props-today": {
     "Seed 145, step 12: input on <input> [b53cc8af]": "While someone composes text, React does not write to the field (#20065)",
