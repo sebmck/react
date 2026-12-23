@@ -189,12 +189,50 @@ function createRareComponents(React, ReactDOM, tools) {
     );
   }
 
+  function Preloads({node, id, value}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const preload = number => {
+      const file = `https://example.com/${number % 4}`;
+      ReactDOM.prefetchDNS(`https://${number % 3}.example.com`);
+      ReactDOM.preconnect(file, {crossOrigin: number % 2 ? 'anonymous' : ''});
+      ReactDOM.preload(`${file}.css`, {as: 'style'});
+      ReactDOM.preload(`${file}.png`, {as: 'image', fetchPriority: 'high'});
+      ReactDOM.preinit(`${file}.js`, {as: 'script'});
+      ReactDOM.preloadModule(`${file}.mjs`);
+    };
+    if (node.variant === 0) {
+      preload(state);
+    }
+    React.useLayoutEffect(() => {
+      if (node.variant === 1) {
+        preload(state + 1);
+      }
+      const {head} = globalThis.document;
+      const links = [...head.querySelectorAll('link, script, title, meta')];
+      log(`head ${links.map(it => it.href || it.src || it.outerHTML)}`);
+    }, [node, state]);
+    return createElement(
+      'div',
+      getPathProps(id),
+      // React today leaves these where the server put them, and this branch moves them.
+      tools.isHydrated || state % 3 === 2
+        ? null
+        : createElement('title', null, `title ${id} ${state % 2}`),
+      node.variant === 2 && !tools.isHydrated
+        ? createElement('meta', {name: 'm' + (state % 2), content: id})
+        : null,
+      renderChildren(node, id, value)
+    );
+  }
+
   const kinds = [
     ForwardsRef,
     HasProfiler,
     FragmentWithRef,
     CustomElements,
     Styled,
+    Preloads,
   ];
 
   return function Rare(props) {
