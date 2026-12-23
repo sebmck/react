@@ -21,12 +21,14 @@ let root;
 let log;
 let commitsOfRoot;
 
+// ReactDOMOnlyUpdateFlat-test.js runs these a second time.
+const isFlat = global.isFlatRun === true;
+
 // If one component updates and nothing else is going on, React doesn't go through the root.
 describe('ReactDOMOnlyUpdate', () => {
   beforeEach(() => {
     jest.resetModules();
-    // Otherwise components far below get fibers in development, see isDeep.
-    global.__FLAT__ = false;
+    global.__FLAT__ = isFlat;
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
@@ -74,7 +76,9 @@ describe('ReactDOMOnlyUpdate', () => {
   }
 
   function expectNoCommitOfRoot() {
-    expect(commitsOfRoot).toBe(0);
+    if (!__DEV__ || !isFlat) {
+      expect(commitsOfRoot).toBe(0);
+    }
   }
 
   let setState;
@@ -1509,7 +1513,7 @@ describe('ReactDOMOnlyUpdate', () => {
         ReactDOM.flushSync(() => setState(2));
         expect(getText()).toBe('0');
         if (!__DEV__) {
-          expect(commitsOfRoot).toBe(0);
+          expectNoCommitOfRoot();
         }
       });
       expect(log).toEqual(['render 2']);

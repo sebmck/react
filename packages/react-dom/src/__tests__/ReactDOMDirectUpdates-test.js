@@ -19,6 +19,9 @@ let getFieldName;
 let waitFor;
 let waitForAll;
 
+// ReactDOMDirectUpdatesFlat-test.js runs these a second time.
+const isFlat = global.isFlatRun === true;
+
 // Elements whose props or text change are updated without fibers. See
 // ReactFiberDirectUpdates.
 describe('ReactDOMDirectUpdates', () => {
@@ -29,8 +32,7 @@ describe('ReactDOMDirectUpdates', () => {
 
   beforeEach(() => {
     jest.resetModules();
-    // Otherwise components far below get fibers in development, see isDeep.
-    global.__FLAT__ = false;
+    global.__FLAT__ = isFlat;
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
@@ -2619,6 +2621,8 @@ describe('ReactDOMDirectUpdates', () => {
         node => node.id + node.title,
       );
 
+    const maxFibers = __DEV__ && isFlat ? Infinity : 5;
+
     // How many fibers the last commit had.
     async function countFibers(callback) {
       const [key] = Object.keys(container).filter(name =>
@@ -2755,14 +2759,14 @@ describe('ReactDOMDirectUpdates', () => {
       });
       expect(log).toEqual(['a', 'c']);
       expect(getTitles()).toEqual(['a1', 'b0', 'c1']);
-      expect(forState).toBeLessThan(5);
+      expect(forState).toBeLessThan(maxFibers);
       log = [];
       const forContext = await countFibers(() =>
         root.render(<App value={1} />),
       );
       expect(log).toEqual(['b']);
       expect(getTitles()).toEqual(['a1', 'b1', 'c1']);
-      expect(forContext).toBeLessThan(5);
+      expect(forContext).toBeLessThan(maxFibers);
     });
 
     it('gets there without fibers however deep it is', async () => {
@@ -2816,11 +2820,13 @@ describe('ReactDOMDirectUpdates', () => {
           const getTitle = () => container.querySelector('#leaf').title;
           await render(<App value={0} context={0} />);
           log = [];
-          expect(await countFibers(() => setters.leaf(1))).toBeLessThan(5);
+          expect(await countFibers(() => setters.leaf(1))).toBeLessThan(
+            maxFibers,
+          );
           expect(getTitle()).toBe('0 1 0');
           expect(
             await countFibers(() => root.render(<App value={0} context={1} />)),
-          ).toBeLessThan(5);
+          ).toBeLessThan(maxFibers);
           expect(getTitle()).toBe('0 1 1');
           expect(log).toEqual(['leaf', 'leaf']);
           log = [];
@@ -4817,7 +4823,9 @@ describe('ReactDOMDirectUpdates', () => {
         'layout fallback',
         'effect fallback',
       ]);
-      expect(didNeedFiber).toBe(false);
+      if (!__DEV__ || !isFlat) {
+        expect(didNeedFiber).toBe(false);
+      }
       log = [];
 
       await act(() => resolve('data'));
@@ -4895,7 +4903,9 @@ describe('ReactDOMDirectUpdates', () => {
       expect(container.innerHTML).toBe(
         '<main>loading firstloading second</main>',
       );
-      expect(didNeedFiber).toBe(false);
+      if (!__DEV__ || !isFlat) {
+        expect(didNeedFiber).toBe(false);
+      }
 
       await act(() => second.resolve('2'));
       expect(container.innerHTML).toBe(
@@ -4963,7 +4973,9 @@ describe('ReactDOMDirectUpdates', () => {
         const didNeedFiber = await needsFiber(main, () =>
           ReactDOM.flushSync(() => setPage({...move, page})),
         );
-        expect(didNeedFiber).toBe(false);
+        if (!__DEV__ || !isFlat) {
+          expect(didNeedFiber).toBe(false);
+        }
         expectRow('<p style="display: none;">c</p>loading c');
         await act(() => resolve('data'));
         expectRow(`<p><i>new ${i}</i><b>data</b></p>`);
@@ -5176,7 +5188,9 @@ describe('ReactDOMDirectUpdates', () => {
       await act(() => setCount(count));
       expect(container.textContent).toBe(`${count}done`);
     }
-    expect(fibers).toBe(0);
+    if (!__DEV__ || !isFlat) {
+      expect(fibers).toBe(0);
+    }
   });
 
   describe('removes something with a boundary or a portal in it', () => {
