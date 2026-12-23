@@ -37,8 +37,12 @@ describe('ReactDOMOnlyUpdate', () => {
     document.body.removeChild(container);
   });
 
-  async function mount(element) {
-    await act(() => root.render(<main>{element}</main>));
+  function mount(element) {
+    return mountAtRoot(<main>{element}</main>);
+  }
+
+  async function mountAtRoot(element) {
+    await act(() => root.render(element));
     log = [];
     commitsOfRoot = 0;
     const internalRoot = root._internalRoot;
@@ -259,6 +263,144 @@ describe('ReactDOMOnlyUpdate', () => {
     ReactDOM.flushSync(() => setState(1));
     expect(getHTML()).toBe('<i>1</i>');
     expect(log).toEqual(['render 1', 'other 1']);
+  });
+
+  describe('without an element around the component', () => {
+    const Page = ({name}) => {
+      React.useLayoutEffect(() => {
+        log.push('show ' + name + ' in ' + container.innerHTML);
+        return () => log.push('hide ' + name);
+      });
+      return <main>{name}</main>;
+    };
+
+    it('shows another page', async () => {
+      await mountAtRoot(
+        <>
+          <header />
+          <Updated
+            render={state => (state % 2 === 0 ? <Page name="A" /> : <p>B</p>)}
+          />
+          <footer />
+        </>,
+      );
+      ReactDOM.flushSync(() => setState(1));
+      expect(container.innerHTML).toBe(
+        '<header></header><p>B</p><footer></footer>',
+      );
+      expect(log).toEqual(['render 1', 'hide A']);
+      log = [];
+      ReactDOM.flushSync(() => setState(2));
+      const html = '<header></header><main>A</main><footer></footer>';
+      expect(container.innerHTML).toBe(html);
+      expect(log).toEqual(['render 2', 'show A in ' + html]);
+      expectNoCommitOfRoot();
+    });
+
+    it('updates an app that renders the whole document', async () => {
+      const page = document.implementation.createHTMLDocument();
+      root = ReactDOMClient.createRoot(page);
+      const Title = () => {
+        const [title, setTitle] = React.useState('first');
+        setState = setTitle;
+        return <title>{title}</title>;
+      };
+      let setCount;
+      let setPage;
+      const Counter = () => {
+        const [count, set] = React.useState(0);
+        setCount = set;
+        return count === 2 ? <u>two</u> : <i title={count}>{count}</i>;
+      };
+      const Switch = () => {
+        const [name, set] = React.useState('A');
+        setPage = set;
+        return name === 'A' ? <p>A</p> : [<ul key="b" />, name];
+      };
+      await mountAtRoot(
+        <html>
+          <head>
+            <Title />
+          </head>
+          <body>
+            <header>
+              <Counter />
+            </header>
+            <Switch />
+            <footer />
+          </body>
+        </html>,
+      );
+      const getBody = () => page.body.innerHTML;
+      ReactDOM.flushSync(() => setCount(1));
+      expect(getBody()).toBe(
+        '<header><i title="1">1</i></header><p>A</p><footer></footer>',
+      );
+      ReactDOM.flushSync(() => setCount(2));
+      expect(getBody()).toBe(
+        '<header><u>two</u></header><p>A</p><footer></footer>',
+      );
+      ReactDOM.flushSync(() => setPage('B'));
+      expect(getBody()).toBe(
+        '<header><u>two</u></header><ul></ul>B<footer></footer>',
+      );
+      ReactDOM.flushSync(() => setPage('A'));
+      expect(getBody()).toBe(
+        '<header><u>two</u></header><p>A</p><footer></footer>',
+      );
+      expectNoCommitOfRoot();
+      ReactDOM.flushSync(() => setState('second'));
+      expect(page.title).toBe('second');
+      await act(() => root.unmount());
+      expect(getBody()).toBe('');
+      expect(page.head.innerHTML).toBe('');
+    });
+
+    it('adds and removes several children in the right order', async () => {
+      const pages = [
+        null,
+        [<a key="a" />, 'text', <b key="b" />],
+        <>
+          <i />
+          {[<a key="a" />, <u key="u" />]}
+        </>,
+        'text',
+        [<b key="b" />],
+      ];
+      const Last = () => <footer />;
+      const Around = () => (
+        <>
+          <Updated render={state => pages[state]} />
+          {null}
+          <Last />
+        </>
+      );
+      const element = (
+        <>
+          <header />
+          <Around />
+        </>
+      );
+      await mountAtRoot(element);
+      const other = document.createElement('div');
+      const otherRoot = ReactDOMClient.createRoot(other);
+      for (let i = 0; i < 25; i++) {
+        const next = (i * 7 + Math.floor(i / 5)) % 5;
+        ReactDOM.flushSync(() => setState(next));
+        ReactDOM.flushSync(() =>
+          otherRoot.render(
+            <>
+              <header />
+              {pages[next]}
+              <footer />
+            </>,
+          ),
+        );
+        expect(container.innerHTML).toBe(other.innerHTML);
+      }
+      await act(() => root.render(<p />));
+      expect(container.innerHTML).toBe('<p></p>');
+    });
   });
 
   it('does not commit the root for effects that run again', async () => {

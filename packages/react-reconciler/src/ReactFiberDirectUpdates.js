@@ -34,6 +34,7 @@ import {
 import {isLazyType} from './ReactFiberThenable';
 import {
   canSkipUpdate,
+  isSingletonScope,
   maySuspendCommit,
   shouldSetTextContent,
 } from './ReactFiberConfig';
@@ -117,6 +118,7 @@ import {
   Fragment,
   HostPortal,
   HostRoot,
+  HostSingleton,
   Mode,
   FunctionComponent,
   HostComponent,
@@ -380,6 +382,9 @@ function canGoInside(fiber: Fiber): boolean {
     case HostComponent:
       // A form that was submitted has state, and what's in it can read that.
       return fiber.memoizedState === null;
+    case HostSingleton:
+      // What's in <head> can come from anywhere in the page.
+      return !isSingletonScope(fiber.type);
     case HostPortal:
       return !mayAnimateMoves;
     case SuspenseComponent:
@@ -1224,9 +1229,9 @@ function isSamePortal(fiber: Fiber, nextChild: any): boolean {
 // They get a fiber, so that it fails again there, and the right boundary handles the error.
 export const needsFiberToAdd: WeakSet<Fiber> = new WeakSet();
 
-// Whether the DOM nodes of these children are in an element that has no fiber.
-// Everything in there is in the permanent tree, so that's where to find what comes after
-// them. Further up, this commit may have changed it.
+// Whether the permanent tree has everything around the DOM nodes of these children, so that's
+// where to find what comes after them. That's the case in an element that has no fiber.
+// Further up, this commit may have changed it, unless it's only for one component.
 function canChangeChildrenDirectly(parent: Fiber): boolean {
   let node: Fiber | null = parent;
   while (node !== null && node !== ownerOfList && node.tag !== HostPortal) {
@@ -1235,7 +1240,13 @@ function canChangeChildrenDirectly(parent: Fiber): boolean {
     }
     node = node.return;
   }
-  return false;
+  return (
+    comparedComponent !== null &&
+    node === ownerOfList &&
+    // What's added like this isn't kept if something interrupts it.
+    !canPauseRender() &&
+    !needsFiberToAdd.has(parent)
+  );
 }
 
 // The normal way to add a child warns if it has no key.
