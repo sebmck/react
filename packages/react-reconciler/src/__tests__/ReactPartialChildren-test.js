@@ -433,6 +433,60 @@ describe('ReactPartialChildren', () => {
     expect(root).toMatchRenderedOutput(<div>111</div>);
   });
 
+  it('includes a reader mounted in a different row while a context change is paused', async () => {
+    const Context = React.createContext(0);
+    function Reader({index}) {
+      const value = React.useContext(Context);
+      if (index === 1 && value === 2) {
+        Scheduler.log('read');
+      }
+      return <span prop={index + ':' + value} />;
+    }
+    function Row({index}) {
+      const [show, setShow] = useState(index === 1 || index === 60);
+      set[index] = setShow;
+      return show ? <Reader index={index} /> : null;
+    }
+    const rows = Array.from({length: 64}, (_, i) => <Row key={i} index={i} />);
+    const list = <div>{rows}</div>;
+    function App() {
+      const [value, setValue] = useState(0);
+      set.value = setValue;
+      return <Context value={value}>{list}</Context>;
+    }
+
+    const root = await render(<App />);
+    await act(() => set.value(1));
+    const {waitFor} = require('internal-test-utils');
+    React.startTransition(() => set.value(2));
+    await waitFor(['read']);
+    ReactNoop.flushSync(() => set[30](true));
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <span prop="1:1" />
+        <span prop="30:1" />
+        <span prop="60:1" />
+      </div>,
+    );
+    await act(() => {});
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <span prop="1:2" />
+        <span prop="30:2" />
+        <span prop="60:2" />
+      </div>,
+    );
+    await act(() => set.value(3));
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <span prop="1:3" />
+        <span prop="30:3" />
+        <span prop="60:3" />
+      </div>,
+    );
+  });
+
   describe('in a long list', () => {
     let setTheme;
     async function renderList() {

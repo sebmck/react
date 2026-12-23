@@ -34,6 +34,9 @@
  *     memorows        Lists of memoized rows, where only some change.
  *     longrows        More than 32 rows of all kinds, where a few come and go.
  *     single          Elements that have one child, or the same one next to others.
+ *     longlists       Lists of 34 to 100 rows, where a few read a context, in all
+ *                     the ways there are. Which ones do changes, from inside of a
+ *                     row or from above, and the contexts change often.
  *     children        Everything that can be a child in JSX, as the only one, without
  *                     a key next to others, and as what a component returns. It
  *                     changes from one to another: elements, components, texts,
@@ -165,6 +168,7 @@ const EXTRA_FEATURES = [
   'single',
   'memorows',
   'longrows',
+  'longlists',
   'children',
   'editable',
   'forms',
@@ -225,6 +229,7 @@ function getComponentKinds(features) {
         feature === 'single' ||
         feature === 'memorows' ||
         feature === 'longrows' ||
+        feature === 'longlists' ||
         feature === 'children' ||
         feature === 'editable' ||
         feature === 'forms' ||
@@ -821,6 +826,222 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
       node.passesValue ? 'div' : React.Fragment,
       null,
       createElement('article', null, ...next)
+    );
+  }
+
+  const RowContext = React.createContext(0);
+
+  class ClassReader extends React.Component {
+    static contextType = ThemeContext;
+    render() {
+      trackRender(this.props.id);
+      return createElement('u', null, 'class ', this.context);
+    }
+  }
+
+  const HookReader = React.memo(function HookReader({id}) {
+    trackRender(id);
+    const theme = React.useContext(ThemeContext);
+    React.useLayoutEffect(() => {
+      log(`row theme ${id} ${theme}`);
+      return () => log(`row theme cleanup ${id} ${theme}`);
+    }, [id, theme]);
+    return 'hook ' + theme;
+  });
+
+  const OtherReader = React.memo(function OtherReader({id}) {
+    trackRender(id);
+    return createElement('i', null, 'other ', React.useContext(RowContext));
+  });
+
+  const LazyReader = React.lazy(() => Promise.resolve({default: HookReader}));
+
+  // Reads one, the other, both, or none of them, without being mounted again.
+  function ChangingReader({id, reads}) {
+    trackRender(id);
+    const theme = reads % 2 === 1 ? React.use(ThemeContext) : '-';
+    const other = reads > 1 ? React.use(RowContext) : '-';
+    return createElement('small', null, theme, '/', other);
+  }
+
+  const readers = [
+    id => createElement(HookReader, {id}),
+    id => createElement(ClassReader, {id}),
+    id => createElement(OtherReader, {id}),
+    () => createElement('b', null, ThemeContext),
+    () => createElement(ThemeContext.Consumer, null, theme => theme),
+    id =>
+      createElement(
+        React.Suspense,
+        {fallback: 'loading'},
+        createElement(LazyReader, {id})
+      ),
+    id =>
+      createElement(
+        React.Activity,
+        {mode: 'hidden'},
+        createElement(HookReader, {id})
+      ),
+    id =>
+      createElement(React.StrictMode, null, createElement(HookReader, {id})),
+    id =>
+      ReactDOM.createPortal(
+        createElement(HookReader, {id}),
+        document.getElementById('portal')
+      ),
+    id =>
+      createElement(
+        RowContext,
+        {value: 'inside'},
+        createElement(OtherReader, {id}),
+        createElement(ClassReader, {id: id + '/2'})
+      ),
+    // It waits for data, and only reads the context once that's there.
+    id =>
+      createElement(
+        React.Suspense,
+        {fallback: 'waiting'},
+        createElement(SuspendingText, {id: id + '/data', state: 1}),
+        createElement(HookReader, {id})
+      ),
+    () => createElement(React.Fragment, null, 'theme ', ThemeContext),
+  ];
+
+  // With only these, a list can change without a fiber for it.
+  const CONTEXT_AS_CHILD = 3;
+
+  // Some change by themselves, so nothing above them renders.
+  const RowThatChanges = React.memo(function RowThatChanges({node, id, index}) {
+    trackRender(id);
+    const state = useCounter(id);
+    const kind = (node.id + index * 5 + state) % readers.length;
+    return createElement(
+      'li',
+      null,
+      createElement(
+        'p',
+        null,
+        createElement(ChangingReader, {id: id + '/c', reads: state % 4}),
+        state % 3 === 1 ? readers[kind](id + '/reader') : null
+      )
+    );
+  });
+
+  const RowWithReader = React.memo(function RowWithReader({id, kind}) {
+    trackRender(id);
+    return createElement('div', null, kind < 0 ? null : readers[kind](id));
+  });
+
+  function getRowsOfLongList(node, id, state) {
+    const count = [34, 40, 65, 100][node.id % 4];
+    // Which row gets a reader from above.
+    const target = (node.id * 13 + state * 17) % count;
+    const rows = Array.from({length: count}, (_, i) => {
+      const key = node.variant === 2 && state % 5 === 4 ? count - i : i;
+      const rowId = `${id}#${key}`;
+      if (key % 19 === node.id % 19) {
+        return createElement(RowThatChanges, {
+          key,
+          node,
+          id: rowId,
+          index: key,
+        });
+      }
+      if (key % 7 === 3) {
+        // Elements with only elements in them.
+        return createElement(
+          'li',
+          {key, title: 'plain'},
+          createElement('b', null)
+        );
+      }
+      const kind =
+        key === target
+          ? node.variant === 1
+            ? CONTEXT_AS_CHILD
+            : (node.id + state) % readers.length
+          : key === 1
+            ? 0
+            : -1;
+      return node.passesValue && key % 7 === 4
+        ? createElement(
+            'li',
+            {key},
+            createElement(
+              React.Fragment,
+              null,
+              kind < 0 ? null : readers[kind](rowId)
+            )
+          )
+        : createElement(RowWithReader, {key, id: rowId, kind});
+    });
+    return rows;
+  }
+
+  // Its children are the rows.
+  const ReadersInList = React.memo(function ReadersInList({node, id}) {
+    trackRender(id);
+    return getRowsOfLongList(node, id, useCounter(id));
+  });
+
+  // There's something around the rows.
+  const ReadersInElements = React.memo(function ReadersInElements({node, id}) {
+    trackRender(id);
+    const state = useCounter(id);
+    return createElement(
+      'div',
+      null,
+      createElement(
+        'ol',
+        {title: state % 2},
+        getRowsOfLongList(node, id, state)
+      )
+    );
+  });
+
+  // Updates are picked by their path, so with several paths, these change more often.
+  function ReadersWithContexts({node, id}) {
+    trackRender(id);
+    const [theme, setTheme] = React.useState(0);
+    const [other, setOther] = React.useState(0);
+    useSetter(id + '/theme1', setTheme);
+    useSetter(id + '/theme2', setTheme);
+    useSetter(id + '/theme3', setTheme);
+    useSetter(id + '/other1', setOther);
+    useSetter(id + '/other2', setOther);
+    // What's directly below the contexts matters, because the search for what reads them
+    // begins at the first one that doesn't render.
+    const [listState, setListState] = React.useState(0);
+    useSetter(id + '/list', setListState);
+    const listId = id + '/list';
+    const element = React.useMemo(
+      () =>
+        createElement(
+          'ol',
+          {title: listState % 2},
+          getRowsOfLongList(node, listId, listState)
+        ),
+      [node, listId, listState]
+    );
+    const kind = node.id % 5;
+    return createElement(
+      ThemeContext,
+      {value: theme},
+      createElement(
+        RowContext,
+        {value: other},
+        createElement(
+          'section',
+          null,
+          kind === 0
+            ? createElement(ReadersInElements, {node, id: listId})
+            : null,
+          kind === 1 ? createElement(ReadersInList, {node, id: listId}) : null,
+          kind === 2 ? createElement('div', null, element) : null,
+          kind > 2 ? element : null,
+          renderChildren(node, id, 0)
+        )
+      )
     );
   }
 
@@ -1481,6 +1702,8 @@ function createComponents({React, ReactDOM, Scheduler}, app, document) {
         return createElement(LongList, {node, id, value});
       case 'single':
         return createElement(OneOrMoreChildren, {node, id, value});
+      case 'longlists':
+        return createElement(ReadersWithContexts, {node, id});
       case 'children':
         return createElement(shared.AllKindsOfChildren, {node, id, value});
       case 'inputs':

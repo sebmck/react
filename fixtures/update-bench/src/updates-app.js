@@ -339,6 +339,14 @@ const CASES = {
     ),
     repeat: 20,
   },
+  '1 of 2,000 rows reads a context, inside of another component': {
+    create: value => (
+      <ValueContext value={value}>
+        <AroundRowsWithReader />
+      </ValueContext>
+    ),
+    repeat: 20,
+  },
   '10,000 components read a context': {
     create: value => (
       <ValueContext value={value}>
@@ -520,6 +528,14 @@ const RowsWithReader = memo(function RowsWithReader() {
     <Reader key="reader" />,
     ...range(2000, i => <Row key={i} index={i} value={0} />),
   ];
+});
+
+const AroundRowsWithReader = memo(function AroundRowsWithReader() {
+  return (
+    <div>
+      <RowsWithReader />
+    </div>
+  );
 });
 
 function isActivityToggled(value) {
