@@ -29,7 +29,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 | **Is it faster?** | In Chrome, more things are faster than slower: [everything we time](#whats-slower) | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.5x as long](BRANCH.md#known-gaps) |
 | **Does the larger bundle matter?** | We don't know yet. React is 13 to 21% larger, which is 2 to 3% of [a real app](#real-apps). We're measuring from which click on someone is better off, on fast and slow connections | On a slow connection, [a small page shows a bit later](BRANCH.md#known-gaps) |
 | **Do we measure enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones | Most of it is only measured in Chrome so far. Real Safari and phones aren't measured at all |
-| **Do we pick cases that favor us?** | Not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the [graphs for each browser](#in-each-browser) still only have those | Nearly all benchmarks are our own. Speedometer, js-framework-benchmark and JetStream, which others made, come next |
+| **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the [graphs for each browser](#in-each-browser) still only have those | Nearly all benchmarks are our own. Speedometer, js-framework-benchmark and JetStream, which others made, come next |
 
 ## How the numbers stay honest
 
@@ -85,6 +85,8 @@ One small thing changes, again and again, after a warm-up. [The benchmark](fixtu
 ## An ordinary app
 
 What someone waits for in an app with pages, forms, a table, a feed and a dialog, on a slow processor. Most of that is the browser’s own work, so nearly everything looks the same.
+
+**With Vite 8, opening a page and the first click are probably slower than this says.** These apps are bundled with esbuild, and React is in the page as text instead of in a file of its own. Neither is what a new Vite app does, and esbuild favors us: the browser reads all of React today's file twice with it, and only once with Vite 8's bundler. In a first count on a busy server, the browser spent about 33 ms on reading and compiling with ours until the first click was done, and 25 with React today. With webpack it was 35 and 38. We're measuring again with Vite 8's bundler and webpack, and with files.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-seen-dark.png">
