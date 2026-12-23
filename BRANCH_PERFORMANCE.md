@@ -6,6 +6,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 
 - [The short answers](#the-short-answers)
 - [How the numbers stay honest](#how-the-numbers-stay-honest)
+- [How much our tests reach](#how-much-our-tests-reach)
 - [What’s slower](#whats-slower)
 - [What’s faster](#whats-faster)
 - [Small updates](#small-updates)
@@ -45,6 +46,43 @@ We've had graphs that left out what's slower, and numbers from old versions next
 8. **Text gets its numbers from the data** where it can. A number that's written by hand names its version.
 
 **Where we are:** not there yet. Of the 150 numbers in our graphs, 71 are older than the newest release. The graphs for each browser have 9 cases. About 350 numbers in this guide are written by hand. Everything is being measured again now, and in Firefox and Safari's engine for the first time.
+
+## How much our tests reach
+
+**In a browser, nearly all of React's code runs in at least one of our checks: 98% of its functions and 93% of its branches. On a server, much of it doesn't.** This is what's worst:
+
+| File | Functions that run | Branches that run |
+| --- | --- | --- |
+| `react-dom/server` for the edge, `renderToString` for browsers | 🔴 57% and 48% | 🔴 30% and 18% |
+| `react-dom/server` for browsers | 🔴 72% | 🔴 47% |
+| `renderToString` for Node | 🔴 74% | 🔴 50% |
+| Server Components, on the server: for browsers, the edge and Node | 🔴 71%, 75% and 81% | 🔴 47%, 53% and 59% |
+| `scheduler`, the one that apps use | 🔴 68% | 🔴 59% |
+| Server Components, in the client: for browsers, the edge and Node | 🟡 82%, 81% and 77% | 🔴 65%, 66% and 67% |
+| `react-dom/server` for Node | 🟢 91% | 🟡 79% |
+| `react` | 🟢 95% | 🟡 83% |
+| `react-dom/client` | 🟢 98% | 🟢 93% |
+
+🔴 is less than 75%, and 🟡 less than 90%. The servers for browsers and the edge are mostly the same code as the one for Node. But they're files of their own, and most of our checks only use the one for Node.
+
+**That code runs doesn't mean that anything checks what it does.** A test can go through a line and not notice that it's wrong. So we also plant mistakes in React and count how many our checks notice. That isn't done yet.
+
+This is which checks reach the 1,868 functions and 9,109 branches of `react-dom/client`:
+
+| | Functions | Branches | Branches that only these reach |
+| --- | --- | --- | --- |
+| Benchmarks | 73% | 57% | 1 |
+| Checks in Chromium, Firefox and WebKit | 77% | 63% | 20 |
+| The tests of 33 libraries, such as MUI and React Router | 82% | 70% | 42 |
+| Random apps and pages, also hydrated and from a server | 88% | 80% | 105 |
+| React's own tests, with ours | 97% | 90% | 663 |
+| **All of them** | **98%** | **93%** | |
+| All of them without React's own tests | 92% | 86% | |
+
+- **What nothing reaches:** 38 functions and 625 branches. The largest groups are `root.unstable_scheduleHydration`, stylesheets that change or are hidden, images that a view transition waits for, `xlink` attributes in SVG, and errors that shouldn't happen.
+- **How it's counted:** we change a build so that each function and each branch writes down that it ran, and run the checks with it. Branches are each `if`, `else`, `?:`, `&&`, `||`, `??`, `case` and `catch`, and an `if` without `else` counts both ways. It's the production build before Closure makes it smaller, so that functions still have their names. What isn't in the shipped file doesn't count.
+- **What isn't in here:** the experimental channel, code that only development has, React Native, and real Safari. The benchmarks and Chromium reach a bit more than this, because Chrome kept some pages from telling us what ran.
+- **Which version:** [release 3e6c119b69](https://github.com/sebmck/react/releases/tag/one-update-path-3e6c119b69), in the stable channel.
 
 <!-- graphs -->
 
