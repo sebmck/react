@@ -1288,7 +1288,9 @@ describe('ReactDeferredValue', () => {
 
     await act(() => resolveText('B'));
     if (gate(flags => flags.alwaysThrottleRetries)) {
-      assertLog(['B', 'Final']);
+      // Nothing on the page knows that the final value is still to come, so the component is
+      // called again.
+      assertLog(['Initial', 'B', 'Final']);
     } else {
       // The deferred task is the render waiting for B, with the final value. That was
       // rendered already.

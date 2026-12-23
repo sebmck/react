@@ -69,6 +69,107 @@ describe('ReactResumingFallback', () => {
     expect(seen).toEqual([1]);
   });
 
+  // What's behind the outer fallback never got on the page. So if a component in there showed the
+  // initial value, nothing on the page knew that the real one is still to come.
+  ['urgent', 'normal'].forEach(priority => {
+    [0, 1000].forEach(waited => {
+      it(`shows a deferred value that waited behind two fallbacks, ${priority}, after ${waited} ms`, async () => {
+        const never = new Promise(() => {});
+        let resolve;
+        const data = new Promise(_resolve => (resolve = _resolve));
+        const Data = ({isWaiting}) => (isWaiting ? React.use(data) : 'nothing');
+        const Never = () => React.use(never);
+        function Preview() {
+          const text = React.useDeferredValue('full', 'preview');
+          return <p>{text === 'preview' ? <Never /> : text}</p>;
+        }
+        let setIsNew;
+        function App() {
+          const [isNew, set] = React.useState(false);
+          setIsNew = set;
+          return (
+            <React.Suspense fallback="outer">
+              <Data isWaiting={isNew} />
+              <React.Suspense fallback="inner">
+                {isNew ? <Preview /> : 'old'}
+              </React.Suspense>
+            </React.Suspense>
+          );
+        }
+        const root = ReactNoop.createRoot();
+        await act(() => root.render(<App />));
+        expect(root).toMatchRenderedOutput('nothingold');
+        await act(() => {
+          if (priority === 'urgent') {
+            ReactNoop.flushSync(() => setIsNew(true));
+          } else {
+            setIsNew(true);
+          }
+        });
+        await act(() => {
+          Scheduler.unstable_advanceTime(waited);
+          jest.advanceTimersByTime(waited);
+        });
+        await act(() => resolve('data'));
+        await act(() => {
+          Scheduler.unstable_advanceTime(1000);
+          jest.advanceTimersByTime(1000);
+        });
+        expect(root).toMatchRenderedOutput(
+          <>
+            data<p>full</p>
+          </>,
+        );
+      });
+    });
+  });
+
+  it('does not lose a deferred value if a context marked the component before', async () => {
+    const Theme = React.createContext('light');
+    const resolvers = {};
+    const requests = {};
+    const load = name =>
+      requests[name] ||
+      (requests[name] = new Promise(resolve => (resolvers[name] = resolve)));
+    const Data = ({name}) => (name === null ? null : React.use(load(name)));
+    const Reader = React.memo(({page}) => {
+      const theme = React.useContext(Theme);
+      return `${theme} ${page} ${React.useDeferredValue(page)} `;
+    });
+    let setPage;
+    let setTheme;
+    function Page() {
+      const [page, _setPage] = React.useState('first');
+      setPage = _setPage;
+      const isNext = page === 'second';
+      return (
+        <>
+          <Data name={isNext ? 'page' : null} />
+          <React.Suspense fallback="loading">
+            <Reader page={page} />
+            <Data name={isNext ? 'content' : null} />
+          </React.Suspense>
+        </>
+      );
+    }
+    const pageElement = <Page />;
+    function App() {
+      const [theme, _setTheme] = React.useState('light');
+      setTheme = _setTheme;
+      return <Theme value={theme}>{pageElement}</Theme>;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App />));
+    expect(root).toMatchRenderedOutput('light first first ');
+    await act(() => ReactNoop.flushSync(() => setPage('second')));
+    await act(() => ReactNoop.flushSync(() => setTheme('dark')));
+    await act(() => {
+      resolvers.page(null);
+      resolvers.content(null);
+    });
+    expect(root).toMatchRenderedOutput('dark second second ');
+  });
+
   // @gate enableSuspenseThrottleConfig
   it('updates a hidden Activity right away if a retry in it had to wait', async () => {
     const never = new Promise(() => {});

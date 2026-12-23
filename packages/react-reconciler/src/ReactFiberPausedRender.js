@@ -62,6 +62,7 @@ import {
 } from './ReactFiberNewContext';
 import type {KeptEarlyRenders} from './ReactFiberEarlyRender';
 import {
+  isEarlyRenderedType,
   continueWithEarlyRenders,
   forgetKeptEarlyRenders,
   takeKeptEarlyRenders,
@@ -1302,6 +1303,20 @@ function gotUpdateBeforeMount(work: Fiber): boolean {
   return work.alternate === null && includesUpdate(work.lanes);
 }
 
+// Whether something that was kept behind a fallback still had to do something. It never got on
+// the page, so nothing else knows about its lanes, and their render may be over: a component
+// would show the initial value of useDeferredValue forever. So it's always called again, and
+// then it asks for what it needs.
+//
+// A paused render knows its own lanes when it continues, so this isn't for that.
+function hasWorkBehindFallback(work: Fiber): boolean {
+  return (
+    work.alternate === null &&
+    (includesUpdate(work.lanes) ||
+      (work.lanes !== NoLanes && isEarlyRenderedType(work)))
+  );
+}
+
 // Returns the fiber of a child that was kept, if it would render the same with
 // these props.
 export function reuseChild(current: Fiber, nextProps: any): Fiber | null {
@@ -1559,6 +1574,9 @@ function wouldSuspendAgain(
     });
     while (nodes.length > 0) {
       const node: Fiber = nodes.pop() as any;
+      if (hasWorkBehindFallback(node)) {
+        return false;
+      }
       if (hasSuspended(node) && !isHeldBackByList(node)) {
         if (!wouldSuspendAgain(node, top, waiting)) {
           return false;
@@ -1650,7 +1668,7 @@ function continueWithMounts(
       readsChangedStore(node) ||
       // It handled an error, which may be gone now.
       (node.tag === ClassComponent && (node.flags & DidCapture) !== NoFlags) ||
-      gotUpdateBeforeMount(node)
+      hasWorkBehindFallback(node)
     ) {
       node.mode |= NotStartedMode;
       markParentsIncomplete(node, visited);

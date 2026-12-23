@@ -623,7 +623,9 @@ export function needsFiberAfterRender(
     // It scheduled a deferred render. What's around it has to know about that.
     removeLanes(render.lanes, mergeLanes(otherLanes, laneToLeave)) !==
       NoLanes ||
-    // This render replaces an earlier deferred one. Without a fiber, it would render too.
+    // This render replaces an earlier deferred one. Without a fiber, it would render too. Or
+    // a context has marked this component in a render that was given up. Then this one can
+    // have asked for the same lane, but the parents don't know about it.
     includesDeferredWork(otherLanes) ||
     needsFiberForEffects(work)
   );
