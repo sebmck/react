@@ -1963,7 +1963,7 @@ function diffHydratedGenericElement(
       }
       case 'autoFocus': {
         extraAttributes.delete('autofocus');
-        const serverValue = domElement.hasAttribute('autofocus');
+        const serverValue = (domElement as any).autofocus;
         warnForPropDifference(propKey, serverValue, value, serverDifferences);
         continue;
       }

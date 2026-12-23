@@ -905,12 +905,22 @@ export function commitMount(
   // up text content during hydration mismatch). So we'll check this again.
   if (newProps.autoFocus) {
     updateAutoFocusAttribute(domElement, true);
-    // Any element can have it, but some, such as those in MathML, have no focus().
-    if (typeof (domElement as any).focus === 'function') {
-      (domElement as any).focus();
-    }
   }
   switch (type) {
+    case 'button':
+    case 'input':
+    case 'select':
+    case 'textarea':
+      if (newProps.autoFocus) {
+        (
+          domElement as any as
+            | HTMLButtonElement
+            | HTMLInputElement
+            | HTMLSelectElement
+            | HTMLTextAreaElement
+        ).focus();
+      }
+      return;
     case 'img': {
       // The technique here is to assign the src or srcSet property to cause the browser
       // to issue a new load event. If it hasn't loaded yet it'll fire whenever the load actually completes.
