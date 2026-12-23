@@ -123,6 +123,7 @@ function first(missing) {
     expectSameResult(`
 function main(a, b) {
   change(state, a);
+  log(change(a, change(1, a++)));
   return change(a, state) + state;
 }
 function change(before, value) {

@@ -40,7 +40,6 @@
     "compareOnlyComponent": [
       "canGoInside",
       "compareUnchanged",
-      "enterUnchanged",
       "leaveContainer",
       "markSkippedUpdateLanes",
       "startDirectUpdates"
@@ -372,6 +371,11 @@
     "canAddElement": [
       "shouldPauseComparing"
     ],
+    "canRemoveDirectly": [
+      "canChangeChildrenDirectly",
+      "canRemoveTree",
+      "getFlagsOfTree"
+    ],
     "checkIfContextChanged": [
       "readCurrentValue"
     ],
@@ -384,6 +388,21 @@
       "getChildBefore",
       "getFlagsOfTree",
       "setPreviousSibling"
+    ],
+    "commitDeletionEffects": [
+      "commitDeletionEffectsOnFiber",
+      "detachFiberMutation",
+      "getHostParent"
+    ],
+    "commitDeletionEffectsOnFiber": [
+      "commitFragmentInstanceDeletionEffects",
+      "commitHostRemoveChild",
+      "onCommitUnmount",
+      "recursivelyTraverseDeletionEffects",
+      "safelyDetachRef"
+    ],
+    "commitDirectDeletion": [
+      "commitDeletionEffects"
     ],
     "commitDirectEffectEvents": [
       "commitEffectEvents",
@@ -408,7 +427,11 @@
       "commitEffects"
     ],
     "commitDirectUpdates": [
-      "commitAdded"
+      "commitAdded",
+      "commitRemoved"
+    ],
+    "commitFragmentInstanceDeletionEffects": [
+      "forEachParentFragmentInstance"
     ],
     "commitHookLayoutEffects": [
       "commitHookEffectListMount"
@@ -430,6 +453,11 @@
     "commitHostPlacement": [
       "commitPlacement"
     ],
+    "commitHostRemoveChild": [
+      "isHostContainer",
+      "removeChild",
+      "trackHostMutation"
+    ],
     "commitHostUpdate": [
       "updateFiberProps"
     ],
@@ -441,6 +469,7 @@
       "recursivelyTraverseMutationEffects"
     ],
     "commitOnlyMutations": [
+      "forgetPreviousSiblings",
       "prepareToCommitHoistables",
       "resetInsertionPoints"
     ],
@@ -465,6 +494,11 @@
     ],
     "commitReconciliationEffects": [
       "commitHostPlacement"
+    ],
+    "commitRemoved": [
+      "commitDirectDeletion",
+      "getChildBefore",
+      "setPreviousSibling"
     ],
     "commitTextUpdate": [
       "checkText",
@@ -517,6 +551,16 @@
       "appendAllChildren",
       "createInstance",
       "finalizeInitialChildren"
+    ],
+    "detachFiberAfterEffects": [
+      "detachDeletedInstance"
+    ],
+    "detachRemovedTrees": [
+      "detachTree",
+      "forgetPreviousSiblings"
+    ],
+    "detachTree": [
+      "detachFiberAfterEffects"
     ],
     "dispatchEvent": [
       "dispatchEventForPluginEventSystem",
@@ -588,6 +632,7 @@
     ],
     "flushPassiveEffectsImpl": [
       "commitOnlyPassiveEffects",
+      "detachRemovedTrees",
       "flushSyncWorkOnAllRoots",
       "onPostCommitRoot",
       "scheduleSkippedTasks",
@@ -706,6 +751,7 @@
     "performUpdateOfComponent": [
       "commitDirectEffectEvents",
       "commitDirectLayoutEffects",
+      "detachRemovedTrees",
       "flushPassiveEffects",
       "schedulePassiveEffects"
     ],
@@ -751,6 +797,10 @@
     ],
     "rememberFocus": [
       "getSelectionInformation"
+    ],
+    "removeChild": [
+      "checkTextInPage",
+      "rememberFocus"
     ],
     "schedulePassiveEffects": [
       "scheduleCallback"
@@ -800,7 +850,9 @@
       "updateChild$1"
     ],
     "updateChildren": [
+      "addUpdate",
       "canChangeChildrenDirectly",
+      "canRemoveDirectly",
       "create",
       "getKey",
       "pushAdded"
@@ -830,5 +882,150 @@
       "resolveDispatcher"
     ]
   },
-  "joined": []
+  "joined": [
+    "addBaseUpdates",
+    "addChildLanesToNode",
+    "addLanesToNode",
+    "addPendingUpdate",
+    "addWaitingUpdate",
+    "basicStateReducer",
+    "canBeDehydrated",
+    "canRenderEarly",
+    "checkDidRenderIdHook",
+    "checkIfWorkInProgressReceivedUpdate",
+    "checkIsRendering",
+    "commitDirectDeletion",
+    "commitDirectUpdate",
+    "commitEarlyRender",
+    "commitHostPlacement",
+    "commitHostRemoveChild",
+    "commitOnlyMutations",
+    "commitOnlyPassiveEffects",
+    "commitPlacement",
+    "commitRemoved",
+    "compareOnlyComponent",
+    "countNestedUpdates",
+    "create",
+    "createDirectly",
+    "createHook",
+    "createStateUpdate",
+    "detachDeletedInstance",
+    "detachFiberMutation",
+    "disconnectEarlyWork",
+    "endLaneStorageEvent",
+    "ensureRootIsScheduled",
+    "ensureRootIsUnscheduled",
+    "eventPriorityToLane",
+    "executeDispatch",
+    "extractEvents",
+    "extractEvents$1",
+    "extractEvents$3",
+    "extractEvents$4",
+    "extractEvents$5",
+    "extractEvents$7",
+    "finishEarlyMount",
+    "finishEventHandler",
+    "finishLanes",
+    "finishOnlyUpdate",
+    "flushSyncWork$1",
+    "forgetAttempt",
+    "forgetChildrenWithWork",
+    "forgetComparisons",
+    "forgetKeptEarlyRenders",
+    "getAddedStaticFlags",
+    "getAttributeAlias_default",
+    "getConcurrentlyUpdatedLanesForRoot",
+    "getCurrentFiber",
+    "getCurrentUpdatePriority",
+    "getHighestPriorityLane",
+    "getHostSibling",
+    "getInsertionPoint",
+    "getNewerTransitionLanes",
+    "getOnlyBlockingLane",
+    "getOnlyUpdatedFiber",
+    "getPlainNodes",
+    "getWorkInProgressRoot",
+    "getWorkInProgressRootRenderLanes",
+    "hasChildToReuse",
+    "hasPendingCommitEffects",
+    "hasUpdates",
+    "hasWork",
+    "holdRootLanes",
+    "isArray",
+    "isAttributeNameSafe",
+    "isAttributeValue",
+    "isChangeEvent",
+    "isEnabled",
+    "isFragmentInstanceHostBoundary",
+    "isFragmentInstanceParent",
+    "isInteractive",
+    "isRenderPhaseUpdate",
+    "isSameChild",
+    "isSubsetOfLanes",
+    "isTransitionLane",
+    "isUpdateQueued",
+    "leaveContainer",
+    "lowerEventPriority",
+    "markChildWithWork",
+    "markFiberOwner",
+    "markOnlyLaneFinished",
+    "markRootUpdated",
+    "markRootUpdated$1",
+    "markSkippedUpdateLanes",
+    "markStarvedLanesAsExpired",
+    "markUpdatedWhilePaused",
+    "markWorkInProgressReceivedUpdate",
+    "mergeLanes",
+    "mountNode",
+    "needsFiberAfterRender",
+    "needsFiberForEffects",
+    "needsHostUpdate",
+    "needsStateRestore",
+    "onCommitUnmount",
+    "onPostCommitRoot",
+    "pickArbitraryLaneIndex",
+    "popAsyncDispatcher",
+    "popDispatcher",
+    "precacheFiberNode",
+    "prepareForCommit",
+    "prepareToCommitHoistables",
+    "prepareToReadContext",
+    "prepareToRenderEarly",
+    "processDispatchQueueItemsInOrder",
+    "pushAdded",
+    "pushAsyncDispatcher",
+    "pushDispatcher",
+    "releaseComparedFibers",
+    "releaseLanes",
+    "releasePlainNodes",
+    "renderEarly",
+    "rendersNothing",
+    "requestCurrentTransition",
+    "resetAfterCommit",
+    "resetDidReadFromEntangledAsyncAction",
+    "resetHydrationState",
+    "resolveUpdatePriority",
+    "restoreFocus",
+    "scheduleCallback",
+    "scheduleSkippedTasks",
+    "setEarlyRender",
+    "setEnabled",
+    "setTextContent",
+    "setValueForAttribute",
+    "setValueForKnownAttribute",
+    "shouldPauseComparing",
+    "shouldPauseRender",
+    "startCheckingTexts",
+    "startDirectUpdates",
+    "startOnlyUpdate",
+    "suspendIfUpdateReadFromEntangledAsyncAction",
+    "takeOnlyUpdates",
+    "throwIfInfiniteUpdateLoopDetected",
+    "unsuspendLanes",
+    "unwrapTopLevelFragment",
+    "updateChild$1",
+    "updateFiberProps",
+    "updateProperties",
+    "waitForFocusChange"
+  ]
 }

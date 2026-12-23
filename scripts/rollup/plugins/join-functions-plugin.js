@@ -10,8 +10,8 @@
 //
 // Closure already does this for most functions with a single caller, because that makes the
 // file smaller. This is for the others. It makes the file larger, so it only takes those
-// that an update needs, up to MAX_ADDED_CHARACTERS: first those that most small updates
-// need, then those that some need, and of both the shortest ones first.
+// that an update needs, up to MAX_ADDED_CHARACTERS. The shortest ones come first, and those
+// that most small updates need before those that only some do.
 //
 // Which ones that are is in startFunctions.json. It only has names, and one that doesn't
 // exist anymore does nothing. So an old list only makes this less useful. But if one of those
@@ -30,6 +30,8 @@ const {
 const LIST = require('../startFunctions.json');
 
 const MAX_ADDED_CHARACTERS = 7000;
+// One that most small updates need is worth as much as this many that few of them need.
+const WEIGHT_OF_MOST_UPDATES = 3;
 // Closure would put a function that no update needs into one that every update needs, if
 // that's its only caller. Then browsers compile both. So those that are longer stay out.
 const MAX_RARE_CHARACTERS = 300;
@@ -66,18 +68,23 @@ function isConstant({node, scope}) {
   );
 }
 
-// Whether another function can't change something.
+// Whether something has the same value after everything else in its statement ran, also
+// after a call of another function.
 function isStable(path) {
   if (isConstant(path) || path.node.type !== 'Identifier') {
     return isConstant(path);
   }
   const binding = path.scope.getBinding(path.node.name);
   const {node: caller} = path.getFunctionParent();
+  const {node: statement} = path.getStatementParent();
   return (
     binding !== undefined &&
     !binding.scope.path.isProgram() &&
     binding.constantViolations.every(
-      violation => violation.getFunctionParent()?.node === caller
+      violation =>
+        violation.getFunctionParent()?.node === caller &&
+        violation.node !== statement &&
+        violation.findParent(({node}) => node === statement) === null
     )
   );
 }
@@ -280,7 +287,10 @@ class FunctionJoiner {
           break;
         case 'BinaryExpression':
           if (key === 'right') {
-            steps = [{type: 'before', path: parentPath.get('left')}, ...steps];
+            const left = parentPath.get('left');
+            if (!isStable(left)) {
+              steps = [{type: 'before', path: left}, ...steps];
+            }
           }
           break;
         case 'LogicalExpression':
@@ -321,6 +331,7 @@ class FunctionJoiner {
           steps = [
             ...callArguments
               .slice(0, key)
+              .filter(argument => !isStable(argument))
               .map(argument => ({type: 'before', path: argument})),
             ...steps,
           ];
@@ -523,9 +534,6 @@ class FunctionJoiner {
     }
     const {type, path, key} = step;
     const {node} = path;
-    if (type === 'before' && isStable(path)) {
-      return this.createStatements(rest, create);
-    }
     const name = this.createName('value');
     if (type === 'before') {
       path.replaceWith(createIdentifier(name));
@@ -659,14 +667,14 @@ function joinFunctionsIn(
         name,
         inUpdates,
         added,
-        isRare: functionsInMostUpdates.has(name) ? 0 : 1,
+        // How much it costs for what it's worth.
+        price: functionsInMostUpdates.has(name)
+          ? added / WEIGHT_OF_MOST_UPDATES
+          : added,
       });
     }
   }
-  candidates.sort(
-    (a, b) =>
-      a.isRare - b.isRare || a.added - b.added || (a.name < b.name ? -1 : 1)
-  );
+  candidates.sort((a, b) => a.price - b.price || (a.name < b.name ? -1 : 1));
   let total = 0;
   const joined = new Set();
   for (const {name, inUpdates, added} of candidates) {

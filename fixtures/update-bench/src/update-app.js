@@ -42,7 +42,7 @@ function PassiveEffect() {
 }
 
 function Toggled() {
-  return useValue('toggle') % 2 === 0 ? <p>text</p> : null;
+  return useValue('toggle') === 0 ? <p>text</p> : null;
 }
 
 function Child({value}) {
@@ -122,7 +122,6 @@ window.start = {
 for (const name of [
   'attribute',
   'text',
-  'toggle',
   'parent',
   'passiveEffect',
   'effects',
@@ -131,4 +130,6 @@ for (const name of [
 ]) {
   window.start[name] = () => flushSync(() => setters[name](it => it + 1));
 }
+window.start.remove = () => flushSync(() => setters.toggle(1));
+window.start.add = () => flushSync(() => setters.toggle(0));
 window.start.click = () => container.querySelector('button').click();

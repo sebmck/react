@@ -10,6 +10,8 @@
 //   functions into each other with that, see scripts/rollup/plugins/join-functions-plugin.js.
 //
 //   node start-functions.js           Writes the list.
+//   node start-functions.js --start   Also fills `start` if it's empty. Without this it
+//                                     stays empty, and then browsers compile nothing early.
 //   node start-functions.js --check   Exits with 1 if more than 5% of the functions that
 //                                     run aren't in it. For CI.
 //
@@ -186,7 +188,8 @@ async function createList(build) {
     const updates = [
       'attribute',
       'text',
-      'toggle',
+      'remove',
+      'add',
       'parent',
       'passiveEffect',
       'effects',
@@ -265,6 +268,10 @@ async function main() {
     joinedInExperimental.includes(name)
   );
   const before = JSON.parse(fs.readFileSync(LIST, 'utf8'));
+  if (before.start.length === 0 && !process.argv.includes('--start')) {
+    // Whether browsers compile those early is a decision of its own.
+    list.start = [];
+  }
   const isOutdated = [
     compareNames('start', list.start, before.start),
     ...['mostUpdates', 'someUpdates'].map(key =>
