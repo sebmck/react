@@ -15,7 +15,10 @@ import {
   enableProfilerTimer,
 } from 'shared/ReactFeatureFlags';
 
-import {releaseComparedFibers} from './ReactFiberDirectUpdates';
+import {
+  forEachDirectUpdate,
+  releaseComparedFibers,
+} from './ReactFiberDirectUpdates';
 import {currentRootRenderLanes} from './ReactFiberPausedRender';
 import {
   hasPartialChildren,
@@ -173,6 +176,14 @@ function settle(work: Fiber, permanent: Fiber, depth: number): void {
   const firstChild = work.child;
   const isShared = firstChild === permanent.child;
   moveContent(work, permanent);
+  if (__DEV__) {
+    // Elements point to the fiber that created them, and it has the previous state.
+    forEachDirectUpdate(work, (_, __, previous) => {
+      if (previous !== null) {
+        previous.memoizedState = previous.updateQueue = null;
+      }
+    });
+  }
   // The instance of a class may point to it.
   work.deletions = null;
   if (permanent.tag === Fragment && permanent.stateNode !== null) {
