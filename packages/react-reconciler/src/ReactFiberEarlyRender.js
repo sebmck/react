@@ -36,6 +36,8 @@ import {
   NoFlags,
   Passive,
   PerformedWork,
+  Placement,
+  PlacementDEV,
   Snapshot,
   StaticMask,
   StoreConsistency,
@@ -341,6 +343,8 @@ export function takeMount(
   work.lanes = lanes;
   work.child = work.sibling = null;
   work.index = work.childLanes = 0;
+  // The same element can be in another place next, and what's in a portal has this flag.
+  work.flags &= ~(Placement | PlacementDEV);
   work.subtreeFlags = NoFlags;
   if (enableProfilerTimer && (mode & ProfileMode) !== NoMode) {
     // Without what's inside of it, because that's added again.

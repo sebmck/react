@@ -3920,4 +3920,36 @@ describe('ReactDOMDirectUpdates', () => {
       });
     });
   });
+
+  it('adds the same element inside and outside of a portal, next to hidden content', async () => {
+    const page = document.createElement('div');
+    const portal = document.createElement('div');
+    const Text = () => <i>A</i>;
+    const same = <Text />;
+    const Portal = ({children}) => ReactDOM.createPortal(children, portal);
+    const Content = () => (
+      <>
+        <Portal>
+          <React.Activity mode="hidden" />
+          {same}
+        </Portal>
+        {same}
+        text
+      </>
+    );
+    const App = ({isShown}) => (
+      <main>{isShown ? [<Content key="a" />] : []}</main>
+    );
+    const errors = [];
+    const pageRoot = ReactDOMClient.createRoot(page, {
+      onRecoverableError: error => errors.push(error.message),
+    });
+    await act(() => pageRoot.render(<App />));
+    await act(() =>
+      ReactDOM.flushSync(() => pageRoot.render(<App isShown={true} />)),
+    );
+    expect(errors).toEqual([]);
+    expect(page.innerHTML).toBe('<main><i>A</i>text</main>');
+    expect(portal.innerHTML).toBe('<i>A</i>');
+  });
 });
