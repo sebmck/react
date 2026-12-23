@@ -3673,6 +3673,53 @@ describe('ReactDOMDirectUpdates', () => {
       }
     });
 
+    it('looks only once at what else is around it if a parent needs a fiber', async () => {
+      const Outer = React.createContext('outer');
+      const Inner = React.createContext('inner');
+      const promise = new Promise(() => {});
+      const Never = () => React.use(promise);
+      const Other = () => 'other';
+      const Fallback = () => (
+        <Counter>
+          {count => `${React.use(Outer)} ${React.use(Inner)} ${count}`}
+        </Counter>
+      );
+      // A boundary that shows its fallback needs a fiber.
+      await render(
+        <Outer value="far">
+          <main>
+            <Other />
+            <React.Suspense
+              fallback={
+                <Inner value="near">
+                  <Fallback />
+                </Inner>
+              }>
+              <Never />
+            </React.Suspense>
+          </main>
+        </Outer>,
+      );
+      const main = container.firstChild;
+      const fiber =
+        main[Object.keys(main).find(name => name.startsWith('__reactFiber'))];
+      const other = fiber.child;
+      let reads = 0;
+      const {childLanes} = other;
+      Object.defineProperty(other, 'childLanes', {
+        get() {
+          reads++;
+          return childLanes;
+        },
+      });
+      for (let i = 1; i < 3; i++) {
+        reads = 0;
+        ReactDOM.flushSync(() => update(i));
+        expect(container.innerHTML).toBe(`<main>otherfar near ${i}</main>`);
+        expect(reads).toBe(1);
+      }
+    });
+
     it('reads the nearest of several values of a context', async () => {
       const Outer = React.createContext('none');
       const Inner = React.createContext('none');

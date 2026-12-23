@@ -390,6 +390,15 @@ function canGoInside(fiber: Fiber): boolean {
   }
 }
 
+// The way down to a node gets fibers right away, without looking for it at each level.
+function expectFibersUpTo(first: Fiber, root: Fiber): void {
+  let node: Fiber | null = first;
+  while (node !== null && node !== root) {
+    parentsOfFailed.add(node);
+    node = node.return;
+  }
+}
+
 // Only a comparison without a fiber for the root starts without its container.
 let needsContainer = false;
 
@@ -453,14 +462,16 @@ export function compareOnlyComponent(
       !canGoInside(parent) ||
       (__DEV__ && (parent as any)._debugNeedsRemount)
     ) {
+      portalDepth = 0;
+      expectFibersUpTo(parent, root);
       return false;
     }
     markSkippedUpdateLanes(parent.lanes);
     if (parent.tag === ContextProvider) {
       providers = providers === null ? [] : providers;
       providers.push(parent);
-    } else {
-      enterUnchanged(parent);
+    } else if (parent.tag === HostPortal) {
+      portalDepth++;
     }
     child = parent;
     parent = parent.return;
@@ -524,15 +535,11 @@ export function takeOnlyUpdates(): ListedUpdate | null {
 // Otherwise the root needs a fiber, and this gives it what was found. Returns false if
 // the root has to render, but what rendered already doesn't have to do so again.
 export function giveOnlyUpdates(workInProgressRoot: Fiber): boolean {
-  let node: Fiber = comparedComponent as any;
+  const component: Fiber = comparedComponent as any;
   comparedComponent = null;
   if (comparedStatus > UpdatedDirectly) {
     keepEarlyRenders(firstUpdate);
-    // The way down gets fibers right away.
-    while (node !== ownerOfList) {
-      parentsOfFailed.add(node);
-      node = node.return as any;
-    }
+    expectFibersUpTo(component, ownerOfList);
     return false;
   }
   if (!finishDirectUpdates(workInProgressRoot)) {
