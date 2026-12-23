@@ -122,14 +122,9 @@ export function updateInput(
   lastProps: Object,
 ) {
   const node: HTMLInputElement = element as any;
-  const canWrite =
-    // Then there's nothing to write.
-    (value == null && checked == null) ||
-    !isChanging(
-      node,
-      value !== lastProps.value || checked !== lastProps.checked,
-      value,
-    );
+  const hasNewValue =
+    value !== lastProps.value || checked !== lastProps.checked;
+  let canWrite = checked == null || !isChanging(node, hasNewValue, value);
 
   // Temporarily disconnect the input from any radio buttons.
   // Changing the type or name as the same time as changing the checked value
@@ -148,30 +143,35 @@ export function updateInput(
   }
 
   if (value != null) {
-    if (!canWrite) {
-      // It's restored after the event.
-    } else if (currentType === 'number') {
+    if (currentType === 'number') {
+      canWrite = canWrite && !isChanging(node, hasNewValue, value);
       if (
+        canWrite &&
         // "" == 0, so a cleared field wouldn't otherwise be restored to 0.
         // $FlowFixMe[incompatible-type]
         // $FlowFixMe[invalid-compare]
-        (value === 0 && node.value === '') ||
-        // We explicitly want to coerce to number here if possible, so that
-        // other spellings of the same number (e.g. "0.0" mid-edit) aren't
-        // clobbered while the user types.
-        // eslint-disable-next-line
-        (node.value != (value as any) &&
-          // NaN is what Number(event.target.value) gives for unfinished text in
-          // some browsers. The field has no valid number either, but writing NaN
-          // would remove the text.
-          (!Number.isNaN(value) || node.value !== ''))
+        ((value === 0 && node.value === '') ||
+          // We explicitly want to coerce to number here if possible, so that
+          // other spellings of the same number (e.g. "0.0" mid-edit) aren't
+          // clobbered while the user types.
+          // eslint-disable-next-line
+          (node.value != (value as any) &&
+            // NaN is what Number(event.target.value) gives for unfinished text in
+            // some browsers. The field has no valid number either, but writing NaN
+            // would remove the text.
+            (!Number.isNaN(value) || node.value !== '')))
       ) {
         node.value = toString(getToStringValue(value));
       }
     } else {
       const nextValue = toString(getToStringValue(value));
       if (node.value !== nextValue) {
-        node.value = nextValue;
+        // This needs the current event, which is slow to read. Most fields of a form show
+        // their value already.
+        canWrite = canWrite && !isChanging(node, hasNewValue, value);
+        if (canWrite) {
+          node.value = nextValue;
+        }
       }
     }
   } else if (currentType === 'submit' || currentType === 'reset') {

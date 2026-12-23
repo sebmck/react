@@ -3099,4 +3099,39 @@ describe('ReactDOMInput', () => {
     expect(checkbox.checked).toBe(true);
     iframe.remove();
   });
+
+  // Browsers take a while to answer that, and a form can have many fields.
+  it('asks for the current event as often for many fields as for a few', async () => {
+    let setText;
+    function Form({count}) {
+      const [text, set] = React.useState('a');
+      setText = set;
+      return Array.from({length: count}, (_, i) => (
+        <input key={i} value={i === 0 ? text : 'same'} onChange={() => {}} />
+      ));
+    }
+    const countReads = async count => {
+      await act(() => root.render(<Form key={count} count={count} />));
+      const descriptor = Object.getOwnPropertyDescriptor(window, 'event');
+      let reads = 0;
+      Object.defineProperty(window, 'event', {
+        configurable: true,
+        get() {
+          reads++;
+          return undefined;
+        },
+      });
+      try {
+        await act(() => setText('b'));
+      } finally {
+        delete window.event;
+        if (descriptor) {
+          Object.defineProperty(window, 'event', descriptor);
+        }
+      }
+      expect(container.firstChild.value).toBe('b');
+      return reads;
+    };
+    expect(await countReads(100)).toBe(await countReads(3));
+  });
 });
