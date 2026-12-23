@@ -66,6 +66,7 @@ import {
 import {isCompatibleFamilyForHotReloading} from './ReactFiberHotReloading';
 import {canRenderPartialChildren} from './ReactFiberPermanentTree';
 import {
+  getPermanentFiber,
   hasPartialChildren,
   getChildrenWithWork,
 } from './ReactFiberPermanentFiber';
@@ -765,7 +766,7 @@ function updateChild(
       work = createFiberFromText(child, returnFiber.mode, lanes);
       if (__DEV__) {
         // We treat the parent as the owner for stack purposes.
-        work._debugOwner = returnFiber;
+        work._debugOwner = getPermanentFiber(returnFiber);
         work._debugTask = returnFiber._debugTask;
       }
     }
@@ -816,7 +817,7 @@ function updateChild(
       work = createFiberFromFragment(child, returnFiber.mode, lanes, null);
       if (__DEV__) {
         // We treat the parent as the owner for stack purposes.
-        work._debugOwner = returnFiber;
+        work._debugOwner = getPermanentFiber(returnFiber);
         work._debugTask = returnFiber._debugTask;
       }
     }

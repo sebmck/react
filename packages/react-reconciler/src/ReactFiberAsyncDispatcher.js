@@ -13,6 +13,7 @@ import {callClientCache} from './ReactFiberClientCache';
 import {disableClientCache} from 'shared/ReactFeatureFlags';
 
 import {current as currentOwner} from './ReactCurrentFiber';
+import {getPermanentFiber} from './ReactFiberPermanentFiber';
 
 export const DefaultAsyncDispatcher: AsyncDispatcher = {} as any;
 
@@ -22,6 +23,8 @@ if (!disableClientCache) {
 
 if (__DEV__) {
   DefaultAsyncDispatcher.getOwner = (): null | Fiber => {
-    return currentOwner;
+    // An element can stay for longer than the render that created it. The fiber of that render
+    // would keep the props and state from then in memory, once for each element.
+    return currentOwner !== null ? getPermanentFiber(currentOwner) : null;
   };
 }
