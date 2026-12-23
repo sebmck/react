@@ -308,7 +308,9 @@ module.exports = {
       } else if (kind < 7) {
         page.update('urgent', change);
       } else if (kind < 11) {
-        const ids = Array.from(toggles.keys());
+        // Sorted, because they're in the order in which their effects ran. That can be
+        // different in two builds, and then the same number would choose another one.
+        const ids = Array.from(toggles.keys()).sort((a, b) => a - b);
         for (let j = 0; j < 2 && ids.length > 0; j++) {
           const id = ids[random(ids.length)];
           page.update(random(4) > 0 ? 'urgent' : 'transition', () =>
