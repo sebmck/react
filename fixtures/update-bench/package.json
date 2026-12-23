@@ -49,6 +49,9 @@
     "test-without": "node test-without.js",
     "trace-app": "node trace-app.js",
     "test-all": "node test-all.js",
-    "test-loaded-files": "node test-loaded-files.js"
+    "test-loaded-files": "node test-loaded-files.js",
+    "scorecard": "node scorecard.js",
+    "test-scorecard": "node test-scorecard.js",
+    "long-session": "node long-session.js"
   }
 }

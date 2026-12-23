@@ -14,7 +14,8 @@ const {diff} = require('jest-diff');
 const {createClock} = require('./clock');
 const {getLoadedFiles} = require('./loaded-files');
 
-const MAX_DIFF_LINES = 40;
+// The scorecard needs all of them, to know if a difference is still the same one.
+const MAX_DIFF_LINES = Number(process.env.DIFF_LINES || 40);
 
 // The same seed always gives the same numbers, so both builds get the same app
 // and the same updates. `random(n)` is a whole number from 0 to n - 1.

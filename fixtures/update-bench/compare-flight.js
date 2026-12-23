@@ -791,7 +791,8 @@ async function main() {
     for (const name in b.counts) {
       totals[name] = (totals[name] || 0) + b.counts[name];
     }
-    if (process.env.SAME !== '0') {
+    // Otherwise it's different because a has a bug.
+    if (process.env.SAME !== '0' && a.problems.length === 0) {
       for (const name of ['output', 'log']) {
         const textA = String(a[name]);
         const textB = String(b[name]);
