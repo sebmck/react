@@ -1177,7 +1177,8 @@ function matchChildren(
   {index: firstIndex, child: firstChild}: FirstDifference,
 ): Array<Fiber | null> | null {
   if (
-    hasViewTransitions ||
+    // They animate what enters and exits.
+    mayAnimateMoves ||
     (__DEV__ && (hasDuplicateKeys(nextChildren) || needsToRemountChild(parent)))
   ) {
     return null;
