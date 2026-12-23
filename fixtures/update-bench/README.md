@@ -30,7 +30,7 @@ All builds remember each file that they compiled, in the temporary folder of the
 FAST=1 yarn build-react /tmp/after
 ```
 
-`yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one.
+`yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one. `yarn pack-devtools /tmp/packages` makes the React DevTools extension for them, for Chrome and Firefox.
 
 ## Scripts
 
@@ -55,6 +55,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn responsiveness /tmp/before /tmp/after` | How long someone waits for a click or a letter while React is busy, and what the slowest 2% wait for: opening and updating a page in a transition, hydrating, data in many pieces, a socket, a page that takes 7 seconds, and one that starts over with each letter. It also opens the long page during animations, some of which undo its work, and while other transitions start. It runs in a real page, but with a simulated clock, so other work on the machine makes no difference. `OTHER_BROWSER=1` lets tasks run between an input and the next paint, which Chromium often avoids. `REAL=1` uses real input and real time instead, and needs a quiet machine. `--only open long` runs some of them, and `TIMES=50` each of them less often than 200 times. |
 | `yarn hydration /tmp/before /tmp/after` | How long it takes to hydrate 10,000 rows, the first time in a page and after it ran before. |
 | `yarn development /tmp/before /tmp/after` | How long development builds take to mount, update and hydrate an ordinary app, also next to production builds. `DEVTOOLS=1` attaches a debugger like an open DevTools does, which makes each error that React creates much slower. |
+| `yarn devtools-updates /tmp/before,backend.js /tmp/after,backend.js` | How many instructions mounting and updating take with React DevTools in the page. Only works on a Mac. The `backend.js` is `packages/react-devtools-core/dist/backend.js` of the DevTools that belong to each build. |
 | `yarn size /tmp/before /tmp/after` | The size of React in four small apps, minified and gzipped, with esbuild and with Rolldown, which Vite 8 uses: only `createRoot`, only `hydrateRoot`, a library that uses `require('react')`, and most of React's features. With `PACKAGES=/tmp/packages` in front, also the apps of `library-apps.js`, which are closer to what people ship. |
 | `yarn find-slow /tmp/today /tmp/after` | Finds what needs more work than before without knowing where to look: random apps do the same steps with two stable builds, and it makes the worst steps smaller until only the cause is left. With `MAX_SLOWER=3` it exits with 1 if a step needs over 3% more than in the first build, for comparing with the version before. The top of [find-slow.js](find-slow.js) has its options. |
 | `yarn compare-apps /tmp/before /tmp/after` | Runs random apps with two builds, interrupts their renders, and compares the DOM, the order of effects and events, and errors. The top of [compare-apps.js](compare-apps.js) has its options. |

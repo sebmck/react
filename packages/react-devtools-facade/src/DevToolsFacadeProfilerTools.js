@@ -7,8 +7,6 @@
  * @flow
  */
 
-import {createCommittedTree} from 'react-devtools-shared/src/backend/fiber/shared/DevToolsFiberCommittedTree';
-import type {CommittedTree} from 'react-devtools-shared/src/backend/fiber/shared/DevToolsFiberCommittedTree';
 import {didFiberRender} from 'react-devtools-shared/src/backend/fiber/shared/DevToolsFiberChangeDetection';
 
 import type {Fiber, FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
@@ -114,67 +112,32 @@ export function createProfilerTools(
   profilingState: ProfilingState,
   getUid: (fiber: Fiber) => string,
 ): ProfilerTools {
-  // Each renderer numbers its own commits.
-  const committedTrees: Map<number, CommittedTree> = new Map();
-
-  function getCommittedTree(
-    rendererID: number,
-    internals: RendererInternals,
-  ): CommittedTree {
-    let committedTree = committedTrees.get(rendererID);
-    if (committedTree === undefined) {
-      committedTree = createCommittedTree(
-        internals.forEachDirectUpdate,
-        internals.getFirstStandIn,
-      );
-      committedTrees.set(rendererID, committedTree);
-    }
-    return committedTree;
-  }
-
   // Walk the fiber tree collecting timing for fibers that actually rendered.
   // Matches the same didFiberRender check and display-name filtering as the
   // DevTools Profiler — only fibers with a non-null display name are recorded,
   // which filters out internal types (HostRoot, Fragment, Mode, HostText, etc.).
   function collectDurations(
     internals: RendererInternals,
-    committedTree: CommittedTree,
     fiber: Fiber,
     durations: Array<CommitComponent>,
   ): void {
-    const {
-      wasWorkedOn,
-      getPreviousFiber,
-      getPreviousVersion,
-      didChildrenChange,
-      getActualDuration,
-      getFirstChild,
-      getSibling,
-    } = committedTree;
-    let prevFiber = getPreviousFiber(fiber);
-    if (prevFiber !== null) {
-      prevFiber = getPreviousVersion(prevFiber, fiber);
-    }
-    // This finds out what was updated without a fiber.
-    const mayHaveChildren =
-      prevFiber === null || didChildrenChange(prevFiber, fiber);
     const {ReactTypeOfWork, getDisplayNameForFiber} = internals;
     const displayName = getDisplayNameForFiber(fiber);
     if (displayName != null) {
+      const prevFiber = fiber.alternate;
       if (
         prevFiber == null ||
         didFiberRender(ReactTypeOfWork, prevFiber, fiber)
       ) {
-        const actual = getActualDuration(fiber);
+        const actual =
+          fiber.actualDuration != null ? fiber.actualDuration : null;
         let self: number | null = actual;
         if (actual != null) {
           let selfDuration: number = actual;
-          let child = getFirstChild(fiber);
+          let child = fiber.child;
           while (child !== null) {
-            if (wasWorkedOn(child)) {
-              selfDuration -= getActualDuration(child) || 0;
-            }
-            child = getSibling(child);
+            selfDuration -= child.actualDuration || 0;
+            child = child.sibling;
           }
           self = selfDuration;
         }
@@ -188,15 +151,10 @@ export function createProfilerTools(
       }
     }
     // Recurse into children regardless of whether this node rendered.
-    if (!mayHaveChildren) {
-      return;
-    }
-    let child = getFirstChild(fiber);
+    let child = fiber.child;
     while (child !== null) {
-      if (wasWorkedOn(child)) {
-        collectDurations(internals, committedTree, child, durations);
-      }
-      child = getSibling(child);
+      collectDurations(internals, child, durations);
+      child = child.sibling;
     }
   }
 
@@ -243,9 +201,7 @@ export function createProfilerTools(
         return;
       }
       const durations: Array<CommitComponent> = [];
-      const committedTree = getCommittedTree(rendererID, internals);
-      committedTree.markCommitted(root.current);
-      collectDurations(internals, committedTree, root.current, durations);
+      collectDurations(internals, root.current, durations);
       const rootFiber = root.current;
       const record: CommitRecord = {
         timestamp: Date.now(),
