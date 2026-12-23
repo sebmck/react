@@ -432,13 +432,11 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
       // If it shares its children with the permanent fiber, it's only about its list.
       child.renderId === fiber.renderId
     ) {
-      nextSnapshots.push(
-        commitDirectSnapshots(getFirstSnapshot(fiber), child.index),
-      );
+      nextSnapshots.push(commitDirectSnapshots(getFirstSnapshot(fiber), child));
       child.return = fiber;
       nextEffect = child;
     } else {
-      commitDirectSnapshots(getFirstSnapshot(fiber), Infinity);
+      commitDirectSnapshots(getFirstSnapshot(fiber), null);
       if (isViewTransitionEligible) {
         // We are inside an updated subtree. Any mutations that affected the
         // parent HostInstance's layout or set of children (such as reorders)
@@ -463,10 +461,7 @@ function commitBeforeMutationEffects_complete(
 
     const sibling = fiber.sibling;
     if (fiber.return !== null) {
-      const next = commitDirectSnapshots(
-        nextSnapshots.pop() as any,
-        sibling !== null ? sibling.index : Infinity,
-      );
+      const next = commitDirectSnapshots(nextSnapshots.pop() as any, sibling);
       if (sibling !== null) {
         nextSnapshots.push(next);
       }

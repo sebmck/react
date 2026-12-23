@@ -836,10 +836,19 @@ export function resetInsertionPoints(): void {
 // before a child, and returns where to continue.
 export function commitDirectSnapshots(
   first: ListedUpdate | null,
-  beforeIndex: number,
+  // The next child with a fiber.
+  before: Fiber | null,
 ): ListedUpdate | null {
+  // The permanent children only get their next index after this phase, so this compares the
+  // previous ones. Something new has none, but also no snapshot.
+  const current = before !== null ? before.alternate : null;
+  const beforeIndex =
+    before === null ? Infinity : current !== null ? current.index : -1;
   let update = first;
-  while (update !== null && update.child.index < beforeIndex) {
+  while (
+    update !== null &&
+    ((update.flags & Placement) !== NoFlags || update.child.index < beforeIndex)
+  ) {
     const {work} = update;
     if (work !== null && (work.flags & Snapshot) !== NoFlags) {
       work.memoizedProps = update.props;

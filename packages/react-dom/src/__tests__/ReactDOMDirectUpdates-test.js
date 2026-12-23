@@ -4078,4 +4078,34 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<main><div></div></main>falsefalse');
     expect(log).toEqual(['mount', 'cleanup']);
   });
+
+  it('calls getSnapshotBeforeUpdate in the order of the rows if one before them was removed', async () => {
+    const log = [];
+    class Row extends React.Component {
+      getSnapshotBeforeUpdate() {
+        log.push(this.props.name);
+        return null;
+      }
+      componentDidUpdate() {}
+      render() {
+        return <b>{this.props.value}</b>;
+      }
+    }
+    const App = ({value}) => (
+      <main>
+        {[
+          value === 0 ? <i key="removed" /> : null,
+          <Row key="A" name="A" value={value} />,
+          // This one can't be updated without a fiber.
+          <React.Profiler key="B" id="B" onRender={() => {}}>
+            <Row name="B" value={value} />
+          </React.Profiler>,
+        ].filter(Boolean)}
+      </main>
+    );
+    await render(<App value={0} />);
+    await act(() => ReactDOM.flushSync(() => root.render(<App value={1} />)));
+    expect(log).toEqual(['A', 'B']);
+    expect(container.textContent).toBe('11');
+  });
 });
