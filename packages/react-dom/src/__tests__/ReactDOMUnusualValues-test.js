@@ -160,6 +160,155 @@ describe('unusual values', () => {
     }
   });
 
+  it('shows the closest boundary if a context throws when several components update', async () => {
+    const {jsx} = require('react/jsx-runtime');
+    const Boundary = createBoundary();
+    const Throwing = React.createContext('default');
+    let canThrow = false;
+    const setCounts = {};
+    function Counter({name}) {
+      const [count, setCount] = React.useState(0);
+      setCounts[name] = setCount;
+      return count;
+    }
+    function App() {
+      return (
+        <>
+          <p>
+            <Boundary>
+              {jsx(Throwing.Provider, {
+                get value() {
+                  if (canThrow) {
+                    throw new Error('from the value');
+                  }
+                  return 0;
+                },
+                children: (
+                  <i>
+                    <Counter name="inside" />
+                    <Counter name="insideToo" />
+                  </i>
+                ),
+              })}
+              <Counter name="inBoundary" />
+            </Boundary>
+          </p>
+          <b>
+            <Counter name="outside" />
+          </b>
+        </>
+      );
+    }
+    const others = ['insideToo', 'inBoundary', 'outside'];
+    for (let i = 0; i < others.length; i++) {
+      canThrow = false;
+      errors.length = 0;
+      await act(() => root.render(<App key={i} />));
+      expect(container.innerHTML).toBe('<p><i>00</i>0</p><b>0</b>');
+      canThrow = true;
+      await act(() => {
+        setCounts.inside(1);
+        setCounts[others[i]](1);
+      });
+      expect(errors).toEqual(['caught from the value']);
+      const outside = others[i] === 'outside' ? 1 : 0;
+      expect(container.innerHTML).toBe(`<p>failed</p><b>${outside}</b>`);
+      // Nothing of it is left for other renders.
+      await act(() => setCounts.outside(5));
+      expect(container.innerHTML).toBe('<p>failed</p><b>5</b>');
+    }
+  });
+
+  it('shows the closest boundary if anything throws when several components update', async () => {
+    const {jsx} = require('react/jsx-runtime');
+    const Boundary = createBoundary();
+    const Context = React.createContext('default');
+    let canThrow = false;
+    // Returns the value, or throws.
+    const read = value => {
+      if (canThrow) {
+        throw new Error('thrown');
+      }
+      return value;
+    };
+    const subscribe = () => () => {};
+    const Memo = React.memo(
+      ({content}) => content,
+      () => read(false),
+    );
+    const Store = ({content}) => {
+      React.useSyncExternalStore(subscribe, () => read(1));
+      return content;
+    };
+    class Class extends React.Component {
+      shouldComponentUpdate() {
+        return read(true);
+      }
+      render() {
+        return this.props.content;
+      }
+    }
+    const cases = [
+      content => <Memo content={content} />,
+      content => <Store content={content} />,
+      content => <Class content={content} />,
+      content =>
+        jsx('i', {
+          get title() {
+            return read('title');
+          },
+          children: content,
+        }),
+      content => (
+        <i>{{[Symbol.iterator]: () => read([content])[Symbol.iterator]()}}</i>
+      ),
+      content =>
+        jsx(Context.Provider, {
+          get value() {
+            return read('value');
+          },
+          children: content,
+        }),
+    ];
+    const setCounts = {};
+    function Counter({name}) {
+      const [count, setCount] = React.useState(0);
+      setCounts[name] = setCount;
+      return count;
+    }
+    const inside = <Counter key="inside" name="inside" />;
+    function Parent({index}) {
+      setCounts.parent = React.useState(0)[1];
+      return cases[index](inside);
+    }
+    for (let i = 0; i < cases.length; i++) {
+      canThrow = false;
+      errors.length = 0;
+      await act(() =>
+        root.render(
+          <React.Fragment key={i}>
+            <p>
+              <Boundary>
+                <Parent index={i} />
+              </Boundary>
+            </p>
+            <b>
+              <Counter name="outside" />
+            </b>
+          </React.Fragment>,
+        ),
+      );
+      canThrow = true;
+      await act(() => {
+        setCounts.parent(1);
+        setCounts.inside(1);
+        setCounts.outside(1);
+      });
+      expect(errors).toEqual(['caught thrown']);
+      expect(container.innerHTML).toBe('<p>failed</p><b>1</b>');
+    }
+  });
+
   it('shows the closest boundary if the value of a context throws', async () => {
     const {jsx} = require('react/jsx-runtime');
     const Boundary = createBoundary();

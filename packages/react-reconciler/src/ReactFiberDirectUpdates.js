@@ -619,6 +619,10 @@ function updateInside(parent: Fiber, isUnchanged: boolean): DirectUpdateStatus {
           : rows[rows.indexOf(previous as any) + 1] || null;
     }
     return status;
+  } catch {
+    // The value of a provider throws. That happens again when this one has a fiber, so that
+    // the right boundary handles it.
+    return NeedsFiber;
   } finally {
     // If something needs a fiber, or there was an error.
     while (node !== parent) {
