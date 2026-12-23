@@ -1,0 +1,15 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
+index c026d91d62..388ce5eaac 100644
+--- a/packages/react-reconciler/src/ReactFiberPausedRender.js
++++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
+@@ -303,9 +303,7 @@ export function takeAdded(parent: Fiber, created: Fiber): Fiber | null | void {
+       (added.lanes | added.childLanes) !== NoLanes ||
+       ((added.flags | added.subtreeFlags) &
+         (MaySuspendCommit | ShouldSuspendCommit)) !==
+-        NoFlags ||
+-      // Nothing changes these while it renders.
+-      (resumedRender !== null && isMountedTreeOutdated(added, added.return)))
++        NoFlags)
+   ) {
+     return null;
+   }
