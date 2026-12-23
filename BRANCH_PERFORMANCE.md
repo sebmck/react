@@ -41,7 +41,7 @@ Every performance number of [this branch](BRANCH.md), compared with React today,
 | [Memory](#memory-and-size) | 10,000 rows, and an ordinary page | 25 | 🟢 9 to 42% less with 10,000 rows, 🔴 4% more in an ordinary page | Not measured | Not measured |
 | [Size](#memory-and-size) | `react-dom/client` in a small app, gzipped | 25 | 🔴 13% larger with `createRoot`, 🔴 22% with `hydrateRoot` | The same file | The same file |
 
-**In short:** small updates and long lists are mostly faster. An ordinary app is mostly slower the first time that something happens: opening it, the first click and going to another page take 7 to 18% longer until React is done, which is 1 to 3 ms on a fast Mac. React is larger, so [a first visit takes longer too](#does-the-larger-bundle-matter).
+**In short:** small updates and long lists are mostly faster. An ordinary app is mostly slower the first time that something happens: opening it, the first click and going to another page take about 3 to 14% longer until React is done, which is 1 to 3 ms on a fast Mac. React is larger, so [a first visit takes longer too](#does-the-larger-bundle-matter).
 
 **Not measured at all:** Safari itself, phones, and any graphics card or screen. "Safari's engine" is always Playwright's build of WebKit.
 
@@ -358,21 +358,31 @@ A shop’s admin app that we wrote for this, with the kinds of pages that most a
 
 ### The first time is slower
 
-**The first click while a page opens and going to another page take longer than with React today.** The browser has more of our code to compile, and that happens the first time that something is used. This is until React is done, with release 23 next to it:
+**The first click while a page opens and going to another page take longer than with React today.** The browser has more of our code to compile, and that happens the first time that something is used.
 
-| From React today to this branch | Slowed down 6 times | Full speed | The release before |
+These are the surest numbers that we have, for the three things that happen when a page opens. They come from our server, with [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e) and 63 to 126 rounds for each job. The range is where the real difference is with 95% certainty. React today against its own copy stays within 2%.
+
+| Longer than with React today | Chrome’s engine | Firefox | Safari’s engine |
 | --- | --- | --- | --- |
-| First click while a page opens | ⚪ 87.3 → 97.0 ms | 🔴 20.0 → 21.7 ms | 12% and 12% slower |
-| Go to another page | ⚪ 34.8 → 39.0 ms | ⚪ 5.45 → 5.84 ms | 13% and 11% slower |
-| Go to another page, in a transition | ⚪ 40.6 → 46.2 ms | ⚪ 5.25 → 5.80 ms | 17% and 14% slower |
-| Open a page from a server | ⚪ 87.8 → 92.4 ms | ⚪ 18.7 → 20.3 ms | 3% and 10% slower |
-| Open a page | ⚪ 81.6 → 84.4 ms | ⚪ 19.7 → 20.5 ms | 4% and 3% slower |
-| 6 parts of a page get their data | ⚪ 15.3 → 16.7 ms | ⚪ 1.98 → 2.11 ms | 4% and 11% slower |
-| Open a dialog | ⚪ 6.69 → 6.99 ms | ⚪ 1.17 → 1.19 ms | 6% and 10% slower |
-| Go back | ⚪ 25.7 → 22.3 ms | ⚪ 3.84 → 3.62 ms | 1% faster and 3% slower |
-| Sort a table of 1,000 rows | ⚪ 88.3 → 84.2 ms | ⚪ 11.6 → 10.7 ms | 8% and 11% faster |
-| Check a box in a table of 1,000 rows | 🟢 5.64 → 4.25 ms | 🟢 0.88 → 0.70 ms | 23% and 20% faster |
-| Keep typing while a page opens, until it’s open | 🟢 5,150 → 368 ms | 🟢 53.1 → 45.2 ms | 17 times faster and 18% faster |
+| Open a page | 🔴 7% (6 to 8) | 🔴 3% (2 to 5) | 🔴 4% (2 to 6) |
+| Open a page from a server | 🔴 6% (5 to 7) | 🔴 7% (5 to 9) | 🔴 5% (3 to 7) |
+| First click while a page opens | 🔴 12% (11 to 13) | 🔴 8% (6 to 10) | 🔴 10% (8 to 12) |
+
+We said other percentages here before. Some were from release 23, in which Firefox took 12 to 14% longer, and some from 9 rounds on a Mac that wasn’t quiet, which isn’t enough to be sure of less than about 10%. The table below is from that Mac. Only its red and green marks are sure:
+
+| From React today to this branch | Slowed down 6 times | Full speed |
+| --- | --- | --- |
+| First click while a page opens | ⚪ 87.3 → 97.0 ms | 🔴 20.0 → 21.7 ms |
+| Go to another page | ⚪ 34.8 → 39.0 ms | ⚪ 5.45 → 5.84 ms |
+| Go to another page, in a transition | ⚪ 40.6 → 46.2 ms | ⚪ 5.25 → 5.80 ms |
+| Open a page from a server | ⚪ 87.8 → 92.4 ms | ⚪ 18.7 → 20.3 ms |
+| Open a page | ⚪ 81.6 → 84.4 ms | ⚪ 19.7 → 20.5 ms |
+| 6 parts of a page get their data | ⚪ 15.3 → 16.7 ms | ⚪ 1.98 → 2.11 ms |
+| Open a dialog | ⚪ 6.69 → 6.99 ms | ⚪ 1.17 → 1.19 ms |
+| Go back | ⚪ 25.7 → 22.3 ms | ⚪ 3.84 → 3.62 ms |
+| Sort a table of 1,000 rows | ⚪ 88.3 → 84.2 ms | ⚪ 11.6 → 10.7 ms |
+| Check a box in a table of 1,000 rows | 🟢 5.64 → 4.25 ms | 🟢 0.88 → 0.70 ms |
+| Keep typing while a page opens, until it’s open | 🟢 5,150 → 368 ms | 🟢 53.1 → 45.2 ms |
 
 In the last row, React today starts over with each key. How much longer going to another page takes [depends on the computer](BRANCH.md#known-gaps). With webpack, we only have release 19: the first click took 10 to 11% longer until React was done.
 
