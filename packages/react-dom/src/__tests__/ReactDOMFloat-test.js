@@ -9690,6 +9690,72 @@ background-color: green;
       );
     });
 
+    it.each(['abort', 'error'])(
+      'has each tag once if the browser renders its boundary again (%s)',
+      async reason => {
+        let isOnServer = true;
+        let rejectData;
+        const dataOnServer = new Promise((_, reject) => (rejectData = reject));
+        const dataInBrowser = Promise.resolve();
+        function Content() {
+          React.use(isOnServer ? dataOnServer : dataInBrowser);
+          return 'content';
+        }
+        function App({hasContent = true}) {
+          return (
+            <html>
+              <head />
+              <body>
+                {hasContent && (
+                  <Suspense fallback="loading">
+                    <title>a title</title>
+                    <meta name="description" content="a description" />
+                    <link rel="icon" href="icon" />
+                    <Content />
+                  </Suspense>
+                )}
+              </body>
+            </html>
+          );
+        }
+        const getTags = () =>
+          Array.from(
+            document.querySelectorAll('title, meta, link[rel=icon]'),
+            node => node.outerHTML,
+          ).sort();
+        const tags = [
+          '<link rel="icon" href="icon">',
+          '<meta name="description" content="a description">',
+          '<title>a title</title>',
+        ];
+
+        let controls;
+        await act(() => {
+          controls = renderToPipeableStream(<App />, {onError() {}});
+          controls.pipe(writable);
+        });
+        await act(() => {
+          if (reason === 'abort') {
+            controls.abort();
+          } else {
+            rejectData(new Error('no data'));
+          }
+        });
+        expect(getTags()).toEqual(tags);
+
+        isOnServer = false;
+        const root = ReactDOMClient.hydrateRoot(document, <App />, {
+          onRecoverableError() {},
+        });
+        await clientAct(() => {});
+        expect(document.body.textContent).toContain('content');
+        expect(getTags()).toEqual(tags);
+
+        await clientAct(() => root.render(<App hasContent={false} />));
+        expect(getTags()).toEqual([]);
+      },
+    );
+
     it('does not take a tag that another boundary from the server needs', async () => {
       let isOnServer = true;
       let resolveCode;
@@ -9849,6 +9915,77 @@ background-color: green;
         expect(tag.isConnected).toBe(stays);
       },
     );
+
+    describe('what taking a tag from the server can get wrong', () => {
+      const description = <meta name="description" content="a description" />;
+      const countTags = () => document.querySelectorAll('meta').length;
+
+      function addTagOfScript(attribute) {
+        const tag = document.createElement('meta');
+        tag.name = 'description';
+        tag.content = 'a description';
+        if (attribute) {
+          tag.setAttribute(attribute, '');
+        }
+        document.head.appendChild(tag);
+        return tag;
+      }
+      function Page({hasTag = false}) {
+        return (
+          <html>
+            <head />
+            <body>
+              <p>text{hasTag && description}</p>
+            </body>
+          </html>
+        );
+      }
+
+      it.each([
+        ['goes away with the one of React if it is the same', null, false],
+        ['stays if it has another attribute', 'data-script', true],
+      ])('a tag of a script %s', async (_, attribute, stays) => {
+        await act(() => {
+          renderToPipeableStream(<Page />).pipe(writable);
+        });
+        const root = ReactDOMClient.hydrateRoot(document, <Page />);
+        await clientAct(() => {});
+        const tag = addTagOfScript(attribute);
+        await clientAct(() => root.render(<Page hasTag={true} />));
+        await clientAct(() => root.render(<Page />));
+        expect(tag.isConnected).toBe(stays);
+      });
+
+      it.each(['another root', 'a shadow root'])(
+        'the tag of %s that has not hydrated yet is missing until then',
+        async kind => {
+          const Second = () => <b>second{description}</b>;
+          function First({hasTag = false}) {
+            return <p>first{hasTag && description}</p>;
+          }
+          document.body.innerHTML = '<div></div><div></div>';
+          const [first, host] = document.body.children;
+          first.innerHTML = '<p>first</p>';
+          let second = host;
+          if (kind === 'a shadow root') {
+            second = host.attachShadow({mode: 'open'});
+          }
+          second.innerHTML = '<b>second</b>';
+          // The server sends it before the content of the root.
+          document.body.appendChild(addTagOfScript(null));
+
+          const root = ReactDOMClient.hydrateRoot(first, <First />);
+          await clientAct(() => {});
+          await clientAct(() => root.render(<First hasTag={true} />));
+          await clientAct(() => root.render(<First />));
+          expect(countTags()).toBe(0);
+
+          ReactDOMClient.hydrateRoot(second, <Second />);
+          await clientAct(() => {});
+          expect(countTags()).toBe(1);
+        },
+      );
+    });
 
     it('can hoist meta tags on the client', async () => {
       const root = ReactDOMClient.createRoot(container);

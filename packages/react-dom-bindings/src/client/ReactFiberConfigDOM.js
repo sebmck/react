@@ -5817,12 +5817,57 @@ function getHydratableHoistables(
   return cache.get(type + (value || '')) || [];
 }
 
+function isWaitingToHydrate(ownerDocument: Document): boolean {
+  // The comment of a boundary only belongs to React until the boundary has hydrated. One that
+  // failed on the server doesn't hydrate.
+  const comments = ownerDocument.createTreeWalker(ownerDocument, 128);
+  while (comments.nextNode()) {
+    const comment: any = comments.currentNode;
+    if (
+      isOwnedInstance(comment) &&
+      comment.data !== SUSPENSE_FALLBACK_START_DATA
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The server sends a tag as soon as it renders. If its boundary fails or is aborted after that,
+// the browser renders the boundary again, and the tag would be there twice.
+function removeTagFromServer(
+  ownerDocument: Document,
+  type: HoistableTagType,
+  instance: Instance,
+): void {
+  const keyAttribute = type === 'link' ? 'href' : 'content';
+  const nodes = getHydratableHoistables(
+    type,
+    instance.getAttribute(keyAttribute),
+    ownerDocument,
+  );
+  const index = nodes.findIndex(
+    node =>
+      node.isEqualNode(instance) &&
+      // If React only renders a part of the page, the head is the app's own.
+      (isContainerMarkedAsRoot(ownerDocument) ||
+        !(ownerDocument.head as any).contains(node)),
+  );
+  // A boundary that hasn't hydrated yet can still need it. One too many is better than none.
+  if (index !== -1 && !isWaitingToHydrate(ownerDocument)) {
+    nodes.splice(index, 1)[0].remove();
+  }
+}
+
 export function mountHoistable(
   hoistableRoot: HoistableRoot,
   type: HoistableTagType,
   instance: Instance,
 ): void {
   const ownerDocument = getDocumentFromRoot(hoistableRoot);
+  if (type !== 'link' || !WORKS_IN_BODY.test((instance as any).rel)) {
+    removeTagFromServer(ownerDocument, type, instance);
+  }
   (ownerDocument.head as any).insertBefore(
     instance,
     type === 'title' ? ownerDocument.querySelector('head > title') : null,
