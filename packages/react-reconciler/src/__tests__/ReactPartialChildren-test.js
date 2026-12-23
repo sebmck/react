@@ -162,6 +162,30 @@ describe('ReactPartialChildren', () => {
     );
   });
 
+  it('keeps state across groups of moves, holes, insertions and deletions', async () => {
+    function List() {
+      const [items, setItems] = useState(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
+      set.items = setItems;
+      return items.map(name =>
+        name === null ? null : <State key={name} name={name} />,
+      );
+    }
+    const root = await render(<List />);
+    const values = () => root.getChildren().map(child => child.prop);
+    await act(() => {
+      set.a(1);
+      set.b(2);
+      set.e(3);
+    });
+    await act(() => set.items(['c', 'a', null, 'b', 'f', 'h', 'e', 'g']));
+    expect(values()).toEqual(['c0', 'a1', 'b2', 'f0', 'h0', 'e3', 'g0']);
+    await act(() => set.items(['c', 'g', 'f', 'e', 'b', 'a', 'h']));
+    expect(values()).toEqual(['c0', 'g0', 'f0', 'e3', 'b2', 'a1', 'h0']);
+    await act(() => set.items(['a']));
+    await act(() => set.a(4));
+    expect(values()).toEqual(['a4']);
+  });
+
   it('inserts before a sibling that did not change', async () => {
     function Maybe({name}) {
       const [isShown, setIsShown] = useState(false);
