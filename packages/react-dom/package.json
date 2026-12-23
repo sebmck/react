@@ -54,7 +54,10 @@
       "react-server": "./react-dom.react-server.js",
       "module": {
         "development": "./index.js",
-        "require": "./cjs/react-dom.bundler.js",
+        "require": {
+          "production": "./cjs/react-dom.bundler.production.js",
+          "default": "./cjs/react-dom.bundler.js"
+        },
         "production": "./esm/react-dom.production.js",
         "default": "./esm/react-dom.js"
       },
@@ -64,7 +67,10 @@
       "react-server": "./client.react-server.js",
       "module": {
         "development": "./client.js",
-        "require": "./cjs/react-dom-client.bundler.js",
+        "require": {
+          "production": "./cjs/react-dom-client.bundler.production.js",
+          "default": "./cjs/react-dom-client.bundler.js"
+        },
         "production": "./esm/react-dom-client.production.js",
         "default": "./esm/react-dom-client.js"
       },

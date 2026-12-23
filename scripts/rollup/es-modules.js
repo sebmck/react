@@ -154,7 +154,11 @@ function getEntryWithoutMode(productionFile, entry) {
 // there would be two copies of React otherwise. But an ES module can't be changed,
 // and some libraries replace functions of React. So this returns an object with the
 // same names as in Node. A module also has `default`, and names that are undefined.
-function getEntryForRequire(productionFile, entry) {
+//
+// If the bundler has a mode, there's one without process.env.NODE_ENV for production.
+// Plugins that replace `process` with a polyfill can get to it first. Then it would be
+// development, next to the ES module for production.
+function getEntryForRequire(productionFile, entry, hasMode) {
   const production = path.basename(productionFile);
   const development = production.replace('.production.', '.development.');
   const getObject = exportsItselfAsDefault(entry)
@@ -165,6 +169,9 @@ function getEntryForRequire(productionFile, entry) {
     }
   }`
     : `module.exports = require('../esm/${production}').default;`;
+  if (hasMode) {
+    return `'use strict';\n\n${getObject.replace(/^ {2}/gm, '')}\n`;
+  }
   return `'use strict';
 
 if (process.env.NODE_ENV === 'production') {
@@ -237,7 +244,11 @@ function writeESModuleEntries(productionFile, entry) {
   fs.mkdirSync(folder, {recursive: true});
   fs.writeFileSync(
     path.join(folder, file.replace('.production.', '.bundler.')),
-    getEntryForRequire(productionFile, entry)
+    getEntryForRequire(productionFile, entry, false)
+  );
+  fs.writeFileSync(
+    path.join(folder, file.replace('.production.', '.bundler.production.')),
+    getEntryForRequire(productionFile, entry, true)
   );
 }
 
