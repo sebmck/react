@@ -34,6 +34,11 @@ function getActiveElementDeep(containerInfo) {
       ? containerInfo.ownerDocument.defaultView
       : window;
   let element = getActiveElement(win.document);
+  const {body} = win.document;
+  // There's no body while an app that renders the whole document replaces it.
+  if (element === body && (body === null || body.shadowRoot === null)) {
+    return body;
+  }
   // If something in a shadow root has the focus, everything outside only sees the element
   // that has the shadow root. A closed one can only be found from the inside.
   const root = containerInfo != null ? containerInfo.getRootNode() : null;
@@ -89,14 +94,17 @@ export function hasSelectionCapabilities(elem) {
   );
 }
 
+// Returns null if nothing has the focus. Usually that's so, and then nothing can lose it.
 export function getSelectionInformation(containerInfo) {
   const focusedElem = getActiveElementDeep(containerInfo);
-  return {
-    focusedElem: focusedElem,
-    selectionRange: hasSelectionCapabilities(focusedElem)
-      ? getSelection(focusedElem)
-      : null,
-  };
+  const selectionRange = hasSelectionCapabilities(focusedElem)
+    ? getSelection(focusedElem)
+    : null;
+  return selectionRange === null &&
+    (focusedElem === null ||
+      (focusedElem.nodeName === 'BODY' && focusedElem.tabIndex < 0))
+    ? null
+    : {focusedElem, selectionRange};
 }
 
 /**
@@ -105,6 +113,9 @@ export function getSelectionInformation(containerInfo) {
  * nodes and place them back in, resulting in focus being lost.
  */
 export function restoreSelection(priorSelectionInformation, containerInfo) {
+  if (priorSelectionInformation === null) {
+    return;
+  }
   const curFocusedElem = getActiveElementDeep(containerInfo);
   const priorFocusedElem = priorSelectionInformation.focusedElem;
   const priorSelectionRange = priorSelectionInformation.selectionRange;

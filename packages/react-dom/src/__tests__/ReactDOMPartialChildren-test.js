@@ -13,6 +13,7 @@ let React;
 let ReactDOM;
 let ReactDOMClient;
 let act;
+let getFieldName;
 
 // While a commit runs its layout effects, only the children that changed are in
 // the tree it committed. What looks at the children has to find the others too.
@@ -26,7 +27,7 @@ describe('ReactDOMPartialChildren', () => {
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
-    ({act} = require('internal-test-utils'));
+    ({act, getFieldName} = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
   });
@@ -75,8 +76,9 @@ describe('ReactDOMPartialChildren', () => {
     let reads = 0;
     let row = ul[key].child;
     while (row !== null) {
-      let dependencies = row.dependencies;
-      Object.defineProperty(row, 'dependencies', {
+      const name = getFieldName(row, 'dependencies');
+      let dependencies = row[name];
+      Object.defineProperty(row, name, {
         get() {
           reads++;
           return dependencies;
@@ -277,8 +279,9 @@ describe('ReactDOMPartialChildren', () => {
     let reads = 0;
     let row = list[key].child;
     while (row !== null) {
-      let lanes = row.lanes;
-      Object.defineProperty(row, 'lanes', {
+      const name = getFieldName(row, 'lanes');
+      let lanes = row[name];
+      Object.defineProperty(row, name, {
         get() {
           reads++;
           return lanes;
@@ -348,8 +351,9 @@ describe('ReactDOMPartialChildren', () => {
       const marks = {count: 0};
       let parent = node[key].return;
       while (parent !== null) {
-        let childLanes = parent.childLanes;
-        Object.defineProperty(parent, 'childLanes', {
+        const name = getFieldName(parent, 'childLanes');
+        let childLanes = parent[name];
+        Object.defineProperty(parent, name, {
           get() {
             return childLanes;
           },
