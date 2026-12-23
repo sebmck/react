@@ -641,7 +641,8 @@ Nothing should be slower than in React today, so this comes before everything el
 | `Activity` and `Suspense` | 🧪 `Suspense` is solved, but not merged yet: we [leave out a render that nobody needs](https://github.com/sebmck/react/issues/15). New data takes 12.0 µs to show then, and React today takes 15.7. The first 500 times take about as long as today. `Activity` is only 5% slower than today with the [smaller core](#in-progress), instead of 24% |
 | Swap or move one of a few rows | 🧪 Moving rows without fibers takes swapping two of 3 from 1.30 µs to 1.10, and React today takes 1.00. With 40 rows it's 7.65 µs, and React today takes 9.90. It waits for the smaller core |
 | `useTransition` and `startTransition` | 🧪 Each transition did the work for view transitions, even if the app has none. Without that, `useTransition` takes 3.15 µs after a warm-up instead of 3.95, and React today takes 3.70. The first 500 times still take 14 to 20% more instructions than today. It waits for the smaller core |
-| A store or an own state in 10,000 components | 🔨 Being looked at. They're 8 to 9% slower |
+| A store or an own state in 10,000 components | 🔨 Own state was even with today in the newest counts on a server. A store still takes 5 to 10% longer, because the processor waits for memory during the commit |
+| Remove a root and add it again | 🧪 7.7% more instructions than today, and 1.4% with a fix that isn't merged yet |
 | Go to another page, and back | 🧪 The [smaller core](#in-progress) takes back two thirds of it. But a component that's added in a transition takes 57% more steps with it, so that has to be fixed first |
 | Lists in Firefox | ⚪ Between 6% faster and 6% slower in the newest timing. Using objects again between updates would help there, but makes Chrome slower |
 
