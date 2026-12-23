@@ -1308,7 +1308,9 @@ function matchChildren(
         order.push(matches[i], firstIndex + i);
       }
     }
-    pushChange(order[1], order, IndexChange | Move);
+    // What moves can have the focus, and its value can change before that. So the renderer has
+    // to know before the first change, like for getSnapshotBeforeUpdate.
+    pushChange(order[1], order, IndexChange | Move | Snapshot);
   } else if (reindexed.length > 0) {
     pushChange(reindexed[0], reindexed, IndexChange);
   }
