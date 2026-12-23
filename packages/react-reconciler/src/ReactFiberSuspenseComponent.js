@@ -44,6 +44,8 @@ export type SuspenseState = {
   // OffscreenLane is the default for dehydrated boundaries.
   // NoLane is the default for normal boundaries, which turns into "normal" pri.
   retryLane: Lane,
+  // A suspended update that already tried to hydrate this boundary.
+  waitingUpdateOrder?: number,
   // Stashed Errors that happened while attempting to hydrate this boundary.
   hydrationErrors: Array<CapturedValue<mixed>> | null,
   // Storage captured when this dehydrated boundary mounted, for hydration.
@@ -76,7 +78,57 @@ export type BoundaryReveal = {
   time: number,
 };
 
-export type RetryQueue = Set<Wakeable>;
+// Retry listeners outlive a deleted boundary when a cache keeps data
+// pending. Deletion clears both fields without waiting for the data.
+export type RetryCache = {
+  boundary: Fiber | null,
+  wakeables: WeakSet<Wakeable> | null,
+};
+
+// A boundary usually suspends on just one wakeable. Keep it first, and
+// only allocate a set if something else suspends too. SuspenseList can
+// share the queue with a suspended row, so its identity must stay the same.
+export class RetryQueue {
+  first: Wakeable | null = null;
+  rest: Set<Wakeable> | null = null;
+  // These promises only unblock a discarded row before the list commits.
+  dropped: Set<Wakeable> | void;
+
+  addDroppedRow(queue: RetryQueue): void {
+    const dropped = this.dropped || new Set();
+    this.dropped = dropped;
+    queue.forEachDuringRender(wakeable => {
+      dropped.add(wakeable);
+    });
+  }
+
+  forEachDuringRender(visit: Wakeable => void): void {
+    this.forEach(visit);
+    if (this.dropped !== undefined) {
+      this.dropped.forEach(visit);
+    }
+  }
+
+  add(wakeable: Wakeable): void {
+    if (this.first === null) {
+      this.first = wakeable;
+    } else if (this.first !== wakeable) {
+      if (this.rest === null) {
+        this.rest = new Set();
+      }
+      this.rest.add(wakeable);
+    }
+  }
+
+  forEach(visit: Wakeable => void): void {
+    if (this.first !== null) {
+      visit(this.first);
+    }
+    if (this.rest !== null) {
+      this.rest.forEach(visit);
+    }
+  }
+}
 
 // Whether a boundary is about to hydrate the fallback of the server, because its content
 // has to wait on the client too. It has both children then, like when it shows a fallback.

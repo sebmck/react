@@ -211,6 +211,91 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.querySelector('i').textContent).toBe('dark');
   });
 
+  it('replaces direct text with highlighted children and back in commit order', async () => {
+    const log = [];
+    let setMatch;
+    function ref(mark) {
+      log.push('attach ' + mark.parentNode.textContent);
+      return () => {
+        log.push('detach ' + mark.parentNode.textContent);
+      };
+    }
+    function Result() {
+      const [match, set] = React.useState(false);
+      setMatch = set;
+      return (
+        <span>
+          {match ? (
+            <>
+              <b>an </b>
+              <mark ref={ref}>invoice</mark>
+              <b> arrived</b>
+            </>
+          ) : (
+            'no match'
+          )}
+        </span>
+      );
+    }
+    await render(<Result />);
+    const result = container.firstChild;
+    for (let i = 0; i < 3; i++) {
+      await act(() => setMatch(true));
+      expect(container.firstChild).toBe(result);
+      expect(result.innerHTML).toBe(
+        '<b>an </b><mark>invoice</mark><b> arrived</b>',
+      );
+      await act(() => setMatch(false));
+      expect(container.firstChild).toBe(result);
+      expect(result.innerHTML).toBe('no match');
+      expect(log.splice(0)).toEqual([
+        'attach an invoice arrived',
+        'detach invoice arrived',
+      ]);
+    }
+  });
+
+  it('decides whether to reset text before earlier siblings clean up', async () => {
+    const {jsx} = require('react/jsx-runtime');
+    let cleanedUp = false;
+    let showMatch;
+    function Subscription({match}) {
+      React.useInsertionEffect(() => {
+        return () => {
+          cleanedUp = true;
+        };
+      }, [match]);
+      return null;
+    }
+    function Result() {
+      const [match, setMatch] = React.useState(false);
+      showMatch = setMatch;
+      return (
+        <main>
+          <Subscription match={match} />
+          {match ? (
+            <span>
+              <b>new</b>
+            </span>
+          ) : (
+            jsx('span', {
+              get children() {
+                return cleanedUp ? null : 'old';
+              },
+            })
+          )}
+        </main>
+      );
+    }
+    await render(<Result />);
+    const result = container.querySelector('span');
+    expect(result.textContent).toBe('old');
+    await act(() => showMatch(true));
+    expect(cleanedUp).toBe(true);
+    expect(container.querySelector('span')).toBe(result);
+    expect(result.innerHTML).toBe('<b>new</b>');
+  });
+
   it('keeps the elements and state inside of fragments and nested lists', async () => {
     const Counter = () => {
       const [count, setCount] = React.useState(0);
@@ -1506,6 +1591,110 @@ describe('ReactDOMDirectUpdates', () => {
     return () => reads;
   }
 
+  it('looks up shared ancestors once for a run of appends or deletions', async () => {
+    const attached = new Set();
+    function attach(node) {
+      attached.add(node);
+      return () => {
+        attached.delete(node);
+      };
+    }
+    let setList;
+    function Items() {
+      const [[count, withRefs], set] = React.useState([0, false]);
+      setList = set;
+      return Array.from({length: count}, (_, i) => (
+        <b key={i} ref={withRefs ? attach : null}>
+          {i}
+        </b>
+      ));
+    }
+    function Wrapper({children}) {
+      return children;
+    }
+    await render(
+      <main>
+        <Wrapper>
+          <Wrapper>
+            <Items />
+          </Wrapper>
+        </Wrapper>
+        <i>last</i>
+      </main>,
+    );
+    const main = container.firstChild;
+    const last = main.lastChild;
+    const key = Object.keys(main).find(name => name.startsWith('__reactFiber'));
+    const wrapper = main[key].child.child;
+    let parent = wrapper.return;
+    let reads = 0;
+    Object.defineProperty(wrapper, 'return', {
+      get() {
+        reads++;
+        return parent;
+      },
+      set(next) {
+        parent = next;
+      },
+      configurable: true,
+    });
+    const lists = [
+      [200, false],
+      [200, true],
+      [0, false],
+      [250, true],
+      [50, true],
+      [0, false],
+    ];
+    for (let step = 0; step < lists.length; step++) {
+      const [count, withRefs] = lists[step];
+      reads = 0;
+      ReactDOM.flushSync(() => setList(lists[step]));
+      expect(reads).toBeGreaterThan(0);
+      expect(reads).toBeLessThan(100);
+      expect(main.lastChild).toBe(last);
+      expect(main.childNodes.length).toBe(count + 1);
+      expect(attached.size).toBe(withRefs ? count : 0);
+      for (let i = 0; i < count; i++) {
+        expect(main.childNodes[i].textContent).toBe(String(i));
+        expect(attached.has(main.childNodes[i])).toBe(withRefs);
+      }
+    }
+  });
+
+  it('shares the insertion point across portals in another container', async () => {
+    const layer = document.createElement('div');
+    function App({open}) {
+      const items = [];
+      for (let i = 0; i < 200; i++) {
+        if (open) {
+          items.push(<b key={i}>{i}</b>);
+        }
+        items.push(ReactDOM.createPortal(<i>{i}</i>, layer, 'layer' + i));
+      }
+      items.push(<u key="end">end</u>);
+      return <div>{items}</div>;
+    }
+    await render(<App open={false} />);
+    const list = container.firstChild;
+    const tail = list.lastChild;
+    const layers = Array.from(layer.childNodes);
+    const key = Object.keys(list).find(name => name.startsWith('__reactFiber'));
+    let portal = list[key].child;
+    while (portal.sibling.sibling !== null) {
+      portal = portal.sibling;
+    }
+    const reads = countSiblingReads(portal);
+    await render(<App open={true} />);
+    expect(list.lastChild).toBe(tail);
+    const labels = Array.from({length: 200}, (_, i) => String(i));
+    expect(list.textContent).toBe(labels.join('') + 'end');
+    expect(layer.textContent).toBe(labels.join(''));
+    layers.forEach((node, i) => expect(layer.childNodes[i]).toBe(node));
+    expect(reads()).toBeGreaterThan(0);
+    expect(reads()).toBeLessThan(20);
+  });
+
   it('looks past a run of empty siblings only once when revealing them', async () => {
     const setters = [];
     function Cell({index, show}) {
@@ -1813,6 +2002,31 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><p></p></div>');
     await act(() => button.click());
     expect(log).toEqual([]);
+  });
+
+  it('cleans up insertion effects inside a removed element', async () => {
+    const log = [];
+    function Child() {
+      React.useInsertionEffect(() => {
+        log.push('mount');
+        return () => log.push('unmount');
+      }, []);
+      return <span />;
+    }
+
+    const app = show => (
+      <div>
+        {show && (
+          <section>
+            <Child />
+          </section>
+        )}
+      </div>
+    );
+    await render(app(false));
+    await render(app(true));
+    await render(app(false));
+    expect(log).toEqual(['mount', 'unmount']);
   });
 
   it('unmounts what has effects or refs when an element is removed', async () => {

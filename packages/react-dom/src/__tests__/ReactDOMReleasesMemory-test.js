@@ -728,6 +728,87 @@ describe('ReactDOMReleasesMemory', () => {
     });
   });
 
+  it('finishes a suspended root update after unmounting during an action', async () => {
+    let finish;
+    const gate = new Promise(resolve => (finish = resolve));
+    const root = ReactDOMClient.createRoot(container);
+    const internal = root._internalRoot;
+    const pending = getFieldName(internal, 'pendingLanes');
+    await act(() => root.render('before'));
+    await act(() => {
+      React.startTransition(async () => {
+        root.render('after');
+        await gate;
+      });
+    });
+    expect(container.textContent).toBe('before');
+    expect(internal[pending]).not.toBe(0);
+    await act(() => root.unmount());
+    expect(container.textContent).toBe('');
+    await act(() => finish());
+    expect(container.textContent).toBe('');
+    expect(internal[pending]).toBe(0);
+  });
+
+  it('releases unmounted roots while shared promises are still pending', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collectGarbage = require('vm').runInNewContext('gc');
+    const {setImmediate} = require('timers');
+    let resolveFirst;
+    let resolveSecond;
+    const first = new Promise(resolve => (resolveFirst = resolve));
+    const second = new Promise(resolve => (resolveSecond = resolve));
+    function Read({data}) {
+      return React.use(data);
+    }
+    const page = (
+      <>
+        <React.Suspense fallback="a">
+          <Read data={first} />
+        </React.Suspense>
+        <React.Suspense fallback="b">
+          <Read data={second} />
+        </React.Suspense>
+      </>
+    );
+    function mountAndUnmount() {
+      const node = document.createElement('div');
+      const root = ReactDOMClient.createRoot(node);
+      ReactDOM.flushSync(() => root.render(page));
+      expect(node.textContent).toBe('ab');
+      const boundary = root._internalRoot.current.child;
+      const removed = [
+        new WeakRef(node),
+        new WeakRef(boundary),
+        new WeakRef(boundary.sibling),
+      ];
+      root.unmount();
+      return removed;
+    }
+
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(page));
+    const removed = mountAndUnmount();
+    await act(() => root.render(null));
+    await act(() => root.render(page));
+    expect(container.textContent).toBe('ab');
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      collectGarbage();
+    }
+    expect(removed.map(ref => ref.deref() !== undefined)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+
+    await act(() => resolveSecond('B'));
+    expect(container.textContent).toBe('aB');
+    await act(() => resolveFirst('A'));
+    expect(container.textContent).toBe('AB');
+    await act(() => root.unmount());
+  });
+
   it('releases what mounted next to something that suspended once the boundary is gone', async () => {
     require('v8').setFlagsFromString('--expose_gc');
     const collectGarbage = require('vm').runInNewContext('gc');

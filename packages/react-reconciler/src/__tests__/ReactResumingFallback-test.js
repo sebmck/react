@@ -826,6 +826,48 @@ describe('ReactResumingFallback', () => {
       );
     });
 
+    it('restores shadowed providers for siblings kept behind a fallback', async () => {
+      const Theme = React.createContext('default');
+      const Locale = React.createContext('en');
+      function Label() {
+        const label = React.useContext(Theme) + React.useContext(Locale);
+        Scheduler.log(label);
+        return <b>{label}</b>;
+      }
+      const page = (
+        <React.Suspense fallback="loading">
+          <Label />
+          <Theme value="light">
+            <Label />
+            <Locale value="fr">
+              <Label />
+              <Theme value="dark">
+                <Label />
+              </Theme>
+            </Locale>
+            <Label />
+          </Theme>
+          <Data name="data" />
+        </React.Suspense>
+      );
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<Theme value="outer">{page}</Theme>));
+      assertLog(['outeren', 'lighten', 'lightfr', 'darkfr', 'lighten']);
+      expect(root).toMatchRenderedOutput('loading');
+      await act(() => resolvers.data());
+      assertLog([]);
+      expect(root).toMatchRenderedOutput(
+        <>
+          <b>outeren</b>
+          <b>lighten</b>
+          <b>lightfr</b>
+          <b>darkfr</b>
+          <b>lighten</b>
+          <i>data</i>
+        </>,
+      );
+    });
+
     it('uses the newest props', async () => {
       const App = ({label}) => (
         <React.Suspense fallback="loading">

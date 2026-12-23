@@ -23,59 +23,88 @@ import {
   deleteChildFromFragmentInstance,
 } from './ReactFiberConfig';
 
+// Nearest first, in the order that listeners are updated. Siblings can
+// share this list when a hidden tree is visited as a whole.
+export type FragmentParents = {
+  instance: FragmentInstanceType,
+  next: FragmentParents | null,
+};
+
 export function commitNewChildToFragmentInstances(
   fiber: Fiber,
-  parentFragmentInstances: null | Array<FragmentInstanceType>,
+  parents: FragmentParents | null,
 ): void {
   if (
-    (fiber.tag !== HostComponent &&
-      fiber.tag !== HostSingleton &&
-      fiber.tag !== HostText) ||
-    // Only run fragment insertion effects for initial insertions
-    fiber.alternate !== null ||
-    parentFragmentInstances === null
+    (fiber.tag === HostComponent ||
+      fiber.tag === HostSingleton ||
+      fiber.tag === HostText) &&
+    fiber.alternate === null
   ) {
-    return;
-  }
-  for (let i = 0; i < parentFragmentInstances.length; i++) {
-    const fragmentInstance = parentFragmentInstances[i];
-    commitNewChildToFragmentInstance(fiber.stateNode, fragmentInstance);
+    commitFragmentInstanceInsertionEffects(fiber, parents);
   }
 }
 
-function forEachParentFragmentInstance(
+export function commitFragmentInstanceInsertionEffects(
   fiber: Fiber,
-  callback: (instance: any, fragmentInstance: FragmentInstanceType) => void,
+  parents: FragmentParents | null,
 ): void {
+  for (let item = parents; item !== null; item = item.next) {
+    commitNewChildToFragmentInstance(fiber.stateNode, item.instance);
+  }
+}
+
+export function commitFragmentInstanceDeletionEffects(
+  fiber: Fiber,
+  parents: FragmentParents | null,
+): void {
+  for (let item = parents; item !== null; item = item.next) {
+    deleteChildFromFragmentInstance(fiber.stateNode, item.instance);
+  }
+}
+
+// A single placement or the top of a tree whose visibility changed.
+export function getParentFragmentInstances(
+  fiber: Fiber,
+): FragmentParents | null {
+  let first: FragmentParents | null = null;
+  let last: FragmentParents | null = null;
   let parent = fiber.return;
-  while (parent !== null) {
+  while (parent !== null && !isFragmentInstanceHostBoundary(parent)) {
     if (isFragmentInstanceParent(parent)) {
-      callback(fiber.stateNode, parent.stateNode);
-    }
-    if (isFragmentInstanceHostBoundary(parent)) {
-      return;
+      const item: FragmentParents = {instance: parent.stateNode, next: null};
+      if (last === null) {
+        first = item;
+      } else {
+        last.next = item;
+      }
+      last = item;
     }
     parent = parent.return;
   }
+  return first;
 }
 
-export function commitFragmentInstanceInsertionEffects(fiber: Fiber): void {
-  forEachParentFragmentInstance(fiber, commitNewChildToFragmentInstance);
-}
-
-export function commitFragmentInstanceDeletionEffects(fiber: Fiber): void {
-  forEachParentFragmentInstance(fiber, deleteChildFromFragmentInstance);
-}
-
-export function getParentFragmentInstances(
-  fiber: Fiber,
-): null | Array<FragmentInstanceType> {
-  let parentFragmentInstances: null | Array<FragmentInstanceType> = null;
-  forEachParentFragmentInstance(fiber, (child, fragmentInstance) => {
-    parentFragmentInstances = parentFragmentInstances || [];
-    parentFragmentInstances.push(fragmentInstance);
-  });
-  return parentFragmentInstances;
+export function getChildFragmentInstances(
+  parent: Fiber,
+  parents: FragmentParents | null,
+): FragmentParents | null {
+  if (isFragmentInstanceHostBoundary(parent)) {
+    return null;
+  }
+  const hasInstance = isFragmentInstanceParent(parent);
+  const child = parent.child;
+  if (
+    (parents !== null || hasInstance) &&
+    child !== null &&
+    child.return !== parent
+  ) {
+    // Reused children still point to the previous tree. A Fragment ref
+    // just attached above them already registered its visible children.
+    // Follow their own ancestry once for the list, so we don't register
+    // those children a second time.
+    return getParentFragmentInstances(child);
+  }
+  return hasInstance ? {instance: parent.stateNode, next: parents} : parents;
 }
 
 // HostPortal / HostHoistable are host parents for placement, but not for

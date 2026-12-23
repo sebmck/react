@@ -3645,9 +3645,6 @@ describe('ReactSuspenseList', () => {
       'Suspend! [B1]',
       'Suspend! [A2]',
       'Loading...',
-      'Suspend! [B1]',
-      'Suspend! [A2]',
-      'Loading...',
     ]);
 
     await act(async () => {

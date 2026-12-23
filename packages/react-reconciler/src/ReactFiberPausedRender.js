@@ -7,14 +7,13 @@
  * @flow
  */
 
-import type {ReactContext} from 'shared/ReactTypes';
+import type {ReactContext, Thenable, Wakeable} from 'shared/ReactTypes';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue, Hook} from './ReactFiberHooks';
 import type {Lane, Lanes} from './ReactFiberLane';
-import type {BoundaryReveal} from './ReactFiberSuspenseComponent';
+import type {BoundaryReveal, RetryQueue} from './ReactFiberSuspenseComponent';
 
-import {forgetRecoverableErrors} from './ReactFiberWorkLoop';
 import {
   enableOptimisticKey,
   enableProfilerTimer,
@@ -28,6 +27,7 @@ import {
   canMoveInitialChildren,
   HostTransitionContext,
 } from './ReactFiberConfig';
+import {tryReuseHostParents} from './ReactFiberHostParents';
 import {canRenderPartialChildren} from './ReactFiberPermanentTree';
 import {
   PermanentFiberId,
@@ -42,7 +42,17 @@ import {
   rememberOwnDuration,
   resetDuration,
 } from './ReactProfilerTimer';
-import {isFallbackForced} from './ReactFiberSuspenseContext';
+import {
+  attachPingListener,
+  forgetRecoverableErrors,
+  hasPingListener,
+  renderDidSuspend,
+} from './ReactFiberWorkLoop';
+import {
+  getShellBoundary,
+  getSuspenseHandler,
+  isFallbackForced,
+} from './ReactFiberSuspenseContext';
 import {findFirstSuspended} from './ReactFiberSuspenseComponent';
 import {getIsHydrating} from './ReactFiberHydrationContext';
 import {
@@ -54,6 +64,7 @@ import {
 } from './ReactFiberNewContext';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
+  ChildDeletion,
   DidCapture,
   DidPropagateContext,
   Forked,
@@ -65,13 +76,16 @@ import {
   ScheduleRetry,
   ShouldCapture,
   StoreConsistency,
+  Update,
 } from './ReactFiberFlags';
 import {
   DeferredLane,
   NoLane,
   NoLanes,
+  checkIfRootIsPrerendering,
   includesBlockingLane,
   includesDeferredWork,
+  includesOnlyRetries,
   includesUpdate,
   includesSomeLane,
   isDeferredRender,
@@ -150,7 +164,12 @@ export type PausedRender = {
   // What unwinding removed from nodes that didn't complete.
   deletions: Map<Fiber, Array<Fiber>>,
   // Suspense boundaries that switched to their fallback, as they were before.
-  boundaries: Map<Fiber, SuspenseBoundaryCheckpoint>,
+  // A null checkpoint means this render reused another render's fallback.
+  boundaries: Map<Fiber, SuspenseBoundaryCheckpoint | null>,
+  // A completed, uncommitted group of sibling fallbacks. Only the
+  // immediately following retry can update this group's children in place.
+  retryingPrimary?: Fiber | null,
+  retryingParent?: Fiber | null,
   // Boundaries that have to begin again. Those that aren't hydrated yet, because
   // what was decided about them, like whether to give up on hydrating, may be
   // different now. Those that suspended, but can't go back to a checkpoint. And those
@@ -173,7 +192,6 @@ export type PausedRender = {
   // Fibers of this render whose node has another one now, although what's around the
   // node may not. Then nothing leads to them from there, see connectToPermanent.
   replacedWork: Set<Fiber>,
-  // Components that rendered, but don't have a fiber in the tree yet.
   // Components that were mounting when something above them changed. They're called again,
   // but with the hooks that they have, like if they had mounted already.
   mountsWithHooks: WeakSet<Fiber>,
@@ -181,7 +199,7 @@ export type PausedRender = {
   // those of the root.
   lanesOfHiddenTrees: Map<Fiber, Lanes>,
   // What the React Compiler had memoized in components that have to begin again.
-  memoCaches: WeakMap<Fiber, Array<Array<any>>>,
+  memoCaches?: WeakMap<Fiber, Array<Array<any>>>,
   // Whether the root handled an error, or something changed that isn't tracked.
   mustStartOver: boolean,
 };
@@ -219,6 +237,9 @@ export let resumedRender: PausedRender | null = null;
 let attempt: PausedRender | null = null;
 // The nodes of a resumed tree that are kept, but that we haven't come to yet.
 const keptFibers: Set<Fiber> = new Set();
+// Direct children of the same uncommitted primary tree are kept as a
+// group. They have the same render id, and no current children to merge.
+let nextKeptSibling: Fiber | null = null;
 // What's below nodes that had to begin again, by the current fiber. If it's
 // rendered with the same props, it can be kept.
 const childrenToReuse: Map<Fiber, Fiber> = new Map();
@@ -227,7 +248,7 @@ const childrenToReuse: Map<Fiber, Fiber> = new Map();
 const mountsToReuse: Map<Fiber, Map<string | number, Fiber>> = new Map();
 // What was kept behind the fallback of a boundary that renders its content again. It's
 // only checked once its parent renders, because that's when it has the right contexts.
-let mountsBehindFallback: MountsByParent = new Map();
+const mountsBehindFallback: MountsByParent = new Map();
 
 // Whether the children of a node can continue without the node beginning again.
 // pushResumedWork has to push the same as beginWork did.
@@ -297,16 +318,12 @@ function createCollections(render: PausedRender): void {
     render.deletions = new Map();
     render.boundaries = new Map();
     render.boundariesToRestart = new Set();
-    render.hydratedBoundaries = new Set();
     render.boundariesWithoutData = new Set();
-    render.changedContexts = new Set();
     render.mountsWithHooks = new WeakSet();
-    render.memoCaches = new WeakMap();
-    render.replacedWork = new Set();
   }
 }
 
-export function getAttempt(): PausedRender {
+function getAttempt(): PausedRender {
   const render = getAttemptToKeep();
   createCollections(render);
   return render;
@@ -577,6 +594,7 @@ function collectMounts(
   permanentParent: Fiber,
   mounts: MountsByParent | null,
 ): MountsByParent | null {
+  const top = parent;
   let mounted: null | Array<Fiber> = null;
   let hasMounts = false;
   let child = parent.child;
@@ -600,6 +618,17 @@ function collectMounts(
       // It decides what its rows show.
       child.tag !== SuspenseListComponent
     ) {
+      // In a chain there are no siblings to return to. Keep the path
+      // only if something at the bottom actually mounted.
+      if (
+        child === parent.child &&
+        child.sibling === null &&
+        child.return === parent
+      ) {
+        parent = child;
+        child = parent.child;
+        continue;
+      }
       const found = collectMounts(child, getPermanentFiber(child), mounts);
       if (found !== null) {
         mounts = found;
@@ -612,6 +641,11 @@ function collectMounts(
     // Also without any of its own, so that the next render gets to those inside of it.
     if (mounts === null) {
       mounts = new Map();
+    }
+    while (parent !== top) {
+      mounts.set(getPermanentFiber(parent), mounted);
+      mounted = null;
+      parent = parent.return as any;
     }
     mounts.set(permanentParent, mounted);
     return mounts;
@@ -646,32 +680,394 @@ export function markCaptured(boundary: Fiber, canPause: boolean): void {
   }
 }
 
+// All checkpoints must be new siblings behind the same fallback. Nested
+// boundaries can have work on either side of a checkpoint.
+function getSiblingParent(
+  boundaries: Map<Fiber, SuspenseBoundaryCheckpoint | null>,
+): Fiber | null {
+  let parent: Fiber | null | void;
+  boundaries.forEach((_, fiber) => {
+    if (
+      fiber.alternate !== null ||
+      (fiber.flags & ScheduleRetry) !== NoFlags ||
+      !isShowingFallback(fiber) ||
+      (parent !== undefined && parent !== fiber.return)
+    ) {
+      parent = null;
+    } else {
+      parent = fiber.return;
+    }
+  });
+  return parent == null ? null : parent;
+}
+
+// An array next to another child has a Fragment around the siblings.
+// The wrappers also have to be part of this uncommitted primary tree.
+function getSiblingPrimary(
+  parent: Fiber | null,
+  isSameRetry: boolean,
+): Fiber | null {
+  while (
+    parent !== null &&
+    parent.alternate === null &&
+    (parent.tag === Fragment ||
+      parent.tag === HostComponent ||
+      (isSameRetry &&
+        (parent.tag === FunctionComponent || parent.tag === ContextProvider)))
+  ) {
+    parent = parent.return;
+  }
+  return parent !== null && parent.tag === OffscreenComponent ? parent : null;
+}
+
+function isRevealingShell(shell: Fiber | null): boolean {
+  return (
+    shell !== null &&
+    shell.tag === SuspenseComponent &&
+    shell.memoizedState === null &&
+    shell.alternate !== null &&
+    isShowingFallback(shell.alternate) &&
+    !isDehydrated(shell.alternate)
+  );
+}
+
+function hasDroppedRows(fiber: Fiber, queue: RetryQueue): boolean {
+  return (
+    fiber.tag === SuspenseListComponent &&
+    (fiber.child === null || queue.dropped !== undefined)
+  );
+}
+
+// A single instrumented thenable tells us exactly when to resume. For
+// several promises or ones with no status, go back to the checkpoint.
+function getPendingPromise(fiber: Fiber): Wakeable | null {
+  const queue: RetryQueue | null = fiber.updateQueue as any;
+  if (
+    queue !== null &&
+    queue.first !== null &&
+    queue.rest === null &&
+    queue.dropped === undefined &&
+    (queue.first as any as Thenable<mixed>).status === 'pending'
+  ) {
+    return queue.first;
+  }
+  return null;
+}
+
+// The promise was read on another lane. If it settles before this retry
+// commits, the listener that a commit normally installs won't run in time.
+function keepWaitingForFallback(
+  root: FiberRoot,
+  current: PausedRender,
+  fiber: Fiber,
+): boolean {
+  if (
+    fiber.alternate === null &&
+    (fiber.flags & ScheduleRetry) === NoFlags &&
+    !isCurrentRenderDeferred &&
+    includesOnlyRetries(currentRootRenderLanes) &&
+    !getIsHydrating() &&
+    !checkIfRootIsPrerendering(root, currentRootRenderLanes) &&
+    isRevealingShell(getShellBoundary()) &&
+    !current.boundaries.has(fiber)
+  ) {
+    const promise = getPendingPromise(fiber);
+    if (promise !== null) {
+      attachPingListener(root, promise, currentRootRenderLanes);
+      // A child hidden behind this fallback can ask for more data
+      // before its parent is ready. It hasn't committed its own listener.
+      const kept = keptBehindFallback.get(fiber);
+      if (kept !== undefined) {
+        if (
+          kept.pendingChildren === undefined &&
+          hasReadyChild(fiber) &&
+          !isFallbackForced()
+        ) {
+          return false;
+        }
+        const pending = kept.pendingChildren;
+        if (pending !== undefined) {
+          for (let i = 0; i < pending.length; i++) {
+            const child = pending[i];
+            const status = (child as any as Thenable<mixed>).status;
+            if (
+              (status === 'fulfilled' || status === 'rejected') &&
+              !isFallbackForced()
+            ) {
+              return false;
+            }
+            if (status === 'pending') {
+              attachPingListener(root, child, currentRootRenderLanes);
+            }
+          }
+        }
+      }
+    } else {
+      const queue: RetryQueue | null = fiber.updateQueue as any;
+      if (queue === null) {
+        return true;
+      }
+      if (!hasDroppedRows(fiber, queue)) {
+        // It can resolve after a yield but before this retry reaches it.
+        return !isFirstPromiseSettled(queue) || isFallbackForced();
+      }
+      // An outer list may have dropped a whole nested list. There is
+      // no surviving row to listen for its remaining promises.
+      if (!isWaiting(fiber)) {
+        // A nested row can settle while a sibling yields, even when the
+        // promise that suspended this list is still pending.
+        let ready = false;
+        queue.forEachDuringRender(wakeable => {
+          const status = (wakeable as any as Thenable<mixed>).status;
+          if (status === 'fulfilled' || status === 'rejected') {
+            ready = true;
+          }
+        });
+        return !ready || isFallbackForced();
+      }
+      queue.forEachDuringRender(wakeable => {
+        attachPingListener(root, wakeable, currentRootRenderLanes);
+      });
+    }
+    // A surrounding list still has to coordinate this fallback.
+    current.boundaries.set(fiber, null);
+    renderDidSuspend();
+  }
+  return true;
+}
+
+// During a finished prerender, a new boundary can already be waiting
+// behind another fallback. A blocking update to a sibling need not reopen
+// the primary if it has no state or context that the update could change.
+function canKeepWaitingMount(primary: Fiber): boolean {
+  let node = primary.child;
+  while (node !== null) {
+    if (
+      node.alternate !== null ||
+      node.dependencies !== null ||
+      node.memoizedState !== null ||
+      includesUpdate(node.lanes) ||
+      (node.tag !== FunctionComponent &&
+        node.tag !== HostComponent &&
+        node.tag !== Fragment)
+    ) {
+      return false;
+    }
+    if (node.child !== null) {
+      node = node.child;
+    } else {
+      let branch: Fiber = node;
+      while (branch.sibling === null) {
+        const parent = branch.return;
+        if (parent === null || parent === primary) {
+          return parent === primary;
+        }
+        branch = parent;
+      }
+      node = branch.sibling;
+    }
+  }
+  return true;
+}
+
+// A retry can leave a hidden primary alone if none of its children
+// can make progress. An incomplete list can wrap a pending boundary
+// or itself be listening for rows it dropped.
+function canKeepPendingFallback(paused: PausedRender, fiber: Fiber): boolean {
+  const {behindFallback} = paused;
+  if (behindFallback === null) {
+    return false;
+  }
+  let parent = fiber.return;
+  if (
+    parent !== null &&
+    parent.tag === SuspenseListComponent &&
+    (parent.flags & Incomplete) !== NoFlags
+  ) {
+    parent = parent.return;
+  }
+  const primary = getSiblingPrimary(parent, true);
+  const boundary = primary === null ? null : primary.return;
+  const mounts = behindFallback.get(fiber);
+  if (mounts === undefined) {
+    // This boundary suspended before any of its children finished.
+    // Its parent will retry from its own checkpoint and validate it.
+    return (
+      boundary !== null &&
+      boundary.alternate === null &&
+      isShowingFallback(boundary) &&
+      behindFallback.has(boundary) &&
+      paused.boundaries.get(boundary) != null &&
+      !keptBehindFallback.has(fiber)
+    );
+  }
+  const children = mounts.get(fiber);
+  if (
+    children == null ||
+    children.length !== 1 ||
+    !isRevealingShell(boundary)
+  ) {
+    return false;
+  }
+  const child = children[0];
+  const queue: RetryQueue | null = child.updateQueue as any;
+  return (
+    child.tag === SuspenseListComponent &&
+    queue !== null &&
+    queue.dropped !== undefined &&
+    isWaiting(child)
+  );
+}
+
 // Called before another render starts, if this one won't commit. `next` is the
 // node that it would have worked on next, or null if it got to the end.
 export function pauseRender(
   root: FiberRoot,
   paused: PausedRender,
   next: Fiber | null,
+  nextLanes: Lanes,
 ): void {
   if (paused.mustStartOver) {
     return;
   }
   createCollections(paused);
+  // Only another render can replace work, change contexts or interrupt
+  // hydration. Many more boundaries show a fallback than pause here.
+  if (paused.changedContexts === undefined) {
+    paused.changedContexts = new Set();
+    paused.replacedWork = new Set();
+    paused.hydratedBoundaries = new Set();
+  }
   const {deletions, boundaries, boundariesToRestart, boundariesWithoutData} =
     paused;
   if (next !== null) {
+    // We may have stopped in the middle of a group. Everything from
+    // the cursor onward is just as it was before this pass.
+    let kept = nextKeptSibling;
+    nextKeptSibling = null;
+    while (kept !== null) {
+      keptFibers.add(kept);
+      kept = kept.sibling;
+    }
     markRestNotStarted(next, null);
   }
   const visited: Set<Fiber | null> = new Set();
+  // A finished retry immediately resumed on the same lanes can keep
+  // the fallbacks of siblings whose promises are still pending. A store
+  // change or another render could invalidate their hidden children.
+  const wasRetry =
+    next === null &&
+    includesOnlyRetries(paused.lanes) &&
+    paused.lanes === paused.entangledLanes &&
+    !paused.didReadStore &&
+    root.pausedRenders === null;
+  const sameRetry =
+    wasRetry &&
+    nextLanes === paused.lanes &&
+    boundaries.size > 1 &&
+    !checkIfRootIsPrerendering(root, nextLanes);
+  // A blocking update can interrupt a completed prerender while its
+  // shell is still waiting. Only that shell may need to start over.
+  const interruptedPrerender =
+    wasRetry &&
+    includesBlockingLane(nextLanes) &&
+    boundariesToRestart.size === 1;
+  const siblingParent =
+    (sameRetry && boundariesToRestart.size === 0) || interruptedPrerender
+      ? getSiblingParent(boundaries)
+      : null;
+  const group = getSiblingPrimary(siblingParent, sameRetry);
+  const shell = group === null ? null : group.return;
+  const primary = sameRetry && isRevealingShell(shell) ? group : null;
+  const behindShell =
+    interruptedPrerender &&
+    shell !== null &&
+    isShowingFallback(shell) &&
+    shell.alternate !== null &&
+    isShowingFallback(shell.alternate) &&
+    boundariesToRestart.has(shell) &&
+    paused.behindFallback !== null &&
+    paused.behindFallback.has(shell);
+  const keepPending = primary !== null;
+  // If the whole group can wait, each checkpoint is checked just once.
+  const checkNested = sameRetry && !keepPending;
+  // Reuse the primary child list only when nothing in it has mounted
+  // and revealing it needs no adjustment to deferred lanes. The only
+  // scheduled deletion must be the fallback of the surrounding shell.
+  const previous = primary === null ? null : primary.alternate;
+  paused.retryingPrimary =
+    previous !== null &&
+    previous.child === null &&
+    previous.memoizedState !== null &&
+    previous.memoizedState.deferredLanes === null &&
+    primary !== null &&
+    primary.return !== null &&
+    primary.return.deletions !== null &&
+    primary.return.deletions.length === 1 &&
+    primary.return.deletions[0] === previous.sibling
+      ? primary
+      : null;
+  paused.retryingParent =
+    paused.retryingPrimary === null ? null : siblingParent;
   // Go back to before the fallbacks were shown.
   boundaries.forEach((checkpoint, fiber) => {
     const permanent = fiber.alternate;
+    if (keepPending) {
+      const promise = getPendingPromise(fiber);
+      if (
+        promise !== null &&
+        hasPingListener(root, promise, nextLanes) &&
+        (checkpoint !== null || !hasReadyChild(fiber))
+      ) {
+        // Keep the completed fallback and its primary checkpoint together.
+        // Once the promise settles we can resume where it suspended.
+        return;
+      }
+      boundaries.delete(fiber);
+    }
+    if (checkpoint === null) {
+      if (permanent === null && isWaitingForData(fiber)) {
+        // If a nested fallback is still waiting, keep its primary
+        // children. A pending promise will need a listener on the new
+        // attempt even if this render only picks up a sibling.
+        if (!isWaiting(fiber) || hasReadyChild(fiber)) {
+          fiber.mode |= IncompleteMode;
+        }
+        markParentsIncomplete(fiber, visited);
+      }
+      return;
+    }
     if (permanent !== null && permanent.alternate !== fiber) {
       // It began again with another fiber, for example because a SuspenseList went through
       // its rows again. So this one isn't a part of the tree anymore.
       return;
     }
     const {primaryChild} = checkpoint;
+    if (
+      checkNested &&
+      permanent === null &&
+      isShowingFallback(fiber) &&
+      (fiber.flags & ScheduleRetry) === NoFlags
+    ) {
+      const promise = getPendingPromise(fiber);
+      if (
+        promise !== null &&
+        hasPingListener(root, promise, nextLanes) &&
+        canKeepPendingFallback(paused, fiber)
+      ) {
+        fiber.mode &= ~IncompleteMode;
+        markParentsIncomplete(fiber, visited);
+        return;
+      }
+    }
+    if (
+      behindShell &&
+      getPendingPromise(fiber) !== null &&
+      canKeepWaitingMount(primaryChild)
+    ) {
+      // The shell will validate the props and fallback when it resumes.
+      return;
+    }
     // From the point where something inside of them had suspended.
     const flagsOfSuspended =
       DidCapture | ShouldCapture | ScheduleRetry | Incomplete;
@@ -705,7 +1101,9 @@ export function pauseRender(
     fiber.mode |= IncompleteMode;
     markParentsIncomplete(fiber, visited);
   });
-  boundaries.clear();
+  if (!keepPending) {
+    clearIfNotEmpty(boundaries);
+  }
   // If the data arrives before this could commit its fallbacks.
   keepBehindFallbacks(
     paused,
@@ -733,15 +1131,33 @@ export function pauseRender(
         return;
       }
     }
-    boundary.mode |= NotStartedMode;
+    const parent = boundary.return;
+    if (
+      sameRetry &&
+      permanent === null &&
+      boundary.tag === SuspenseListComponent &&
+      boundary.child === null &&
+      (boundary.flags & ScheduleRetry) === NoFlags &&
+      parent !== null &&
+      parent.tag === OffscreenComponent &&
+      isRevealingShell(parent.return) &&
+      isWaiting(boundary)
+    ) {
+      // Restoring a checkpoint inside a dropped row marked the list
+      // incomplete. There are no rows left to resume, and the list
+      // listens to their promises until one of them settles.
+      boundary.mode &= ~IncompleteMode;
+    } else {
+      boundary.mode |= NotStartedMode;
+    }
     markParentsIncomplete(boundary, visited);
   });
-  boundariesToRestart.clear();
-  boundariesWithoutData.clear();
+  clearIfNotEmpty(boundariesToRestart);
+  clearIfNotEmpty(boundariesWithoutData);
   deletions.forEach((deletionsOfFiber, fiber) => {
     fiber.deletions = deletionsOfFiber;
   });
-  deletions.clear();
+  clearIfNotEmpty(deletions);
   paused.root.mode |= IncompleteMode;
 
   const pausedRenders = root.pausedRenders;
@@ -810,22 +1226,21 @@ export function markLanesOfHiddenTree(offscreen: Fiber, lanes: Lanes): void {
   }
 }
 
+// Clearing an empty collection creates new storage in V8 too.
+function clearIfNotEmpty(collection: Map<any, any> | Set<any>): void {
+  if (collection.size !== 0) {
+    collection.clear();
+  }
+}
+
 function forgetAttempt(): void {
   resumedRender = null;
   attempt = null;
-  // Usually they're empty. Clearing them creates new storage in V8, also then.
-  if (keptFibers.size !== 0) {
-    keptFibers.clear();
-  }
-  if (childrenToReuse.size !== 0) {
-    childrenToReuse.clear();
-  }
-  if (mountsToReuse.size !== 0) {
-    mountsToReuse.clear();
-  }
-  if (mountsBehindFallback.size !== 0) {
-    mountsBehindFallback = new Map();
-  }
+  nextKeptSibling = null;
+  clearIfNotEmpty(keptFibers);
+  clearIfNotEmpty(childrenToReuse);
+  clearIfNotEmpty(mountsToReuse);
+  clearIfNotEmpty(mountsBehindFallback);
 }
 
 // The last time that a memo component called its own comparison. It stays on the permanent
@@ -944,7 +1359,7 @@ function resumePausedRender(
       rememberReplacedWork(permanent.alternate);
       connectToPermanent(work);
     });
-    resumed.replacedWork.clear();
+    clearIfNotEmpty(resumed.replacedWork);
     markOutdatedReads(root, resumed);
     if (resumed.entangledLanes !== entangledLanes) {
       markDifferentUpdates(
@@ -1004,7 +1419,9 @@ export function markDehydratedBoundary(
 ): void {
   const {boundariesToRestart, hydratedBoundaries} = getAttempt();
   boundariesToRestart.add(workInProgress);
-  hydratedBoundaries.delete(current);
+  if (hydratedBoundaries !== undefined) {
+    hydratedBoundaries.delete(current);
+  }
   // It may not go wrong again.
   const {hydrationErrors} = current.memoizedState;
   if (hydrationErrors) {
@@ -1019,6 +1436,7 @@ export function markWithoutData(boundary: Fiber): void {
 
 function didHydrateBefore(resumed: PausedRender, boundary: Fiber): boolean {
   return (
+    resumed.hydratedBoundaries !== undefined &&
     boundary.alternate !== null &&
     resumed.hydratedBoundaries.has(boundary.alternate)
   );
@@ -1041,7 +1459,7 @@ function markOutdatedReads(root: FiberRoot, paused: PausedRender): void {
   const {changedContexts, didReadStore} = paused;
   if (changedContexts.size > 0 || didReadStore) {
     markOutdatedReadsInTree(root, paused.root, changedContexts, false);
-    changedContexts.clear();
+    clearIfNotEmpty(changedContexts);
   }
 }
 
@@ -1151,7 +1569,13 @@ function collectChildrenToReuse(
     (workInProgress.flags & DidCapture) !== NoFlags;
   while (child !== null) {
     if (
-      (child.mode & NotStartedMode) === NoMode &&
+      // A new host parent must be recreated. The fallback is restarting,
+      // but its suspended primary children are still saved by this fiber.
+      ((child.mode & NotStartedMode) === NoMode ||
+        (workInProgress.tag === HostComponent &&
+          child.alternate === null &&
+          isShowingFallback(child) &&
+          keptBehindFallback.has(child))) &&
       // The list may have made this row show its fallback, and may not do that
       // now. Rows that show their content don't depend on what it decided.
       (!didForceFallbacks || findFirstSuspended(child) === null)
@@ -1329,6 +1753,9 @@ function reuseOnlyChildren(
 // renders again, see continueWithMounts.
 type KeptBehindFallback = {
   isDeferred: boolean,
+  readyAt?: number,
+  waitingAt?: number,
+  pendingChildren?: Array<Wakeable>,
   mounts: MountsByParent,
 };
 
@@ -1370,29 +1797,33 @@ function hasDifferentContext(fiber: Fiber): boolean {
   );
 }
 
-// The same for something inside of a tree that was kept, before the providers in there
-// begin. `top` is what's around the tree.
-function hasDifferentContextInTree(fiber: Fiber, top: Fiber | null): boolean {
+// The providers inside a kept tree haven't begun yet. Keep the nearest
+// one for each context so readers don't each search all the way up.
+type KeptProviders = Map<ReactContext<any>, Fiber | void>;
+type ProviderScope = {
+  end: number,
+  context: ReactContext<any>,
+  previous: Fiber | void,
+  outer: ProviderScope | null,
+};
+
+function hasDifferentContextInTree(
+  fiber: Fiber,
+  providers: KeptProviders | null,
+): boolean {
   let dependency =
     fiber.dependencies !== null ? fiber.dependencies.firstContext : null;
   while (dependency !== null) {
     const context: any = dependency.context;
-    let parent = fiber.return;
-    while (
-      parent !== null &&
-      parent !== top &&
-      (parent.tag !== ContextProvider || parent.type !== context)
-    ) {
-      if (context === HostTransitionContext && isTransitionAwareForm(parent)) {
-        // The form only knows its state once it renders.
-        return true;
-      }
-      parent = parent.return;
+    const parent = providers === null ? undefined : providers.get(context);
+    if (parent !== undefined && parent.tag !== ContextProvider) {
+      // The form only knows its state once it renders.
+      return true;
     }
     const value =
-      parent !== null && parent !== top
-        ? parent.pendingProps.value
-        : readCurrentValue(context);
+      parent === undefined
+        ? readCurrentValue(context)
+        : parent.pendingProps.value;
     if (!is(value, dependency.memoizedValue)) {
       return true;
     }
@@ -1401,15 +1832,205 @@ function hasDifferentContextInTree(fiber: Fiber, top: Fiber | null): boolean {
   return false;
 }
 
+function isWaitingForData(fiber: Fiber): boolean {
+  return (
+    isShowingFallback(fiber) ||
+    (fiber.tag === SuspenseListComponent && fiber.updateQueue !== null)
+  );
+}
+
 function isShowingFallback(fiber: Fiber): boolean {
   return fiber.tag === SuspenseComponent && fiber.memoizedState !== null;
 }
 
-// A list with these has left a row out.
-function hasSuspended(fiber: Fiber): boolean {
-  return fiber.tag === SuspenseListComponent
-    ? fiber.updateQueue !== null
-    : isShowingFallback(fiber);
+// A checkpoint can ask just about the promises, without rechecking
+// the suspended component or looking for skipped siblings.
+function isWaiting(boundary: Fiber): boolean {
+  const retryQueue: RetryQueue | null = boundary.updateQueue as any;
+  if (retryQueue === null) {
+    return false;
+  }
+  let result = true;
+  retryQueue.forEachDuringRender(wakeable => {
+    if ((wakeable as any as Thenable<mixed>).status !== 'pending') {
+      result = false;
+    }
+  });
+  return result;
+}
+
+// Outside a prerender we stop at the first suspension. Later promises
+// can still be pending when the first reader is ready to ask for more.
+function isFirstPromiseSettled(queue: RetryQueue): boolean {
+  const first = queue.first;
+  if (first === null) {
+    return false;
+  }
+  const status = (first as any as Thenable<mixed>).status;
+  return status === 'fulfilled' || status === 'rejected';
+}
+
+// A retry for unrelated data need not walk the same pending subtree.
+// Keep only weak references to the promises, never to their fibers.
+let waitingFor: WeakSet<Wakeable> | null = null;
+let lastChildPing = 0;
+
+export function pingKeptChild(wakeable: Wakeable): void {
+  if (waitingFor !== null && waitingFor.delete(wakeable)) {
+    lastChildPing++;
+  }
+}
+
+type KeptLevel = {
+  kept: KeptBehindFallback,
+  mounts: Array<Fiber>,
+  index: number,
+  sibling: Fiber | null,
+  parent: KeptLevel | null,
+};
+
+// Keep the callback out of the traversal loop. Only a dropped list
+// has extra promises from rows that never attached their own listeners.
+function checkDroppedRows(
+  dropped: Set<Wakeable>,
+  waiting: WeakSet<Wakeable>,
+  pending: Array<Wakeable>,
+): boolean {
+  let ready = false;
+  dropped.forEach(wakeable => {
+    const status = (wakeable as any as Thenable<mixed>).status;
+    if (status === 'fulfilled' || status === 'rejected') {
+      ready = true;
+    } else {
+      waiting.add(wakeable);
+      pending.push(wakeable);
+    }
+  });
+  return ready;
+}
+
+// A child can finish waiting while a sibling still blocks its parent.
+// Only follow the new boundaries whose mounts we kept for this retry.
+function hasReadyChild(boundary: Fiber): boolean {
+  const root = keptBehindFallback.get(boundary);
+  if (
+    root === undefined ||
+    root.isDeferred ||
+    root.waitingAt === lastChildPing
+  ) {
+    return false;
+  }
+  if (root.readyAt === currentRenderId) {
+    return true;
+  }
+  const firstMounts = root.mounts.get(boundary);
+  if (firstMounts == null) {
+    return false;
+  }
+  let kept: KeptBehindFallback = root;
+  let mounts: Array<Fiber> = firstMounts;
+  let pending: Array<Wakeable> | null = null;
+  let index = 0;
+  let parent: KeptLevel | null = null;
+  let sibling: Fiber | null = null;
+  while (sibling !== null || index < mounts.length || parent !== null) {
+    if (sibling === null && index === mounts.length && parent !== null) {
+      kept = parent.kept;
+      mounts = parent.mounts;
+      index = parent.index;
+      sibling = parent.sibling;
+      parent = parent.parent;
+      continue;
+    }
+    const child: Fiber = sibling === null ? mounts[index++] : sibling;
+    if (sibling !== null) {
+      sibling = child.sibling;
+      if (
+        child.alternate !== null ||
+        (child.mode & NotStartedMode) !== NoMode
+      ) {
+        continue;
+      }
+    }
+    if (isWaitingForData(child)) {
+      const queue: RetryQueue | null = child.updateQueue as any;
+      if (queue === null) {
+        continue;
+      }
+      let ready = isFirstPromiseSettled(queue);
+      const dropped = queue.dropped;
+      if (
+        !ready &&
+        child.tag === SuspenseListComponent &&
+        dropped !== undefined
+      ) {
+        if (waitingFor === null) {
+          waitingFor = new WeakSet();
+        }
+        if (pending === null) {
+          pending = [];
+        }
+        ready = checkDroppedRows(dropped, waitingFor, pending);
+      }
+      if (ready) {
+        // As we resume each level, don't search the same path again.
+        while (parent !== null) {
+          kept.readyAt = currentRenderId;
+          kept = parent.kept;
+          parent = parent.parent;
+        }
+        return true;
+      }
+      const first = queue.first;
+      if (first !== null) {
+        if (waitingFor === null) {
+          waitingFor = new WeakSet();
+        }
+        waitingFor.add(first);
+        if (pending === null) {
+          pending = [];
+        }
+        pending.push(first);
+      }
+      if (
+        child.tag === SuspenseComponent &&
+        child.alternate === null &&
+        (child.flags & ScheduleRetry) === NoFlags
+      ) {
+        const next = keptBehindFallback.get(child);
+        if (next !== undefined && !next.isDeferred) {
+          const children = next.mounts.get(child);
+          if (children != null) {
+            parent = {kept, mounts, index, sibling, parent};
+            sibling = null;
+            kept = next;
+            mounts = children;
+            index = 0;
+          }
+        }
+      }
+    } else if (
+      child.child !== null &&
+      ((child.flags & Incomplete) !== NoFlags ||
+        (child.subtreeFlags & Update) !== NoFlags) &&
+      (child.tag !== OffscreenComponent || child.memoizedState === null)
+    ) {
+      // A kept wrapper can contain another boundary. Its retry listeners
+      // set Update, unless the wrapper itself suspended before bubbling.
+      if (sibling !== null) {
+        parent = {kept, mounts, index, sibling, parent};
+        index = mounts.length;
+      }
+      sibling = child.child;
+    }
+  }
+  // Completed siblings with no nested promises cannot make progress
+  // either. Avoid walking them again when another boundary retries.
+  root.waitingAt = lastChildPing;
+  if (pending !== null) {
+    root.pendingChildren = pending;
+  }
+  return false;
 }
 
 // Called when a boundary renders its children again after it showed its fallback.
@@ -1426,14 +2047,6 @@ function continueBehindFallback(boundary: Fiber): void {
   kept.mounts.forEach((mounted, parent) => {
     mountsBehindFallback.set(parent, mounted);
   });
-}
-
-function isMountedNodeOutdated(node: Fiber, top: Fiber | null): boolean {
-  return (
-    hasDifferentContextInTree(node, top) ||
-    readsChangedStore(node) ||
-    gotUpdateBeforeMount(node)
-  );
 }
 
 // Called when a parent renders that something new was kept in. From here on, this render
@@ -1464,39 +2077,104 @@ function continueWithMounts(
   if (nodes.length === 0) {
     return;
   }
+  let providers: KeptProviders | null = null;
+  let scope: ProviderScope | null = null;
+  const retryRoot =
+    !isCurrentRenderDeferred && includesOnlyRetries(currentRootRenderLanes)
+      ? currentRoot
+      : null;
+  const prerender =
+    retryRoot !== null &&
+    checkIfRootIsPrerendering(retryRoot, currentRootRenderLanes);
   while (nodes.length > 0) {
+    // Once all the descendants of a provider have been visited, its
+    // siblings see the value that was in scope outside it.
+    while (scope !== null && scope.end === nodes.length && providers !== null) {
+      providers.set(scope.context, scope.previous);
+      scope = scope.outer;
+    }
     const node: Fiber = nodes.pop() as any;
     node.renderId = currentRenderId;
     if (isBehindFallback) {
       // Its time was reported when the fallback committed.
       resetDuration(node);
     }
-    if ((node.flags & StoreConsistency) !== NoFlags) {
+    // Suspense reuses StoreConsistency for ScheduleRetry.
+    const readsStore =
+      (node.flags & StoreConsistency) !== NoFlags &&
+      (node.tag === FunctionComponent ||
+        node.tag === ForwardRef ||
+        node.tag === SimpleMemoComponent);
+    if (readsStore) {
       // The store can still change before this commits.
       current.didReadStore = true;
     }
-    const isWaiting = hasSuspended(node);
-    if (isWaiting) {
-      // It may get further now, or its data is there. Rendering it finds out, and requests what
-      // comes next. What had finished in it is kept.
+    // A nested boundary can get further even while its first promise is
+    // pending. A list revealing the same shell can keep waiting for its
+    // first row, including any promises of rows that were dropped.
+    const waitingList =
+      node.tag === SuspenseListComponent && node.updateQueue !== null;
+    const revealingList =
+      waitingList &&
+      retryRoot !== null &&
+      !prerender &&
+      isRevealingShell(getShellBoundary());
+    const retryList =
+      waitingList &&
+      (prerender ||
+        (revealingList && isFirstPromiseSettled(node.updateQueue as any)));
+    const restartBoundary =
+      isShowingFallback(node) || (waitingList && !prerender && !revealingList);
+    if (restartBoundary || retryList) {
       node.updateQueue = null;
     }
-    if (
-      isWaiting ||
+    const mustRestart =
+      restartBoundary ||
       (node.mode & NotStartedMode) !== NoMode ||
-      isMountedNodeOutdated(node, top) ||
+      (node.dependencies !== null &&
+        hasDifferentContextInTree(node, providers)) ||
+      (readsStore && readsChangedStore(node)) ||
+      gotUpdateBeforeMount(node) ||
       // It handled an error, which may be gone now.
       (node.tag === ClassComponent && (node.flags & DidCapture) !== NoFlags) ||
-      // What this render kept itself still has its lanes.
-      (isBehindFallback && hasWorkBehindFallback(node))
-    ) {
-      node.mode |= NotStartedMode;
+      (isBehindFallback && hasWorkBehindFallback(node));
+    // Revisit wrappers so a suspended list can keep its checkpoint.
+    const revisitWrapper =
+      revealingList &&
+      node.return !== top &&
+      !mustRestart &&
+      !retryList &&
+      node.alternate === null &&
+      (node.flags & ScheduleRetry) === NoFlags &&
+      (getPendingPromise(node) !== null ||
+        hasDroppedRows(node, node.updateQueue as any));
+    if (mustRestart || retryList || revisitWrapper) {
+      if (mustRestart || retryList) {
+        node.mode |= mustRestart ? NotStartedMode : IncompleteMode;
+      }
       if (visited === null) {
         visited = new Set([top]);
       }
       markParentsIncomplete(node, visited);
     }
     let next = node.child;
+    if (
+      next !== null &&
+      (node.tag === ContextProvider || isTransitionAwareForm(node))
+    ) {
+      const context =
+        node.tag === ContextProvider ? node.type : HostTransitionContext;
+      if (providers === null) {
+        providers = new Map();
+      }
+      scope = {
+        end: nodes.length,
+        context,
+        previous: providers.get(context),
+        outer: scope,
+      };
+      providers.set(context, node);
+    }
     while (next !== null) {
       nodes.push(next);
       next = next.sibling;
@@ -1556,7 +2234,7 @@ export function reuseMountedChildren(
   const mounts = mountsToReuse.get(parent);
   return mounts === undefined
     ? firstChild
-    : replaceCreatedChildren(root, resumed, mounts, firstChild);
+    : replaceCreatedChildren(root, resumed, mounts, firstChild, isContent);
 }
 
 /** @noinline */
@@ -1565,6 +2243,7 @@ function replaceCreatedChildren(
   resumed: PausedRender | null,
   mounts: Map<string | number, Fiber>,
   firstChild: Fiber | null,
+  isContent: boolean,
 ): Fiber | null {
   let first = firstChild;
   let previous: Fiber | null = null;
@@ -1579,7 +2258,13 @@ function replaceCreatedChildren(
       isSameKindOfMount(created, mounted)
     ) {
       mounts.delete(keyOrIndex);
-      if (rendersTheSame(mounted, created.pendingProps, created.ref)) {
+      if (
+        rendersTheSame(mounted, created.pendingProps, created.ref) ||
+        (isContent &&
+          (mounted.mode & IncompleteMode) === NoMode &&
+          created.ref === null &&
+          tryReuseHostParents(mounted, created.pendingProps))
+      ) {
         child = mounted;
         replaceCreatedChild(created, child);
         if (previous === null) {
@@ -1812,16 +2497,96 @@ export function keepMemoCache(workInProgress: Fiber): void {
     // Otherwise it's from the current fiber, because it hasn't rendered yet.
     current.updateQueue !== updateQueue
   ) {
-    resumedRender.memoCaches.set(workInProgress, updateQueue.memoCache.data);
+    const data = updateQueue.memoCache.data;
+    if (resumedRender.memoCaches === undefined) {
+      resumedRender.memoCaches = new WeakMap();
+    }
+    resumedRender.memoCaches.set(workInProgress, data);
   }
 }
 
 export function getKeptMemoCache(
   workInProgress: Fiber,
 ): Array<Array<any>> | void {
-  return resumedRender !== null
+  return resumedRender !== null && resumedRender.memoCaches !== undefined
     ? resumedRender.memoCaches.get(workInProgress)
     : undefined;
+}
+
+// A hidden row can be dropped after it completes or while unwinding
+// from a later suspension in the row. Neither its completed fallbacks
+// nor the mounts behind them will get their own retry listeners.
+export function keepDroppedRowPromises(
+  list: Fiber,
+  row: Fiber,
+  queue: RetryQueue,
+): void {
+  if (row.alternate !== null) {
+    return;
+  }
+  let pending: Array<Fiber> | null = null;
+  let mounted = row;
+  let child: Fiber | null = row;
+  while (child !== null) {
+    if (isWaitingForData(child)) {
+      // The list already has the dropped row's own queue.
+      if (child !== row && child.updateQueue !== null) {
+        queue.addDroppedRow(child.updateQueue as any);
+      }
+      if (
+        child.tag === SuspenseComponent &&
+        child.alternate === null &&
+        attempt !== null &&
+        attempt.behindFallback !== null
+      ) {
+        const mounts = attempt.behindFallback.get(child);
+        const children = mounts === undefined ? null : mounts.get(child);
+        if (children != null) {
+          if (pending === null) {
+            pending = [];
+          }
+          for (let i = 0; i < children.length; i++) {
+            pending.push(children[i]);
+          }
+        }
+      }
+    } else if (
+      child.child !== null &&
+      ((child.flags & Incomplete) !== NoFlags ||
+        (child.subtreeFlags & Update) !== NoFlags) &&
+      (child.tag !== OffscreenComponent || child.memoizedState === null)
+    ) {
+      child = child.child;
+      continue;
+    }
+    let branch: Fiber = child;
+    while (
+      branch !== mounted &&
+      branch.sibling === null &&
+      branch.return !== null
+    ) {
+      branch = branch.return;
+    }
+    if (branch !== mounted) {
+      child = branch.sibling;
+    } else if (pending !== null && pending.length > 0) {
+      mounted = pending.pop() as any;
+      child = mounted;
+    } else {
+      break;
+    }
+  }
+  // Restoring a checkpoint in the dropped row can mark the list
+  // incomplete. Check its promises before replaying the whole row.
+  if (
+    queue.dropped !== undefined &&
+    list.child === null &&
+    list.alternate === null &&
+    includesOnlyRetries(currentRootRenderLanes) &&
+    isRevealingShell(getShellBoundary())
+  ) {
+    getAttempt().boundariesToRestart.add(list);
+  }
 }
 
 // If a row suspends, a SuspenseList goes through its rows again, so that they don't
@@ -1829,8 +2594,31 @@ export function getKeptMemoCache(
 /** @noinline */
 export function continueWithRows(suspenseList: Fiber): void {
   resumedRender = getAttempt();
+  const handler = getSuspenseHandler();
+  const queue: RetryQueue | null = suspenseList.updateQueue as any;
+  const nested =
+    suspenseList.alternate === null &&
+    suspenseList.pendingProps.revealOrder === 'together' &&
+    handler !== null &&
+    (handler.tag === SuspenseComponent ||
+      handler.tag === SuspenseListComponent) &&
+    handler.alternate === null &&
+    handler !== getShellBoundary();
   let row = suspenseList.child;
   while (row !== null) {
+    // The second pass forces all the rows to show their fallbacks. If an
+    // outer boundary suspends, keep the other rows' promises too.
+    if (
+      nested &&
+      queue !== null &&
+      isWaitingForData(row) &&
+      row.updateQueue !== null
+    ) {
+      if (row.updateQueue !== queue) {
+        queue.addDroppedRow(row.updateQueue as any);
+      }
+      keepDroppedRowPromises(suspenseList, row, queue);
+    }
     keptFibers.add(row);
     row = row.sibling;
   }
@@ -1848,6 +2636,17 @@ function didJustHydrate(fiber: Fiber): boolean {
 
 // Boundaries inside of other ones don't depend on the list.
 function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
+  if (
+    fiber.tag === ClassComponent &&
+    fiber.alternate === null &&
+    (fiber.flags & DidCapture) !== NoFlags
+  ) {
+    // The error may be in content the list is about to hide. Give its
+    // boundary a fresh pass with the same forced fallbacks as other rows.
+    fiber.mode |= NotStartedMode;
+    markParentsIncomplete(fiber, visited);
+    return;
+  }
   if (fiber.tag === SuspenseComponent || fiber.tag === SuspenseListComponent) {
     const current = fiber.alternate;
     if (fiber.tag === SuspenseComponent) {
@@ -1871,6 +2670,31 @@ function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
   }
 }
 
+// This render hasn't been interrupted by another one. The completed
+// children of a new primary tree can't have received a committed update.
+// A ping marks the path to the children it unblocks incomplete.
+function isCompleteSibling(fiber: Fiber, renderLanes: Lanes): boolean {
+  return (
+    fiber.alternate === null &&
+    (fiber.mode & (IncompleteMode | NotStartedMode)) === NoMode &&
+    !includesSomeLane(fiber.lanes | fiber.childLanes, renderLanes)
+  );
+}
+
+export function nextResumedSibling(
+  unitOfWork: Fiber,
+  lanes: Lanes,
+): Fiber | null {
+  let sibling = unitOfWork.sibling;
+  if (sibling !== null && sibling === nextKeptSibling) {
+    while (sibling !== null && isCompleteSibling(sibling, lanes)) {
+      sibling = sibling.sibling;
+    }
+    nextKeptSibling = sibling;
+  }
+  return sibling;
+}
+
 // Called for each unit of work. The lanes can be others than when it was paused.
 export function getResumedWorkStatus(
   workInProgress: Fiber,
@@ -1881,7 +2705,14 @@ export function getResumedWorkStatus(
   if (resumed === null || root === null) {
     return RenderNormally;
   }
-  if (!keptFibers.delete(workInProgress)) {
+  if (workInProgress === nextKeptSibling) {
+    // Like deleting a single entry from keptFibers, consume it once.
+    // It may suspend again and begin a second time to show a fallback.
+    nextKeptSibling = workInProgress.sibling;
+    if (isCompleteSibling(workInProgress, renderLanes)) {
+      return AlreadyComplete;
+    }
+  } else if (!keptFibers.delete(workInProgress)) {
     markRenderedNow(root, resumed, workInProgress);
     return RenderNormally;
   }
@@ -1906,26 +2737,15 @@ export function getResumedWorkStatus(
   const since = lastRendered !== undefined ? lastRendered : startedAt;
 
   const {mountsWithHooks} = resumed;
-  if (mountsWithHooks.has(workInProgress)) {
-    if (
-      isNotStarted ||
-      changes.self > since ||
-      isMountOutdated(workInProgress, since)
-    ) {
+  const outdated =
+    isNotStarted ||
+    changes.self > since ||
+    isMountOutdated(workInProgress, since);
+  if (outdated || mountsWithHooks.has(workInProgress)) {
+    if (outdated) {
       // The first value of its state can come from what changed.
       mountsWithHooks.delete(workInProgress);
     }
-    if (!isNotStarted) {
-      collectChildrenToReuse(workInProgress);
-    }
-    renderedAt.set(workInProgress, lastChange);
-    return RenderFromCurrent;
-  }
-  if (
-    isNotStarted ||
-    changes.self > since ||
-    isMountOutdated(workInProgress, since)
-  ) {
     if (!isNotStarted) {
       collectChildrenToReuse(workInProgress);
     }
@@ -1943,20 +2763,40 @@ export function getResumedWorkStatus(
         renderLanes,
       ))
   ) {
-    return AlreadyComplete;
+    if (
+      !isWaitingForData(workInProgress) ||
+      keepWaitingForFallback(root, resumed, workInProgress)
+    ) {
+      return AlreadyComplete;
+    }
   }
   let child = workInProgress.child;
   // Whether it shares its children with what was current then.
   const isShared = child !== null && child.renderId !== workInProgress.renderId;
+  const primary = resumed.retryingPrimary;
+  const isRevealing = primary != null && primary.return === workInProgress;
   if (
-    !canContinueInside(workInProgress) ||
-    hasUnmountedInstance(workInProgress) ||
+    (!canContinueInside(workInProgress) &&
+      workInProgress !== primary &&
+      !isRevealing) ||
+    // Only the unmounted parent of the retrying siblings can keep its
+    // child list. completeWork will either update the detached host or
+    // move its children into a new one.
+    (hasUnmountedInstance(workInProgress) &&
+      (workInProgress !== resumed.retryingParent ||
+        !canMoveInitialChildren(workInProgress.type) ||
+        isTransitionAwareForm(workInProgress))) ||
     ((isShared || hasPartialChildren(workInProgress)) &&
       !canAddChildrenWithWork(workInProgress, renderLanes))
   ) {
     collectChildrenToReuse(workInProgress);
     renderedAt.set(workInProgress, lastChange);
     return RenderFromCurrent;
+  }
+  if (isRevealing) {
+    // Completing the reveal will schedule the fallback's deletion again.
+    workInProgress.flags &= ~ChildDeletion;
+    workInProgress.deletions = null;
   }
   outdatedChildren = findOutdatedChildren(
     root,
@@ -1975,8 +2815,17 @@ export function getResumedWorkStatus(
   // It may have completed before. What its children did then doesn't count if they begin
   // again. It's found out when it completes.
   workInProgress.subtreeFlags = NoFlags;
+  const keepTogether = workInProgress === resumed.retryingParent;
+  if (keepTogether) {
+    nextKeptSibling = child;
+    if (lastRendered === undefined) {
+      return ContinueWithChildren;
+    }
+  }
   while (child !== null) {
-    keptFibers.add(child);
+    if (!keepTogether) {
+      keptFibers.add(child);
+    }
     if (lastRendered !== undefined && !renderedAt.has(child)) {
       renderedAt.set(child, lastRendered);
     }

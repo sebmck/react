@@ -7,18 +7,19 @@
  * @flow
  */
 
+import type {FragmentParents} from './ReactFiberFragmentInstance';
 import type {
   Instance,
   TextInstance,
   Container,
   ChildSet,
-  FragmentInstanceType,
 } from './ReactFiberConfig';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 
 import {
+  FunctionComponent,
   HostRoot,
   HostComponent,
   HostHoistable,
@@ -353,7 +354,7 @@ function getHostSibling(fiber: Fiber): ?Instance {
   let node: Fiber = fiber;
   let parent: Fiber | null = fiber.return;
   // The parents between a node and the one that has the sibling.
-  const parents: Array<Fiber | null> = [];
+  let parents: Array<Fiber | null> | null = null;
   siblings: while (true) {
     let sibling = null;
     while (sibling === null) {
@@ -376,7 +377,7 @@ function getHostSibling(fiber: Fiber): ?Instance {
           before = nextInsertions[nextInsertions.length - 1];
           break siblings;
         }
-        if (parents.length > 0) {
+        if (parents !== null && parents.length > 0) {
           // We entered this sibling from the outside and found no stable
           // host node anywhere in it. It may contain several placements.
           if (empty === null) {
@@ -401,8 +402,7 @@ function getHostSibling(fiber: Fiber): ?Instance {
         (supportsSingletons &&
           node.tag === HostSingleton &&
           isSingletonScope(node.type)) ||
-        node.flags & Placement ||
-        node.tag === HostPortal
+        node.flags & Placement
       ) {
         continue siblings;
       }
@@ -413,7 +413,10 @@ function getHostSibling(fiber: Fiber): ?Instance {
           break siblings;
         }
       }
-      const child = getFirstChildInFinishedTree(node);
+      // A portal has no host children in this parent. Cache its insertion
+      // point like an empty sibling, without descending into its container.
+      const child =
+        node.tag === HostPortal ? null : getFirstChildInFinishedTree(node);
       if (child === null) {
         if (empty === null) {
           empty = [];
@@ -421,7 +424,11 @@ function getHostSibling(fiber: Fiber): ?Instance {
         empty.push(node);
         continue siblings;
       }
-      parents.push(parent);
+      if (parents === null) {
+        parents = [parent];
+      } else {
+        parents.push(parent);
+      }
       parent = node;
       node = child;
     }
@@ -468,15 +475,36 @@ export function resetInsertionPoints(): void {
     nextInsertions.length = 0;
   }
   emptySiblingTargets = null;
+  previousParent = previousHost = null;
+  previousFragmentParent = previousFragments = null;
 }
 
-// Finds the closest fiber, starting with this one, whose node has the nodes of its children.
+// Siblings added or removed together share their ancestry. Portals
+// are host parents, but fragments can have listeners across a portal,
+// so the two walks have different stopping points.
+let previousParent: Fiber | null = null;
+let previousHost: Fiber | null = null;
+let previousFragmentParent: Fiber | null = null;
+let previousFragments: FragmentParents | null = null;
+
 export function getHostParent(fiber: Fiber | null): Fiber | null {
-  let parent = fiber;
-  while (parent !== null && !isHostParent(parent)) {
-    parent = parent.return;
+  if (fiber !== previousParent) {
+    let parent = fiber;
+    while (parent !== null && !isHostParent(parent)) {
+      parent = parent.return;
+    }
+    previousParent = fiber;
+    previousHost = parent;
   }
-  return parent;
+  return previousHost;
+}
+
+export function getMutationFragments(fiber: Fiber): FragmentParents | null {
+  if (fiber.return !== previousFragmentParent) {
+    previousFragmentParent = fiber.return;
+    previousFragments = getParentFragmentInstances(fiber);
+  }
+  return previousFragments;
 }
 
 export function isHostContainer(hostParent: Fiber): boolean {
@@ -486,12 +514,29 @@ export function isHostContainer(hostParent: Fiber): boolean {
 // Whether what's inserted was already in the page.
 let isMoving = false;
 
+export function skipSingleChildren(node: Fiber): Fiber {
+  // A chain of components with a single child inserts just its output.
+  // Use the finished tree here since a move can include partial children.
+  while (node.tag === FunctionComponent) {
+    const only = getFirstChildInFinishedTree(node);
+    if (only === null) {
+      break;
+    }
+    if (getSiblingInFinishedTree(only, node) !== null) {
+      break;
+    }
+    node = only;
+  }
+  return node;
+}
+
 function insertOrAppendPlacementNode(
   node: Fiber,
   before: ?Instance,
   hostParent: Fiber,
-  parentFragmentInstances: null | Array<FragmentInstanceType>,
+  parentFragmentInstances: null | FragmentParents,
 ): void {
+  node = skipSingleChildren(node);
   const {tag} = node;
   const isHost = tag === HostComponent || tag === HostText;
   if (isHost) {
@@ -547,8 +592,11 @@ function insertOrAppendPlacementNode(
 }
 
 function commitPlacement(finishedWork: Fiber): void {
+  isMoving = finishedWork.alternate !== null;
   if (!supportsMutation) {
-    commitUninsertedPlacement(finishedWork);
+    if (!isMoving) {
+      commitUninsertedPlacement(finishedWork);
+    }
     return;
   }
 
@@ -559,16 +607,17 @@ function commitPlacement(finishedWork: Fiber): void {
         'in React. Please file an issue.',
     );
   }
-  // Fragment ancestry is collected separately so portals remain placement
-  // parents while fragment bookkeeping still walks past them to ancestors.
-  const parentFragmentInstances = getParentFragmentInstances(finishedWork);
   if (hostParent.tag === HostComponent && hostParent.flags & ContentReset) {
     // Reset the text content of the parent before doing any insertions
     resetTextContent(hostParent.stateNode);
     // Clear ContentReset from the effect tag
     hostParent.flags &= ~ContentReset;
   }
-  isMoving = finishedWork.alternate !== null;
+  // Moving a child doesn't change which Fragments observe it. New
+  // descendants have already been registered by their own placements.
+  const parentFragmentInstances = isMoving
+    ? null
+    : getMutationFragments(finishedWork);
   // We only have the top Fiber that was inserted but we need to recurse down its
   // children to find all the terminal nodes.
   insertOrAppendPlacementNode(
@@ -583,7 +632,7 @@ function commitPlacement(finishedWork: Fiber): void {
 // they were hydrated.
 function commitNewTreeToFragmentInstances(
   node: Fiber,
-  parentFragmentInstances: Array<FragmentInstanceType>,
+  parentFragmentInstances: FragmentParents,
 ): void {
   commitNewChildToFragmentInstances(node, parentFragmentInstances);
   switch (node.tag) {

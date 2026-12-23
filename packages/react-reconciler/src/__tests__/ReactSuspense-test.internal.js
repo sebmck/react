@@ -707,6 +707,63 @@ describe('ReactSuspense', () => {
     expect(container.textContent).toEqual(['Child 1', 'Child 2'].join(''));
   });
 
+  it('keeps the order of unique retries when nested fallbacks suspend', async () => {
+    const {flushSync} = require('react-dom');
+    const registrations = [];
+    const pings = [];
+    // A thenable can itself be a Set.
+    function wakeable(name) {
+      const promise = new Set();
+      promise.then = ping => {
+        registrations.push(name);
+        if (name === 'content') {
+          pings.push(ping);
+        }
+      };
+      return promise;
+    }
+    const content = wakeable('content');
+    const first = wakeable('first');
+    const second = wakeable('second');
+    let ready = false;
+    function Read({data}) {
+      if (data === content && ready) {
+        return 'Loaded';
+      }
+      throw data;
+    }
+    const root = ReactDOMClient.createRoot(container);
+    flushSync(() => {
+      root.render(
+        <Suspense fallback="Loading">
+          <Suspense fallback={<Read data={first} />}>
+            <Suspense fallback={<Read data={second} />}>
+              <Suspense fallback={<Read data={first} />}>
+                <Read data={content} />
+              </Suspense>
+            </Suspense>
+          </Suspense>
+        </Suspense>,
+      );
+    });
+    expect(container.textContent).toBe('Loading');
+    expect(registrations).toEqual([
+      // Ping listeners in the order that the content suspended.
+      'content',
+      'first',
+      'second',
+      // Retries in the order that the outer boundary caught them.
+      'first',
+      'second',
+      'content',
+    ]);
+    await act(() => {
+      ready = true;
+      pings.forEach(ping => ping());
+    });
+    expect(container.textContent).toBe('Loaded');
+  });
+
   it('does not get stuck with fallback when a nested fallback suspends', async () => {
     let setShouldSuspend;
     function App() {

@@ -312,6 +312,41 @@ describe('ReactDOMPlainElements', () => {
     expect(counts).toEqual([1, 1, 1, 2, 2]);
   });
 
+  it('uses the current handler when an earlier sibling gains a child', async () => {
+    const log = [];
+    function List({open}) {
+      return (
+        <div>
+          {Array.from({length: 100}, (_, i) => (
+            <button key={i} onPointerMove={() => log.push([open, i])}>
+              {i === 0 ? open ? <i /> : null : i}
+            </button>
+          ))}
+        </div>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<List open={false} />));
+    const list = container.firstChild;
+    const target = list.lastChild;
+    const move = node =>
+      node.dispatchEvent(new MouseEvent('pointermove', {bubbles: true}));
+    move(target);
+    move(target);
+    move(target);
+    await act(() => root.render(<List open={true} />));
+    expect(list.lastChild).toBe(target);
+    move(target.previousSibling);
+    move(target);
+    expect(log).toEqual([
+      [false, 99],
+      [false, 99],
+      [false, 99],
+      [true, 98],
+      [true, 99],
+    ]);
+  });
+
   it('stops where a handler stops the event', async () => {
     const log = [];
     const root = ReactDOMClient.createRoot(container);
@@ -989,4 +1024,191 @@ describe('ReactDOMPlainElements', () => {
         '    in App (at **)',
     ]);
   });
+
+  it('checks a chain of new host elements for a component in linear work', async () => {
+    const root = ReactDOMClient.createRoot(container);
+    function Leaf() {
+      const [count, setCount] = React.useState(0);
+      return <button onClick={() => setCount(count + 1)}>{count}</button>;
+    }
+    async function mount(depth) {
+      let checks = 0;
+      const tracker = {
+        get(target, key, receiver) {
+          if (key === 'type') {
+            checks++;
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      };
+      let child = <Leaf />;
+      for (let i = 0; i < depth; i++) {
+        child = new Proxy(<section>{child}</section>, tracker);
+      }
+      // Change the key so neither mount can reuse the other one's work.
+      await act(() => root.render(<main key={depth}>{child}</main>));
+      const button = container.querySelector('button');
+      expect(button.textContent).toBe('0');
+      await act(() => button.click());
+      expect(button.textContent).toBe('1');
+      return checks;
+    }
+    const shallow = await mount(24);
+    const deep = await mount(96);
+    expect(shallow).toBeGreaterThan(0);
+    expect(deep).toBeLessThan(6 * shallow);
+    const larger = await mount(384);
+    const largest = await mount(768);
+    expect(larger).toBeLessThan(6 * deep);
+    expect(largest).toBeLessThan(4 * larger);
+    await act(() => root.unmount());
+  });
+
+  it('reuses only matching host parents of a suspended mount', async () => {
+    const root = ReactDOMClient.createRoot(container);
+    const ref = React.createRef();
+    let open;
+    const promise = new Promise(resolve => {
+      open = resolve;
+    });
+
+    function Read() {
+      return React.use(promise);
+    }
+
+    function Child() {
+      return <b>ready</b>;
+    }
+
+    const child = <Child />;
+    const onClick = jest.fn();
+
+    function App({step}) {
+      return (
+        <React.Suspense fallback="waiting">
+          <Read />
+          <section className="parent" onClick={onClick}>
+            <section>
+              {step < 2 ? (
+                <section>{child}</section>
+              ) : (
+                <section className="new" ref={ref}>
+                  {child}
+                </section>
+              )}
+            </section>
+          </section>
+          <i>{step}</i>
+        </React.Suspense>
+      );
+    }
+
+    const create = jest.spyOn(document, 'createElement');
+    try {
+      await act(() => root.render(<App step={0} />));
+      expect(container.textContent).toBe('waiting');
+      expect(create).toHaveBeenCalledWith('section');
+      create.mockClear();
+
+      await act(() => root.render(<App step={1} />));
+      expect(create).not.toHaveBeenCalledWith('section');
+      expect(container.textContent).toBe('waiting');
+
+      await act(() => root.render(<App step={2} />));
+      expect(ref.current).toBe(null);
+      await act(() => open('open'));
+      expect(container.textContent).toBe('openready2');
+      expect(ref.current).toBe(container.querySelector('section.new'));
+      expect(ref.current.innerHTML).toBe('<b>ready</b>');
+      ref.current.click();
+      expect(onClick).toHaveBeenCalledTimes(1);
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it.each(['section', 'picture'])(
+    'finishes a detached %s as sibling fallbacks resolve out of order',
+    async Tag => {
+      const Scheduler = require('scheduler');
+      const {waitForMicrotasks} = require('internal-test-utils');
+      const root = ReactDOMClient.createRoot(container);
+      const release = [];
+      const requests = Array.from(
+        {length: 5},
+        (_, i) => new Promise(resolve => (release[i] = resolve)),
+      );
+
+      function Read({index}) {
+        React.use(requests[index]);
+        return index < 4 && Tag === 'section' ? <b>{index}</b> : null;
+      }
+      async function flushRetries() {
+        for (let i = 0; i < 4; i++) {
+          await waitForMicrotasks();
+          Scheduler.unstable_flushAllWithoutAsserting();
+        }
+      }
+
+      const ref = React.createRef();
+      const create = jest.spyOn(document, 'createElement');
+      try {
+        root.render(
+          <React.Suspense fallback="waiting">
+            <Tag ref={ref}>
+              {[0, 1, 2, 3].map(index => (
+                <React.Suspense
+                  key={index}
+                  fallback={Tag === 'section' ? <i>pending</i> : null}>
+                  {index === 3 ? (
+                    <img alt="item" src="a.png" srcSet="b.png 2x" />
+                  ) : Tag === 'picture' ? (
+                    <source srcSet={'image' + index + '.png'} />
+                  ) : null}
+                  <Read index={index} />
+                </React.Suspense>
+              ))}
+            </Tag>
+            <Read index={4} />
+          </React.Suspense>,
+        );
+        await flushRetries();
+        expect(container.textContent).toBe('waiting');
+        release[4]();
+        await flushRetries();
+        create.mockClear();
+        for (let index = 3; index >= 0; index--) {
+          if (Tag === 'picture' && index === 1) {
+            // Reveal the image before the last two sources are ready.
+            Scheduler.unstable_advanceTime(500);
+            jest.advanceTimersByTime(500);
+            await flushRetries();
+            expect(container.querySelector('img').getAttribute('srcset')).toBe(
+              'b.png 2x',
+            );
+          }
+          release[index]();
+          await flushRetries();
+        }
+        Scheduler.unstable_advanceTime(1000);
+        jest.advanceTimersByTime(1000);
+        await flushRetries();
+        expect(ref.current).toBe(container.firstChild);
+        if (Tag === 'section') {
+          expect(container.textContent).toBe('0123');
+          expect(container.querySelector('i')).toBe(null);
+          // The last retry can finish without any pending siblings.
+          const parents = create.mock.calls.filter(([tag]) => tag === Tag);
+          expect(parents.length).toBeLessThanOrEqual(1);
+        }
+        const image = container.querySelector('img');
+        expect(image.getAttribute('src')).toBe('a.png');
+        expect(image.getAttribute('srcset')).toBe('b.png 2x');
+        await act(() => root.unmount());
+        expect(ref.current).toBe(null);
+      } finally {
+        create.mockRestore();
+      }
+    },
+  );
 });

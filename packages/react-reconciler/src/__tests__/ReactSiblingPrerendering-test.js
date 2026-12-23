@@ -974,4 +974,1484 @@ describe('ReactSiblingPrerendering', () => {
       expect(getRequests()).toEqual(['A', 'B', 'D']);
     });
   });
+
+  function createRequests() {
+    const requests = new Map();
+    function request(name) {
+      if (!requests.has(name)) {
+        let resolve;
+        const promise = new Promise(r => (resolve = r));
+        requests.set(name, {promise, resolve});
+      }
+      return requests.get(name).promise;
+    }
+    return {request, requests};
+  }
+
+  // Let the promise, its ping and the retry run without advancing the
+  // clock to the deadline at which the fallback becomes visible.
+  async function flushRetries() {
+    for (let i = 0; i < 4; i++) {
+      await waitForMicrotasks();
+      Scheduler.unstable_flushAllWithoutAsserting();
+    }
+  }
+
+  it('shares a pending promise across prerendered siblings', async () => {
+    const root = ReactNoop.createRoot();
+    let listeners = 0;
+    class SharedPromise extends Promise {
+      // Count the promises created by the native then method.
+      static get [Symbol.species]() {
+        listeners++;
+        return Promise;
+      }
+    }
+    let resolve;
+    const shared = new SharedPromise(r => (resolve = r));
+    let reads = 0;
+    function Read() {
+      reads++;
+      return React.use(shared);
+    }
+
+    root.render(
+      <Suspense fallback="Loading">
+        {Array.from({length: 64}, (_, i) => (
+          <Read key={i} />
+        ))}
+      </Suspense>,
+    );
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('Loading');
+    expect(reads).toBeGreaterThanOrEqual(64);
+    expect(listeners).toBeLessThan(10);
+
+    resolve('A');
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('A'.repeat(64));
+  });
+
+  it('still initializes a lazy thenable that already has a ping listener', async () => {
+    const root = ReactNoop.createRoot();
+    let ready = false;
+    const lazy = {
+      status: 'pending',
+      then(resolve) {
+        if (ready) {
+          this.status = 'fulfilled';
+          this.value = 'A';
+          resolve('A');
+        }
+      },
+    };
+    function Read() {
+      return React.use(lazy);
+    }
+    const show = () =>
+      root.render(
+        <Suspense fallback="-">
+          <Read />
+        </Suspense>,
+      );
+    await act(show);
+    expect(root).toMatchRenderedOutput('-');
+    ready = true;
+    ReactNoop.flushSync(show);
+    expect(root).toMatchRenderedOutput('A');
+  });
+
+  it.each(['direct', 'array', 'fragment', 'host', 'component', 'provider'])(
+    'retries only the siblings whose data arrived during a throttled reveal (%s)',
+    async group => {
+      const root = ReactNoop.createRoot();
+      const {request, requests} = createRequests();
+      let reads = [];
+      let headers = 0;
+      function Header() {
+        React.useState(() => ++headers);
+        return '*';
+      }
+      function Data({name}) {
+        reads.push(name);
+        return React.use(request(name));
+      }
+      async function load(name) {
+        requests.get(name).resolve(name);
+        await flushRetries();
+      }
+      async function reveal() {
+        Scheduler.unstable_advanceTime(1000);
+        jest.advanceTimersByTime(1000);
+        await flushRetries();
+      }
+
+      const names = 'ABCD';
+      const items = Array.from(names, name => (
+        <Suspense key={name} fallback="-">
+          <Header />
+          <Data name={name} />
+        </Suspense>
+      ));
+      const Context = React.createContext(0);
+      function Group({children}) {
+        return children;
+      }
+      const outer = <Data key="Outer" name="Outer" />;
+      let children = items;
+      if (group === 'fragment')
+        children = <React.Fragment key="group">{items}</React.Fragment>;
+      if (group === 'host') children = <span>{items}</span>;
+      if (group === 'component') children = <Group>{items}</Group>;
+      if (group === 'provider')
+        children = <Context.Provider value={1}>{items}</Context.Provider>;
+      root.render(
+        group === 'direct' ? (
+          <Suspense fallback="Loading">{[...items, outer]}</Suspense>
+        ) : (
+          <Suspense fallback="Loading">
+            {children}
+            {outer}
+          </Suspense>
+        ),
+      );
+      await flushRetries();
+      expect(Array.from(requests.keys())).toEqual([
+        'A',
+        'B',
+        'C',
+        'D',
+        'Outer',
+      ]);
+      await load('Outer');
+      reads = [];
+      await load('D');
+      await load('B');
+      expect(reads).toEqual(['D', 'B']);
+      expect(root).toMatchRenderedOutput('Loading');
+
+      // Commit the pending fallbacks. They still have their own retry listeners.
+      await reveal();
+      expect(root).toMatchRenderedOutput(
+        group === 'host' ? (
+          <>
+            <span>-*B-*D</span>Outer
+          </>
+        ) : (
+          '-*B-*DOuter'
+        ),
+      );
+      await load('A');
+      await load('C');
+      await reveal();
+      expect(root).toMatchRenderedOutput(
+        group === 'host' ? (
+          <>
+            <span>*A*B*C*D</span>Outer
+          </>
+        ) : (
+          '*A*B*C*DOuter'
+        ),
+      );
+      expect(headers).toBe(names.length);
+    },
+  );
+
+  // @gate enableSuspenseList
+  it('prerenders the rest of a kept row without repeating its completed siblings', async () => {
+    const root = ReactNoop.createRoot();
+    const {request, requests} = createRequests();
+    let reads = 0;
+    let headers = 0;
+    function Header() {
+      headers++;
+      return 'Header';
+    }
+    function Data({name}) {
+      if (++reads > 100) {
+        throw new Error('Expected the prerender to settle.');
+      }
+      return React.use(request(name));
+    }
+
+    const names = 'ABCDEFGHIJKLMNOP';
+    root.render(
+      <Suspense fallback="Loading">
+        <React.SuspenseList revealOrder="forwards">
+          <Header />
+          <Suspense fallback="Row">
+            {Array.from(names, name => (
+              <Data key={name} name={name} />
+            ))}
+          </Suspense>
+          <Data name="Tail" />
+        </React.SuspenseList>
+        <Data name="Outer" />
+      </Suspense>,
+    );
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('Loading');
+    expect(Array.from(requests.keys()).sort()).toEqual(
+      Array.from(names).concat('Outer').sort(),
+    );
+    expect(headers).toBe(1);
+    const attempts = reads;
+    await flushRetries();
+    expect(reads).toBe(attempts);
+
+    for (let i = 0; i < names.length; i++) {
+      requests.get(names[i]).resolve(names[i]);
+    }
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('Loading');
+    requests.get('Tail').resolve('Tail');
+    requests.get('Outer').resolve('Outer');
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('Header' + names + 'TailOuter');
+  });
+
+  // @gate enableSuspenseList
+  it('requests data when a kept list has loaded its code', async () => {
+    const root = ReactNoop.createRoot();
+    const {request, requests} = createRequests();
+    let created = 0;
+    let attempts = 0;
+    function Header() {
+      React.useState(() => ++created);
+      return 'Header';
+    }
+    function Data({name}) {
+      if (++attempts > 100) {
+        throw new Error('Expected the retry to settle.');
+      }
+      return React.use(request(name));
+    }
+    const Lazy = React.lazy(() =>
+      request('Code').then(() => ({default: Data})),
+    );
+    const page = () => (
+      <Suspense fallback="Loading">
+        <Suspense fallback="Pending">
+          <Header />
+          <React.SuspenseList revealOrder="backwards">
+            <Lazy name="Inner" />
+            <Data name="Next" />
+          </React.SuspenseList>
+          <Data name="Blocked" />
+          <Data name="More" />
+        </Suspense>
+        <Data name="Outer" />
+      </Suspense>
+    );
+    root.render(page());
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    ReactNoop.flushSync(() => root.render(page()));
+    await flushRetries();
+    const beforeRetry = created;
+    requests.get('Code').resolve();
+    await flushRetries();
+    requests.get('Outer').resolve('Outer');
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('PendingOuter');
+    expect(requests.has('Inner')).toBe(true);
+    requests.get('Inner').resolve('Inner');
+    requests.get('Blocked').resolve('Blocked');
+    requests.get('More').resolve('More');
+    await flushRetries();
+    requests.get('Next').resolve('Next');
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('HeaderNextInnerBlockedMoreOuter');
+    expect(created).toBe(beforeRetry);
+  });
+
+  // @gate enableSuspenseList
+  it.each(['direct', 'nested', 'section', 'together'])(
+    'requests the rest of a kept row when its first dependency resolves (%s)',
+    async mode => {
+      const root = ReactNoop.createRoot();
+      const {request, requests} = createRequests();
+      function Author() {
+        const id = React.use(request('Author ID'));
+        return React.use(request(id));
+      }
+      function Data({name}) {
+        return React.use(request(name));
+      }
+
+      let author = <Author />;
+      if (mode !== 'direct') {
+        author = <Suspense fallback="Unknown">{author}</Suspense>;
+      }
+      if (mode === 'section') {
+        author = (
+          <Suspense fallback="Header">
+            {author}
+            <Data name="Info" />
+          </Suspense>
+        );
+      } else if (mode === 'together') {
+        author = (
+          <React.SuspenseList revealOrder="together">
+            <Suspense fallback="Header">
+              <Data name="Info" />
+            </Suspense>
+            {author}
+          </React.SuspenseList>
+        );
+      }
+      await act(() => {
+        root.render(
+          <Suspense fallback="Loading">
+            <React.SuspenseList revealOrder="forwards">
+              <>
+                {author}
+                <Data name="Date" />
+              </>
+              Body
+            </React.SuspenseList>
+            <Data name="Comments" />
+            <Data name="Footer" />
+          </Suspense>,
+        );
+      });
+      expect(root).toMatchRenderedOutput('Loading');
+      expect(requests.has('Date')).toBe(true);
+      await act(() => requests.get('Author ID').resolve('Author'));
+      // Comments retries the outer boundary while Footer still blocks it.
+      await act(() => requests.get('Comments').resolve('Comments'));
+      expect(root).toMatchRenderedOutput('Loading');
+      expect(requests.has('Author')).toBe(true);
+      await act(() => {
+        requests.get('Author').resolve('Author');
+        if (requests.has('Info')) {
+          requests.get('Info').resolve('');
+        }
+        requests.get('Date').resolve('Date');
+        requests.get('Footer').resolve('Footer');
+      });
+      expect(root).toMatchRenderedOutput('AuthorDateBodyCommentsFooter');
+    },
+  );
+
+  it.each([
+    'wrapper',
+    'blocked parent',
+    'blocked parent and sibling',
+    'completed wrapper',
+    'incomplete wrapper',
+  ])(
+    'starts the next request before a kept fallback commits (%s)',
+    async mode => {
+      const root = ReactNoop.createRoot();
+      const {request, requests} = createRequests();
+      const blocked = mode !== 'wrapper';
+      const sibling = mode === 'blocked parent and sibling';
+      let headers = 0;
+      function Header() {
+        React.useState(() => ++headers);
+        return 'Title';
+      }
+      function Author({id}) {
+        const name = React.use(request(id));
+        return React.use(request(name));
+      }
+      function Read({name}) {
+        return React.use(request(name));
+      }
+      function App({id}) {
+        let content = (
+          <Suspense fallback="Unknown">
+            <Header />
+            <Author id={id} />
+          </Suspense>
+        );
+        if (mode === 'completed wrapper') {
+          content = <Suspense fallback="-">{content}</Suspense>;
+        }
+        const section = (
+          <>
+            {content}
+            {blocked && <Read name="Section" />}
+          </>
+        );
+        return (
+          <Suspense fallback="Loading">
+            <Suspense fallback="Wrapped">
+              {mode === 'incomplete wrapper' ? (
+                <React.Fragment key="row">{section}</React.Fragment>
+              ) : (
+                section
+              )}
+            </Suspense>
+            {sibling && (
+              <Suspense fallback="-">
+                <Read name="Aside" />
+              </Suspense>
+            )}
+            <Read name="Body" />
+          </Suspense>
+        );
+      }
+      root.render(<App id="Old" />);
+      await flushRetries();
+      startTransition(() => root.render(<App id="New" />));
+      await flushRetries();
+      expect(requests.has('New')).toBe(true);
+      requests.get('Body').resolve('Body');
+      await flushRetries();
+      expect(root).toMatchRenderedOutput('Loading');
+      // This promise was read by the transition. It must also wake up
+      // the retry that's waiting to reveal the inner fallback.
+      requests.get('New').resolve('Author');
+      await flushRetries();
+      expect(requests.has('Author')).toBe(true);
+      requests.get('Author').resolve('Name');
+      if (blocked) {
+        requests.get('Section').resolve('!');
+      }
+      if (sibling) {
+        requests.get('Aside').resolve('Aside');
+      }
+      await flushRetries();
+      Scheduler.unstable_advanceTime(1000);
+      jest.advanceTimersByTime(1000);
+      await flushRetries();
+      expect(root).toMatchRenderedOutput(
+        'TitleName' + (blocked ? '!' : '') + (sibling ? 'Aside' : '') + 'Body',
+      );
+      expect(headers).toBe(1);
+    },
+  );
+
+  it('starts loading data behind nested fallbacks when the code arrives', async () => {
+    const root = ReactNoop.createRoot();
+    let load;
+    const Lazy = React.lazy(
+      () =>
+        new Promise(resolve => (load = () => resolve({default: AsyncText}))),
+    );
+    let showHeader;
+    const header = new Promise(resolve => (showHeader = resolve));
+    let showPage;
+    const page = new Promise(resolve => (showPage = resolve));
+    let unblock;
+    const pending = new Promise(resolve => (unblock = resolve));
+    function Read({promise}) {
+      return React.use(promise);
+    }
+
+    await act(() => {
+      root.render(
+        <Suspense fallback="Loading">
+          <Suspense fallback="Section">
+            <Suspense fallback="Row">
+              <Suspense fallback="Item">
+                <Lazy text="Details" />
+              </Suspense>
+              <Read promise={pending} />
+            </Suspense>
+            <Read promise={pending} />
+          </Suspense>
+          <Read promise={header} />
+          <Read promise={page} />
+        </Suspense>,
+      );
+    });
+    // An earlier retry finds that the code is still loading.
+    await act(() => showHeader('Header'));
+    expect(root).toMatchRenderedOutput('Loading');
+    await act(() => load());
+    // The page can reveal the section fallback, but its rows still wait.
+    await act(() => showPage('Page'));
+    assertLog(['Suspend! [Details]']);
+    expect(root).toMatchRenderedOutput('SectionHeaderPage');
+    await act(() => {
+      resolveText('Details');
+      unblock('Ready');
+    });
+    assertLog(['Details']);
+    expect(root).toMatchRenderedOutput('DetailsReadyReadyHeaderPage');
+  });
+
+  it('shows a fallback if a resumed sibling suspends again', async () => {
+    const root = ReactNoop.createRoot();
+    let loadBody;
+    let loadAuthor;
+    let loadName;
+    const body = new Promise(r => (loadBody = r));
+    const author = new Promise(r => (loadAuthor = r));
+    const name = new Promise(r => (loadName = r));
+    const pending = new Promise(() => {});
+    function Author() {
+      React.use(author);
+      return React.use(name);
+    }
+    function Data({promise}) {
+      return React.use(promise);
+    }
+    root.render(
+      <Suspense fallback="Loading">
+        <Suspense fallback="-">
+          <Data promise={pending} />
+        </Suspense>
+        <Suspense fallback="Unknown">
+          <Author />
+        </Suspense>
+        <Data promise={body} />
+      </Suspense>,
+    );
+    await flushRetries();
+    loadBody('Body');
+    await flushRetries();
+    loadAuthor();
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('Loading');
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('-UnknownBody');
+    loadName('Name');
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('-NameBody');
+  });
+
+  // @gate enableSuspenseList
+  it('keeps a list together when a retry reuses a pending fallback', async () => {
+    const root = ReactNoop.createRoot();
+    const {request, requests} = createRequests();
+    function Read({name}) {
+      return React.use(request(name));
+    }
+    function App({suffix}) {
+      return (
+        <Suspense fallback="Loading">
+          <React.SuspenseList revealOrder="together">
+            <Suspense fallback="-">
+              <Read name={'A' + suffix} />
+            </Suspense>
+            <Suspense fallback="-">
+              <Read name={'B' + suffix} />
+            </Suspense>
+            <Read name="Body" />
+          </React.SuspenseList>
+        </Suspense>
+      );
+    }
+    root.render(<App suffix="old" />);
+    await flushRetries();
+    startTransition(() => root.render(<App suffix="" />));
+    await flushRetries();
+    requests.get('Body').resolve('Body');
+    await flushRetries();
+    requests.get('B').resolve('B');
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('--Body');
+
+    requests.get('A').resolve('A');
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('ABBody');
+  });
+
+  it.each(['value', 'nested', 'error', 'nested error'])(
+    'rechecks data that arrived while a retry yielded (%s)',
+    async mode => {
+      const nested = mode.startsWith('nested');
+      const failed = mode.endsWith('error');
+      const root = ReactNoop.createRoot();
+      const {request, requests} = createRequests();
+      function Read({name}) {
+        const result = React.use(request(name));
+        Scheduler.log(result);
+        return result;
+      }
+      function Detail({id}) {
+        const value = React.use(request(id));
+        return nested ? React.use(request(value)) : value;
+      }
+      class ErrorBoundary extends React.Component {
+        state = {failed: false};
+        static getDerivedStateFromError() {
+          return {failed: true};
+        }
+        render() {
+          return this.state.failed ? 'Error' : this.props.children;
+        }
+      }
+      function App({suffix}) {
+        const detail = (
+          <Suspense fallback="c">
+            <Detail id={'C' + suffix} />
+          </Suspense>
+        );
+        return (
+          <Suspense fallback="Loading">
+            <Suspense fallback="a">
+              <Read name={'A' + suffix} />
+            </Suspense>
+            <div>
+              <Suspense fallback="b">
+                <Read name={'B' + suffix} />
+              </Suspense>
+            </div>
+            <ErrorBoundary>
+              {nested ? (
+                <Suspense fallback="s">
+                  {detail}
+                  <Read name="Section" />
+                </Suspense>
+              ) : (
+                detail
+              )}
+            </ErrorBoundary>
+            <Read name="Body" />
+          </Suspense>
+        );
+      }
+      root.render(<App suffix="old" />);
+      await flushRetries();
+      startTransition(() => root.render(<App suffix="" />));
+      await flushRetries();
+      requests.get('Body').resolve('Body');
+      await flushRetries();
+      Scheduler.unstable_clearLog();
+
+      requests.get('B').resolve('B');
+      await waitForMicrotasks();
+      Scheduler.unstable_flushNumberOfYields(1);
+      assertLog(['B']);
+      const result = nested ? 'Name' : 'C';
+      requests
+        .get('C')
+        .resolve(failed ? Promise.reject(new Error('C')) : result);
+      await flushRetries();
+      if (nested && !failed) {
+        expect(requests.has('Name')).toBe(true);
+      }
+
+      Scheduler.unstable_advanceTime(1000);
+      jest.advanceTimersByTime(1000);
+      await flushRetries();
+      Scheduler.unstable_clearLog();
+      expect(root).toMatchRenderedOutput(
+        <>
+          a<div>B</div>
+          {failed ? 'Error' : nested ? 's' : 'C'}Body
+        </>,
+      );
+    },
+  );
+
+  // @gate enableSuspenseList
+  it('prerenders a new sibling after an unrelated list retries', async () => {
+    const root = ReactNoop.createRoot();
+    const {request, requests} = createRequests();
+    function Data({name}) {
+      return React.use(request(name));
+    }
+    function App({show, insert}) {
+      return (
+        <>
+          <React.SuspenseList revealOrder="forwards">
+            {[
+              <Suspense key="row" fallback="Loading">
+                {show ? <Data name="Row" /> : 'Row'}
+              </Suspense>,
+            ]}
+          </React.SuspenseList>
+          <Suspense fallback="-">
+            <Data name="First" />
+            {insert ? <Data name="Second" /> : null}
+          </Suspense>
+        </>
+      );
+    }
+
+    root.render(<App />);
+    await flushRetries();
+    root.render(<App show={true} />);
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+
+    root.render(<App show={true} insert={true} />);
+    await flushRetries();
+    expect(requests.has('Second')).toBe(true);
+    requests.forEach(({resolve}, name) => resolve(name));
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('RowFirstSecond');
+  });
+
+  // @gate enableSuspenseList
+  it('retries a kept list when the first part of a new row loads', async () => {
+    const root = ReactNoop.createRoot();
+    const {request, requests} = createRequests();
+    function Data({name}) {
+      return React.use(request(name));
+    }
+    function Row() {
+      React.use(request('Author'));
+      return React.use(request('Name'));
+    }
+    function App({show, loading, insert}) {
+      return (
+        <Suspense fallback="Outer">
+          <Suspense fallback="Inner">
+            <React.SuspenseList revealOrder="forwards">
+              {insert ? [<Row key="row" />] : []}
+            </React.SuspenseList>
+            {show ? <Data name="Item" /> : null}
+          </Suspense>
+          <Data name={loading ? 'Body' : 'Old'} />
+        </Suspense>
+      );
+    }
+
+    root.render(<App />);
+    await flushRetries();
+    requests.get('Old').resolve('Old');
+    await flushRetries();
+    ReactNoop.flushSync(() => root.render(<App show={true} />));
+    await flushRetries();
+    ReactNoop.flushSync(() => root.render(<App show={true} loading={true} />));
+    await flushRetries();
+    startTransition(() =>
+      root.render(<App show={true} loading={true} insert={true} />),
+    );
+    await flushRetries();
+
+    requests.get('Author').resolve('Author');
+    await flushRetries();
+    expect(requests.has('Name')).toBe(true);
+    requests.forEach(({resolve}, name) => resolve(name));
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('NameItemBody');
+  });
+
+  it.each(['same', 'boundary', 'parent'])(
+    'starts a dependent request during a blocked transition (%s)',
+    async replace => {
+      const root = ReactNoop.createRoot();
+      const {request, requests} = createRequests();
+      function Data({name}) {
+        return React.use(request(name));
+      }
+      function Author({name}) {
+        const id = React.use(request(name));
+        return React.use(request(id));
+      }
+      function page(loading) {
+        return (
+          <Suspense fallback="Loading">
+            <Data name="Title" />
+            {loading && <Data name="Cover" />}
+            <React.Fragment
+              key={replace === 'parent' && loading ? 'new' : 'old'}>
+              <Suspense
+                key={replace === 'boundary' && loading ? 'new' : 'old'}
+                fallback="Row">
+                <Data name="Date" />
+                <Author name="ID" />
+                <Author name="OtherID" />
+              </Suspense>
+            </React.Fragment>
+          </Suspense>
+        );
+      }
+
+      root.render(page(false));
+      await flushRetries();
+      Scheduler.unstable_advanceTime(1000);
+      jest.advanceTimersByTime(1000);
+      await flushRetries();
+      requests.get('Title').resolve('Title');
+      await flushRetries();
+      expect(root).toMatchRenderedOutput('TitleRow');
+      startTransition(() => root.render(page(true)));
+      await flushRetries();
+      requests.get('ID').resolve('Name');
+      await flushRetries();
+      expect(requests.has('Name')).toBe(true);
+      requests.get('OtherID').resolve('OtherName');
+      await flushRetries();
+      expect(requests.has('OtherName')).toBe(true);
+      expect(root).toMatchRenderedOutput('TitleRow');
+
+      await act(() => {
+        requests.get('Name').resolve('Name');
+        requests.get('OtherName').resolve('OtherName');
+        requests.get('Date').resolve('Date');
+        requests.get('Cover').resolve('Cover');
+      });
+      expect(root).toMatchRenderedOutput('TitleCoverDateNameOtherName');
+    },
+  );
+
+  it('prerenders updated siblings when a retry interrupts the hidden tree', async () => {
+    const root = ReactNoop.createRoot();
+    const {request, requests} = createRequests();
+    function Data({name}) {
+      return React.use(request(name));
+    }
+    function page(name, body) {
+      return (
+        <Suspense fallback="Loading">
+          <Suspense fallback="Row">
+            <Data name="Blocked" />
+            <Data name={name} />
+            <Data name="Signal" />
+          </Suspense>
+          <Data name={body} />
+        </Suspense>
+      );
+    }
+
+    root.render(page('Old', 'First'));
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    requests.get('First').resolve('First');
+    await flushRetries();
+    // This ping retries the row while its first reader still blocks it.
+    requests.get('Signal').resolve('Signal');
+    await flushRetries();
+    root.render(page('New', 'Second'));
+    await flushRetries();
+    expect(requests.has('New')).toBe(true);
+
+    await act(() => {
+      requests.get('Blocked').resolve('Blocked');
+      requests.get('New').resolve('New');
+      requests.get('Second').resolve('Second');
+    });
+    expect(root).toMatchRenderedOutput('BlockedNewSignalSecond');
+  });
+
+  // @gate enableSuspenseList
+  it('retries a dropped nested list before the outer list commits', async () => {
+    const root = ReactNoop.createRoot();
+    const {request, requests} = createRequests();
+    const reads = [];
+    function Author({name}) {
+      reads.push(name);
+      const id = React.use(request(name));
+      const bio = React.use(request(id));
+      Scheduler.log(name);
+      return React.use(request(bio));
+    }
+    function Data({name}) {
+      return React.use(request(name));
+    }
+
+    const row = (name, tail) => (
+      <React.SuspenseList revealOrder="forwards">
+        <React.SuspenseList revealOrder="forwards" tail="visible">
+          <Suspense fallback="Author">
+            <Author name={name} />
+          </Suspense>
+          <Data name="Body" />
+        </React.SuspenseList>
+        {tail}
+      </React.SuspenseList>
+    );
+    const page = tail => (
+      <Suspense fallback="Loading">
+        {row('A', tail)}
+        {row('B', tail)}
+        <Data name="Footer" />
+      </Suspense>
+    );
+    root.render(page('Before'));
+    await flushRetries();
+    startTransition(() => root.render(page('After')));
+    await flushRetries();
+    requests.get('Footer').resolve('Footer');
+    await flushRetries();
+    // The inner list was dropped when Body suspended into the outer list.
+    reads.length = 0;
+    requests.get('A').resolve('Alice');
+    await flushRetries();
+    expect(requests.has('Alice')).toBe(true);
+    requests.get('B').resolve('Bob');
+    await flushRetries();
+    expect(requests.has('Bob')).toBe(true);
+    expect(reads).toEqual(['A', 'B']);
+
+    // The second list settles after the retry has checked its promises,
+    // but before it visits the list.
+    requests.get('Alice').resolve('Alice Bio');
+    await waitForMicrotasks();
+    Scheduler.unstable_flushNumberOfYields(1);
+    assertLog(['A']);
+    requests.get('Bob').resolve('Bob Bio');
+    await flushRetries();
+    assertLog(['B']);
+    expect(requests.has('Bob Bio')).toBe(true);
+    await act(() => {
+      requests.get('Alice Bio').resolve('Alice');
+      requests.get('Bob Bio').resolve('Bob');
+      requests.get('Body').resolve('Body');
+    });
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput('AliceBodyAfterBobBodyAfterFooter');
+  });
+
+  // @gate enableSuspenseList
+  it.each(['together', 'forwards'])(
+    'keeps a dropped row error hidden while its %s list is blocked',
+    async order => {
+      const root = ReactNoop.createRoot();
+      const {request, requests} = createRequests();
+      class ErrorBoundary extends React.Component {
+        state = {failed: false};
+        static getDerivedStateFromError() {
+          return {failed: true};
+        }
+        render() {
+          return this.state.failed ? 'Error' : this.props.children;
+        }
+      }
+      function Read({name}) {
+        return React.use(request(name));
+      }
+      const page = tail => (
+        <ErrorBoundary>
+          <Suspense fallback="Loading">
+            <React.SuspenseList revealOrder={order}>
+              <React.SuspenseList revealOrder="forwards" tail="visible">
+                <Suspense fallback="-">
+                  <Read name="Author" />
+                  <Read name="Photo" />
+                </Suspense>
+                <Read name="Body" />
+              </React.SuspenseList>
+              {tail}
+            </React.SuspenseList>
+            <Read name="Footer" />
+          </Suspense>
+        </ErrorBoundary>
+      );
+      root.render(page('Before'));
+      await flushRetries();
+      startTransition(() => root.render(page('After')));
+      await flushRetries();
+      requests.get('Footer').resolve('Footer');
+      await flushRetries();
+      requests.get('Photo').resolve(Promise.reject(new Error('Photo')));
+      await flushRetries();
+      Scheduler.unstable_advanceTime(1000);
+      jest.advanceTimersByTime(1000);
+      await flushRetries();
+      const visible = order === 'together' ? 'Loading' : 'Footer';
+      expect(root).toMatchRenderedOutput(visible);
+
+      requests.get('Author').resolve('Author');
+      await flushRetries();
+      expect(root).toMatchRenderedOutput(visible);
+      await act(() => requests.get('Body').resolve('Body'));
+      expect(root).toMatchRenderedOutput('Error');
+    },
+  );
+
+  // @gate enableSuspenseList
+  it.each([
+    ['forwards', false],
+    ['together', false],
+    ['forwards', true],
+    ['together', true],
+  ])(
+    'requests data from a dropped %s list beside a visible row (wrapped: %s)',
+    async (order, wrapped) => {
+      const root = ReactNoop.createRoot();
+      const {request, requests} = createRequests();
+      function Author() {
+        const id = React.use(request('ID'));
+        return React.use(request(id));
+      }
+      function Data({name}) {
+        return React.use(request(name));
+      }
+      const page = title => {
+        const list = (
+          <React.SuspenseList revealOrder="backwards">
+            {title}
+            <React.SuspenseList
+              revealOrder={order}
+              tail={order === 'forwards' ? 'visible' : undefined}>
+              <Suspense fallback="-">
+                <Author />
+              </Suspense>
+              <Data name="Body" />
+            </React.SuspenseList>
+          </React.SuspenseList>
+        );
+        return (
+          <Suspense fallback="Loading">
+            {wrapped ? <div>{list}</div> : list}
+            <Data name="Footer" />
+          </Suspense>
+        );
+      };
+      root.render(page('Before'));
+      await flushRetries();
+      startTransition(() => root.render(page('After')));
+      await flushRetries();
+      requests.get('Footer').resolve('Footer');
+      await flushRetries();
+      requests.get('ID').resolve('Author');
+      await flushRetries();
+      expect(requests.has('Author')).toBe(true);
+      await act(() => {
+        requests.get('Author').resolve('Author');
+        requests.get('Body').resolve('Body');
+      });
+      expect(root).toMatchRenderedOutput(
+        wrapped ? (
+          <>
+            <div>AuthorBodyAfter</div>Footer
+          </>
+        ) : (
+          'AuthorBodyAfterFooter'
+        ),
+      );
+    },
+  );
+
+  it.each([false, true])(
+    'retries a nested fallback before its outer sibling (wrapped: %s)',
+    async wrapped => {
+      const root = ReactNoop.createRoot();
+      const {request, requests} = createRequests();
+      let setValue;
+      let calls = 0;
+      function Author() {
+        calls++;
+        const id = React.use(request('ID'));
+        return React.use(request(id));
+      }
+      function Body() {
+        return React.use(request('Body'));
+      }
+      const content = (
+        <Suspense fallback="Unknown">
+          <Author />
+        </Suspense>
+      );
+      const section = wrapped ? <div>{content}</div> : content;
+      function App() {
+        const [value, set] = React.useState(0);
+        setValue = set;
+        return (
+          <Suspense fallback="Loading">
+            {value}
+            {section}
+            <Body />
+          </Suspense>
+        );
+      }
+      ReactNoop.flushSync(() => root.render(<App />));
+      await flushRetries();
+      const before = calls;
+      ReactNoop.flushSync(() => setValue(1));
+      await flushRetries();
+      // The nested boundary tries again during the update and prerender.
+      // Its data can arrive while the outer boundary is still waiting.
+      expect(calls).toBe(before + 2);
+      expect(requests.has('Name')).toBe(false);
+      requests.get('ID').resolve('Name');
+      await flushRetries();
+      expect(requests.has('Name')).toBe(true);
+      expect(root).toMatchRenderedOutput('Loading');
+      await act(() => {
+        requests.get('Name').resolve('Joe');
+        requests.get('Body').resolve('Body');
+      });
+      expect(root).toMatchRenderedOutput(
+        wrapped ? (
+          <>
+            1<div>Joe</div>Body
+          </>
+        ) : (
+          '1JoeBody'
+        ),
+      );
+    },
+  );
+
+  // @gate enableSuspenseList
+  it.each(['backwards', 'together'])(
+    'loads the next request behind a hidden %s list',
+    async order => {
+      const root = ReactNoop.createRoot();
+      const {request, requests} = createRequests();
+      function Author({name}) {
+        const id = React.use(request(name));
+        return React.use(request(id));
+      }
+      function Data({name}) {
+        return React.use(request(name));
+      }
+      function page(suffix) {
+        const rows = ['A', 'B'].map(name => (
+          <Suspense key={name} fallback="-">
+            <Author name={name + suffix} />
+          </Suspense>
+        ));
+        const section = (
+          <Suspense fallback="Section">
+            {order === 'together' ? (
+              <React.SuspenseList revealOrder="together">
+                {rows}
+              </React.SuspenseList>
+            ) : (
+              rows
+            )}
+            <Data name={'Body' + suffix} />
+          </Suspense>
+        );
+        return (
+          <Suspense fallback="Loading">
+            {order === 'backwards' ? (
+              <React.SuspenseList revealOrder="backwards">
+                {section}
+                Title
+              </React.SuspenseList>
+            ) : (
+              section
+            )}
+            <Data name="Footer" />
+          </Suspense>
+        );
+      }
+
+      root.render(page('old'));
+      await flushRetries();
+      startTransition(() => root.render(page('')));
+      await flushRetries();
+      requests.get('Footer').resolve('Footer');
+      await flushRetries();
+      requests.get('B').resolve('Bob');
+      await flushRetries();
+      expect(requests.has('Bob')).toBe(true);
+      requests.get('A').resolve('Alice');
+      await flushRetries();
+      expect(requests.has('Alice')).toBe(true);
+      await act(() => {
+        requests.get('Body').resolve('Body');
+        requests.get('Alice').resolve('Alice');
+        requests.get('Bob').resolve('Bob');
+      });
+      expect(root).toMatchRenderedOutput(
+        order === 'backwards'
+          ? 'TitleAliceBobBodyFooter'
+          : 'AliceBobBodyFooter',
+      );
+    },
+  );
+
+  // @gate enableSuspenseList
+  it('does not reopen waiting rows as their siblings request more data', async () => {
+    const root = ReactNoop.createRoot();
+    const {request, requests} = createRequests();
+    const reads = [];
+    function Author({id}) {
+      reads.push(id);
+      const name = React.use(request(id));
+      return React.use(request(name));
+    }
+    function Read({name}) {
+      return React.use(request(name));
+    }
+    const ids = ['A', 'B', 'C'];
+    function App({prefix}) {
+      return (
+        <Suspense fallback="Loading">
+          <Suspense fallback="Section">
+            <React.SuspenseList revealOrder="together">
+              {ids
+                .map(id => (
+                  <Suspense key={id} fallback="Unknown">
+                    <Author id={prefix + id} />
+                    <Read name={id + ' date'} />
+                  </Suspense>
+                ))
+                .concat(<Read key="label" name="Label" />)}
+            </React.SuspenseList>
+          </Suspense>
+          <Read name="Body" />
+        </Suspense>
+      );
+    }
+    root.render(<App prefix="old" />);
+    await flushRetries();
+    startTransition(() => root.render(<App prefix="" />));
+    await flushRetries();
+    requests.get('Body').resolve('Body');
+    await flushRetries();
+    reads.length = 0;
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      requests.get(id).resolve(id + ' profile');
+      await flushRetries();
+      expect(requests.has(id + ' profile')).toBe(true);
+    }
+    expect(reads).toEqual(ids);
+    await act(() => {
+      requests.forEach(({resolve}, name) => resolve(name));
+    });
+    expect(root).toMatchRenderedOutput(
+      'A profileA dateB profileB dateC profileC dateLabelBody',
+    );
+  });
+
+  // @gate enableSuspenseList
+  it.each(['backwards', 'together'])(
+    'keeps hidden rows waiting while a separate %s list retries',
+    async order => {
+      const root = ReactNoop.createRoot();
+      const {request, requests} = createRequests();
+      const reads = [];
+      function Data({name}) {
+        return React.use(request(name));
+      }
+      function Author({name}) {
+        reads.push(name);
+        const id = React.use(request(name));
+        Scheduler.log(name);
+        const bio = React.use(request(id));
+        return React.use(request(bio));
+      }
+      function section(name) {
+        const rows = [
+          <Suspense key="heading" fallback="-">
+            <Data name={'Header' + name} />
+          </Suspense>,
+          <Suspense key="author" fallback="-">
+            <Author name={name} />
+          </Suspense>,
+        ];
+        const row = (
+          <Suspense key={'row' + name} fallback="Section">
+            {order === 'together' ? (
+              <React.SuspenseList revealOrder="together">
+                {rows}
+              </React.SuspenseList>
+            ) : (
+              rows
+            )}
+            <Data name={'Body' + name} />
+          </Suspense>
+        );
+        return order === 'together' ? (
+          row
+        ) : (
+          <React.SuspenseList key={name} revealOrder="backwards">
+            {row}
+            Title
+          </React.SuspenseList>
+        );
+      }
+      const page = suffix => (
+        <Suspense fallback="Loading">
+          {['A', 'B', 'C']
+            .map(n => section(n + suffix))
+            .concat(<Data key="footer" name="Footer" />)}
+        </Suspense>
+      );
+      root.render(page('old'));
+      await flushRetries();
+      startTransition(() => root.render(page('')));
+      await flushRetries();
+      requests.get('Footer').resolve('Footer');
+      await flushRetries();
+      reads.length = 0;
+      requests.get('B').resolve('Bob');
+      await flushRetries();
+      requests.get('C').resolve('Cal');
+      await flushRetries();
+      expect(reads).toEqual(['B', 'C']);
+      assertLog(['B', 'C']);
+
+      // Cal's second request resolves after React checked this list,
+      // but before the retry visits it.
+      requests.get('A').resolve('Alice');
+      await waitForMicrotasks();
+      Scheduler.unstable_flushNumberOfYields(1);
+      assertLog(['A']);
+      requests.get('Cal').resolve('Bio');
+      await flushRetries();
+      expect(requests.has('Bio')).toBe(true);
+      Scheduler.unstable_clearLog();
+      await act(() => {
+        requests.forEach(({resolve}, name) => resolve(name));
+      });
+      Scheduler.unstable_clearLog();
+      const title = order === 'backwards' ? 'Title' : '';
+      expect(root).toMatchRenderedOutput(
+        title +
+          'HeaderAAliceBodyA' +
+          title +
+          'HeaderBBobBodyB' +
+          title +
+          'HeaderCBioBodyCFooter',
+      );
+    },
+  );
+
+  // @gate enableSuspenseList
+  it('hides a new error when a together list forces fallbacks', async () => {
+    const root = ReactNoop.createRoot();
+    const {request, requests} = createRequests();
+    class ErrorBoundary extends React.Component {
+      state = {failed: false};
+      static getDerivedStateFromError() {
+        return {failed: true};
+      }
+      render() {
+        return this.state.failed ? 'Error' : this.props.children;
+      }
+    }
+    function Data({name}) {
+      return React.use(request(name));
+    }
+    root.render(
+      <Suspense fallback="Loading">
+        <React.SuspenseList revealOrder="together">
+          <Suspense fallback="Title">
+            <Data name="Title" />
+          </Suspense>
+          <ErrorBoundary>
+            <Suspense fallback="-">
+              <Data name="Details" />
+            </Suspense>
+          </ErrorBoundary>
+          <Data name="Footer" />
+        </React.SuspenseList>
+      </Suspense>,
+    );
+    await flushRetries();
+    requests.get('Footer').resolve('Footer');
+    await flushRetries();
+    requests.get('Details').resolve(Promise.reject(new Error('Details')));
+    await flushRetries();
+    Scheduler.unstable_advanceTime(1000);
+    jest.advanceTimersByTime(1000);
+    await flushRetries();
+    expect(root).toMatchRenderedOutput('Title-Footer');
+    await act(() => requests.get('Title').resolve('Ready'));
+    expect(root).toMatchRenderedOutput('ReadyErrorFooter');
+  });
+
+  // @gate enableSuspenseList
+  it.each(['row', 'host', 'nested list'])(
+    'starts the next request inside a list behind a kept fallback (%s)',
+    async mode => {
+      const root = ReactNoop.createRoot();
+      const {request, requests} = createRequests();
+      function Author({id}) {
+        const name = React.use(request(id));
+        return React.use(request(name));
+      }
+      function Read({name}) {
+        return React.use(request(name));
+      }
+      function App({id}) {
+        const author = (
+          <Suspense fallback="Unknown">
+            <Author id={id} />
+          </Suspense>
+        );
+        return (
+          <Suspense fallback="Loading">
+            <Suspense fallback="Section">
+              <React.SuspenseList revealOrder="together">
+                {mode === 'row' ? (
+                  <>
+                    {author}
+                    <Read name="Date" />
+                  </>
+                ) : mode === 'host' ? (
+                  <Suspense fallback="Header">
+                    <div>{author}</div>
+                    <Read name="Date" />
+                  </Suspense>
+                ) : (
+                  <>
+                    <Suspense fallback="Header">
+                      <Read name="Date" />
+                    </Suspense>
+                    <React.SuspenseList revealOrder="together">
+                      {author}
+                    </React.SuspenseList>
+                  </>
+                )}
+              </React.SuspenseList>
+              {mode !== 'row' && <Read name="Comments" />}
+            </Suspense>
+            <Read name="Body" />
+          </Suspense>
+        );
+      }
+      root.render(<App id="Old" />);
+      await flushRetries();
+      startTransition(() => root.render(<App id="New" />));
+      await flushRetries();
+      requests.get('Body').resolve('Body');
+      await flushRetries();
+      requests.get('New').resolve('Author');
+      await flushRetries();
+      expect(requests.has('Author')).toBe(true);
+      requests.get('Author').resolve('Name');
+      requests.get('Date').resolve('Date');
+      if (mode !== 'row') {
+        requests.get('Comments').resolve('Comments');
+      }
+      await flushRetries();
+      Scheduler.unstable_advanceTime(1000);
+      jest.advanceTimersByTime(1000);
+      await flushRetries();
+      expect(root).toMatchRenderedOutput(
+        mode === 'row' ? (
+          'NameDateBody'
+        ) : mode === 'host' ? (
+          <>
+            <div>Name</div>
+            {'Date'}
+            {'Comments'}
+            {'Body'}
+          </>
+        ) : (
+          'DateNameCommentsBody'
+        ),
+      );
+    },
+  );
 });

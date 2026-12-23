@@ -44,6 +44,7 @@ import {
   SimpleMemoComponent,
   ViewTransitionComponent,
 } from './ReactWorkTags';
+import {Forked, NoFlags, StaticMask} from './ReactFiberFlags';
 import {isInRevealedTree} from './ReactFiberHiddenContext';
 import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
 // Every node has one permanent fiber. A render creates temporary work fibers, and
@@ -79,7 +80,13 @@ export function canRenderPartialChildren(
 ): boolean {
   if (
     !canHavePartialChildren(current) ||
-    isInRevealedTree() ||
+    // A reveal has to reconnect effects and refs and check resources, even
+    // on unchanged children. A host element handles visibility for everything
+    // inside it when no such work is present. Forked only marks list items
+    // for useId during hydration.
+    (isInRevealedTree() &&
+      (current.tag !== HostComponent ||
+        (current.subtreeFlags & (StaticMask & ~Forked)) !== NoFlags)) ||
     // A gesture clones everything that's on the screen.
     isGestureRender(renderLanes)
   ) {

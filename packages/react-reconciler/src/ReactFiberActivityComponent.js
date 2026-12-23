@@ -21,6 +21,8 @@ export type ActivityState = {
   // OffscreenLane is the default for dehydrated boundaries.
   // NoLane is the default for normal boundaries, which turns into "normal" pri.
   retryLane: Lane,
+  // A suspended update that already tried to hydrate this boundary.
+  waitingUpdateOrder?: number,
   // Stashed Errors that happened while attempting to hydrate this boundary.
   hydrationErrors: Array<CapturedValue<mixed>> | null,
   // Storage captured when this dehydrated boundary mounted, for hydration.

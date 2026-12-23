@@ -19,6 +19,7 @@ import {
   popHeldLaneStorage,
 } from './ReactFiberLaneStorage';
 import {isCurrentTreeHidden} from './ReactFiberHiddenContext';
+import {SuspenseListComponent} from './ReactWorkTags';
 
 // The Suspense handler is the boundary that should capture if something
 // suspends, i.e. it's the nearest `catch` block on the stack.
@@ -57,7 +58,7 @@ export function isFallbackForced(): boolean {
   return forcedFallbackStackCursor.current;
 }
 
-// All of these are pushed and popped together.
+// A boundary that catches must replace both cursors and the held storage.
 function pushHandler(
   fiber: Fiber,
   handler: Fiber | null,
@@ -70,8 +71,15 @@ function pushHandler(
 }
 
 export function popSuspenseHandler(fiber: Fiber): void {
-  pop(suspenseHandlerStackCursor, fiber);
-  pop(forcedFallbackStackCursor, fiber);
+  // A list may force fallbacks without catching. Other boundaries that
+  // leave the outer handler in place only pushed their lane storage.
+  if (
+    suspenseHandlerStackCursor.current === fiber ||
+    fiber.tag === SuspenseListComponent
+  ) {
+    pop(suspenseHandlerStackCursor, fiber);
+    pop(forcedFallbackStackCursor, fiber);
+  }
   popHeldLaneStorage(fiber);
   if (shellBoundary === fiber) {
     // Popping back into the shell.
@@ -102,7 +110,7 @@ export function pushPrimaryTreeSuspenseHandler(handler: Fiber): void {
 // something in there suspends, it's akin to throwing inside of a `catch` block. This
 // boundary should not capture. Reuse the existing handler on the stack.
 export function pushFallbackTreeSuspenseHandler(fiber: Fiber): void {
-  reuseSuspenseHandlerOnStack(fiber, getHeldLaneStorage(fiber));
+  pushHeldLaneStorage(fiber, getHeldLaneStorage(fiber));
 }
 
 export function pushDehydratedActivitySuspenseHandler(fiber: Fiber): void {
@@ -130,18 +138,6 @@ export function pushOffscreenSuspenseHandler(fiber: Fiber): void {
   // We're rendering hidden content. If it suspends, we can handle it by
   // just not committing the offscreen boundary.
   markShellBoundary(fiber);
-}
-
-function reuseSuspenseHandlerOnStack(
-  fiber: Fiber,
-  laneStorage: HeldLaneStorage | null,
-) {
-  pushHandler(
-    fiber,
-    suspenseHandlerStackCursor.current,
-    forcedFallbackStackCursor.current,
-    laneStorage,
-  );
 }
 
 export function getSuspenseHandler(): Fiber | null {

@@ -8,6 +8,7 @@
  */
 
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
+import type {SuspenseState} from './ReactFiberSuspenseComponent';
 import type {HeldLaneStorage} from './ReactFiberLaneStorage';
 import type {TransitionTypes} from 'react/src/ReactTransitionType';
 import type {Thenable} from 'shared/ReactTypes';
@@ -1421,7 +1422,7 @@ export function markRootFinished(
   // that still wait for data. They can still render, but only to prerender.
   const isWaitUnchanged =
     (finishedLanes & ~TransitionDeferredLanes) === NoLanes ||
-    (includesOnlyRetries(finishedLanes) && suspendedRetryLanes !== NoLanes);
+    includesOnlyRetries(finishedLanes);
   const waitingRetryLanes = isWaitUnchanged
     ? root.suspendedLanes & ~root.pingedLanes & remainingLanes & RetryLanes
     : NoLanes;
@@ -1500,7 +1501,9 @@ export function markRootFinished(
     lanes &= ~lane;
   }
 
-  if (spawnedLane !== NoLane) {
+  // An outer boundary may have discarded the tree that deferred. An empty
+  // deferred render would commit and unblock the same suspended retry again.
+  if ((remainingLanes & spawnedLane) !== NoLanes) {
     markSpawnedDeferredLane(
       root,
       spawnedLane,
@@ -1681,6 +1684,8 @@ export function getLanesWithHiddenUpdates(
 export function getBumpedLaneForHydration(
   root: FiberRoot,
   renderLanes: Lanes,
+  state: SuspenseState,
+  boundaryLanes: Lanes,
 ): Lane {
   const renderLane = getHighestPriorityLane(renderLanes);
   const bumpedLane =
@@ -1695,9 +1700,42 @@ export function getBumpedLaneForHydration(
   // already attempted and failed to hydrate at that level. Also check if we're
   // already rendering that lane, which is rare but could happen.
   // TODO: This should move into the caller to decide whether giving up is valid.
-  if ((bumpedLane & (root.suspendedLanes | renderLanes)) !== NoLane) {
+  if (
+    bumpedLane === NoLane ||
+    (bumpedLane & (root.suspendedLanes | renderLanes)) !== NoLane
+  ) {
     // Give up trying to hydrate and fall back to client render.
     return NoLane;
+  }
+  // A retry can already be scheduled because the data arrived. Let it
+  // hydrate the existing content before a sync update can replace it.
+  if (
+    // If its commit threw, only the root knows the hydration attempt ended.
+    includesSomeLane(boundaryLanes & root.pendingLanes, bumpedLane) ||
+    (state.waitingUpdateOrder !== undefined &&
+      (root.pingedLanes & renderLane) !== NoLanes)
+  ) {
+    return bumpedLane;
+  }
+  // Scheduling hydration wakes suspended updates. If one of them already
+  // tried at another priority, don't let it interrupt and schedule hydration
+  // again. A later update that reuses its lane gets its own attempt.
+  if (
+    bumpedLane === state.retryLane ||
+    state.waitingUpdateOrder === root.transitionOrders[laneToIndex(renderLane)]
+  ) {
+    return NoLane;
+  }
+  const waiting =
+    root.suspendedLanes &
+    (state.retryLane === SyncHydrationLane
+      ? SyncUpdateLanes
+      : state.retryLane === TransitionHydrationLane
+        ? TransitionLanes | RetryLanes
+        : NoLanes);
+  if (waiting !== NoLanes) {
+    state.waitingUpdateOrder =
+      root.transitionOrders[laneToIndex(getHighestPriorityLane(waiting))];
   }
   return bumpedLane;
 }

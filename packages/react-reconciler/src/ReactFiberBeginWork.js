@@ -89,6 +89,7 @@ import {
   ViewTransitionNamedStatic,
   ViewTransitionNamedMount,
   LayoutStatic,
+  PassiveStatic,
   NeedsPropagation,
 } from './ReactFiberFlags';
 import {
@@ -138,7 +139,6 @@ import {
   includesOnlyRetries,
   includesOnlyRetriesOrOffscreen,
   laneToLanes,
-  higherPriorityLane,
   removeLanes,
   mergeLanes,
   intersectLanes,
@@ -192,7 +192,6 @@ import {
 } from './ReactFiberLaneStorage';
 import {
   pushHiddenContext,
-  reuseHiddenContextOnStack,
   isCurrentTreeHidden,
 } from './ReactFiberHiddenContext';
 import {
@@ -852,9 +851,7 @@ function updateOffscreenComponent(
 
       // Push the lanes that were skipped when we bailed out.
       if (prevState !== null) {
-        pushHiddenContext(workInProgress, prevState);
-      } else {
-        reuseHiddenContextOnStack(workInProgress);
+        pushHiddenContext(workInProgress, prevState.baseLanes);
       }
       pushOffscreenSuspenseHandler(workInProgress);
     }
@@ -863,33 +860,16 @@ function updateOffscreenComponent(
     if (prevState !== null) {
       // We're going from hidden -> visible.
       // Push the lanes that were skipped when we bailed out.
-      let hiddenContext: OffscreenState = prevState;
-      const lanesStillWaiting = getLanesStillWaiting(prevState.deferredLanes);
-      if (lanesStillWaiting !== NoLanes) {
-        // The base lanes are the lanes that were rendered around this tree
-        // while it was hidden. Some of them are there only because of actions
-        // that have not finished (see getDeferredLanes). Nothing outside of
-        // this tree shows the updates of those lanes yet: a component that
-        // reads one suspends until the action finishes. So the lanes are not
-        // added to the render lanes. The updates in them are skipped, and they
-        // render when the root renders those lanes.
-        hiddenContext = {
-          baseLanes: removeLanes(prevState.baseLanes, lanesStillWaiting),
-          deferredLanes: null,
-          laneStorage: null,
-        };
-      }
-      pushHiddenContext(workInProgress, hiddenContext);
-    } else {
-      // We weren't previously hidden, and we still aren't, so there's nothing
-      // special to do. Need to push to the stack regardless, though, to avoid
-      // a push/pop misalignment.
-      if (current !== null) {
-      }
-
-      // We're about to bail out, but we need to push this to the stack anyway
-      // to avoid a push/pop misalignment.
-      reuseHiddenContextOnStack(workInProgress);
+      // Leave out the lanes of unfinished actions. Nothing outside this
+      // tree shows their updates yet. They will render when the root
+      // renders those lanes. See getDeferredLanes.
+      pushHiddenContext(
+        workInProgress,
+        removeLanes(
+          prevState.baseLanes,
+          getLanesStillWaiting(prevState.deferredLanes),
+        ),
+      );
     }
     pushFallbackTreeSuspenseHandler(workInProgress);
     workInProgress.memoizedState = null;
@@ -1007,13 +987,15 @@ function deferHiddenOffscreenComponent(
     laneStorage: getHiddenLaneStorage(workInProgress),
   };
   workInProgress.memoizedState = nextState;
-  // We're about to bail out, but we need to push this to the stack anyway
-  // to avoid a push/pop misalignment.
-  reuseHiddenContextOnStack(workInProgress);
 
   pushOffscreenSuspenseHandler(workInProgress);
 
   if (current !== null) {
+    // We reuse the current children without bubbling their flags. Keep
+    // the flags needed to disconnect their effects when hiding the tree.
+    workInProgress.subtreeFlags |=
+      current.subtreeFlags & (LayoutStatic | PassiveStatic);
+
     // Since this tree will resume rendering in a separate render, we need
     // to propagate parent contexts now so we don't lose track of which
     // ones changed.
@@ -2588,22 +2570,13 @@ export function updateDehydratedBoundary(
         // happen. But there, nobody sees that the content is replaced.
         if (!isCurrentTreeHidden()) {
           const root: FiberRoot = getWorkInProgressRoot() as any;
-          const lane = getBumpedLaneForHydration(root, renderLanes);
-          // If a more urgent attempt didn't work, for example because it waits for data, this
-          // one can't either. And two updates would start each other again and again, because
-          // each attempt makes what waits render again.
-          const isMoreUrgent =
-            lane !== prevState.retryLane &&
-            higherPriorityLane(lane, prevState.retryLane) === lane;
-          if (
-            lane !== NoLane &&
-            // Some of its data arrived, so another attempt waits already. It has to go first,
-            // or this would replace the content that it can keep. Sync updates render before
-            // that lane, although it's more urgent. If its commit threw, only the root knows
-            // that it's over.
-            (isMoreUrgent ||
-              includesSomeLane(current.lanes & root.pendingLanes, lane))
-          ) {
+          const lane = getBumpedLaneForHydration(
+            root,
+            renderLanes,
+            prevState,
+            current.lanes,
+          );
+          if (lane !== NoLane) {
             // This is one of the very rare times where we mutate the current tree during
             // the render phase. That's fine, because this interrupts the render.
             prevState.retryLane = lane;
@@ -3465,9 +3438,17 @@ export function pushResumedWork(
       pushPrimaryTreeSuspenseHandler(workInProgress);
       break;
     case OffscreenComponent:
-      if (workInProgress.alternate !== null) {
+      if (
+        workInProgress.alternate !== null &&
+        workInProgress.alternate.memoizedState !== null
+      ) {
+        // Resuming an uncommitted reveal. Its primary children are new,
+        // and no deferred lanes need to be removed from this context.
+        pushHiddenContext(
+          workInProgress,
+          workInProgress.alternate.memoizedState.baseLanes,
+        );
       }
-      reuseHiddenContextOnStack(workInProgress);
       pushFallbackTreeSuspenseHandler(workInProgress);
       break;
     case Profiler:

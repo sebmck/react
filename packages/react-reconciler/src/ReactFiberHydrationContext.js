@@ -676,8 +676,8 @@ function popHydrationParent(fiber: Fiber): boolean {
       renderDidError();
     }
   } else if (
-    // Singletons can contain extra nodes. Direct text and plain children
-    // have already consumed the entire contents of their parent.
+    // Singletons can contain extra nodes. Direct text has
+    // already consumed the entire contents of their parent.
     nextInstance &&
     !(supportsSingletons && tag === HostSingleton) &&
     shouldDeleteUnhydratedTailInstances(fiber.type, nextInstance)

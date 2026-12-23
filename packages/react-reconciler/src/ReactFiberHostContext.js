@@ -76,10 +76,7 @@ function pushHostContainer(fiber: Fiber, nextRootInstance: Container): void {
   // whether getRootHostContext() throws somewhere in renderer code or not.
   // So we push an empty value first. This lets us safely unwind on errors.
   push(contextStackCursor, null, fiber);
-  const nextRootContext = getRootHostContext(nextRootInstance);
-  // Now that we know this function doesn't throw, replace it.
-  pop(contextStackCursor, fiber);
-  push(contextStackCursor, nextRootContext, fiber);
+  contextStackCursor.current = getRootHostContext(nextRootInstance);
 }
 
 function popHostContainer(fiber: Fiber) {

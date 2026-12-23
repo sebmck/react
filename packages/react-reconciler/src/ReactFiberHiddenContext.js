@@ -20,80 +20,52 @@ import {
 import {NoLanes, mergeLanes} from './ReactFiberLane';
 import {markLanesOfHiddenTree} from './ReactFiberPausedRender';
 
-// TODO: Remove `renderLanes` context in favor of hidden context
-type HiddenContext = {
-  // Represents the lanes that must be included when processing updates in
-  // order to reveal the hidden content.
-  // TODO: Remove `subtreeLanes` context from work loop in favor of this one.
-  baseLanes: number,
-  ...
-};
-
-// TODO: This isn't being used yet, but it's intended to replace the
-// InvisibleParentContext that is currently managed by SuspenseContext.
-export const currentTreeHiddenStackCursor: StackCursor<HiddenContext | null> =
-  createCursor(null);
-export const prevEntangledRenderLanesCursor: StackCursor<Lanes> =
+// Only a tree that was hidden adds lanes. Keep track of which fiber
+// pushed them so nested visible trees can leave both stacks alone.
+const hiddenTreeCursor: StackCursor<Fiber | null> = createCursor(null);
+const prevEntangledRenderLanesCursor: StackCursor<Lanes> =
   createCursor(NoLanes);
 
 // How many trees on the stack were hidden and are about to be shown. That
-// mounts the effects and refs of everything in them, so all children have to be
-// in the finished tree, not only the ones with work.
+// mounts effects and refs, so the finished tree has to include every child
+// with those, even if it didn't have work.
 let revealedTrees: number = 0;
-
-function isBeingRevealed(fiber: Fiber): boolean {
-  const current = fiber.alternate;
-  return (
-    current !== null &&
-    current.memoizedState !== null &&
-    fiber.pendingProps.mode !== 'hidden'
-  );
-}
 
 export function isInRevealedTree(): boolean {
   return revealedTrees > 0;
 }
 
-export function pushHiddenContext(fiber: Fiber, context: HiddenContext): void {
-  if (isBeingRevealed(fiber)) {
+export function pushHiddenContext(fiber: Fiber, baseLanes: Lanes): void {
+  if (fiber.pendingProps.mode !== 'hidden') {
     revealedTrees++;
   }
   const prevEntangledRenderLanes = getEntangledRenderLanes();
   push(prevEntangledRenderLanesCursor, prevEntangledRenderLanes, fiber);
-  push(currentTreeHiddenStackCursor, context, fiber);
+  push(hiddenTreeCursor, fiber, fiber);
 
   // When rendering a subtree that's currently hidden, we must include all
   // lanes that would have rendered if the hidden subtree hadn't been deferred.
   // That is, in order to reveal content from hidden -> visible, we must commit
   // all the updates that we skipped when we originally hid the tree.
-  const lanes = mergeLanes(prevEntangledRenderLanes, context.baseLanes);
+  const lanes = mergeLanes(prevEntangledRenderLanes, baseLanes);
   setEntangledRenderLanes(lanes);
   markLanesOfHiddenTree(fiber, lanes);
 }
 
-export function reuseHiddenContextOnStack(fiber: Fiber): void {
-  // This subtree is not currently hidden, so we don't need to add any lanes
-  // to the render lanes. But we still need to push something to avoid a
-  // context mismatch. Reuse the existing context on the stack.
-  push(prevEntangledRenderLanesCursor, getEntangledRenderLanes(), fiber);
-  push(
-    currentTreeHiddenStackCursor,
-    currentTreeHiddenStackCursor.current,
-    fiber,
-  );
-}
-
 export function popHiddenContext(fiber: Fiber): void {
-  if (isBeingRevealed(fiber)) {
+  if (hiddenTreeCursor.current !== fiber) {
+    return;
+  }
+  if (fiber.pendingProps.mode !== 'hidden') {
     revealedTrees--;
   }
   // Restore the previous render lanes from the stack
   setEntangledRenderLanes(prevEntangledRenderLanesCursor.current);
 
-  pop(currentTreeHiddenStackCursor, fiber);
+  pop(hiddenTreeCursor, fiber);
   pop(prevEntangledRenderLanesCursor, fiber);
 }
 
 export function isCurrentTreeHidden(): boolean {
-  return currentTreeHiddenStackCursor.current !== null;
+  return hiddenTreeCursor.current !== null;
 }

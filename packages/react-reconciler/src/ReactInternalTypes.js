@@ -224,6 +224,7 @@ type BaseFiberRootProperties = {
   current: Fiber,
 
   pingCache: WeakMap<Wakeable, Lanes | Set<Lanes>> | null,
+  pingTarget: {current: FiberRoot | null} | null,
 
   // Timeout handle returned by setTimeout. Used to cancel a pending timeout, if
   // it's superseded by a new one.

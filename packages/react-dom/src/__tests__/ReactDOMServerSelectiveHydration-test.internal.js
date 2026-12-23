@@ -1391,6 +1391,227 @@ describe('ReactDOMServerSelectiveHydration', () => {
     document.body.removeChild(container);
   });
 
+  it.each(['Suspense', 'Activity'])(
+    'does not alternate hydration priorities while %s is waiting',
+    async kind => {
+      let ready = true;
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      let attempts = 0;
+      function Read({text}) {
+        if (!ready) {
+          ++attempts;
+          Scheduler.log(text);
+          throw promise;
+        }
+        return <p>{text}</p>;
+      }
+      let setFast;
+      let setSlow;
+      function App() {
+        const [fast, updateFast] = React.useState(0);
+        const [slow, updateSlow] = React.useState(0);
+        setFast = updateFast;
+        setSlow = updateSlow;
+        const value = fast + slow;
+        const first = <Read text={'A' + value} />;
+        return (
+          <>
+            {kind === 'Suspense' ? (
+              <Suspense fallback="Loading">{first}</Suspense>
+            ) : (
+              <React.Activity mode="visible">{first}</React.Activity>
+            )}
+            <Suspense fallback={<Read text="Loading" />}>
+              <Read text={'B' + value} />
+            </Suspense>
+          </>
+        );
+      }
+
+      const container = document.createElement('div');
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      ready = false;
+      const root = ReactDOMClient.hydrateRoot(container, <App />);
+      await waitForPaint([]);
+      React.startTransition(() => setSlow(2));
+      ReactDOM.flushSync(() => setFast(1));
+      // Both the first child and the second fallback need the same data.
+      // Give each priority time to try to hydrate, without waiting forever
+      // if they keep scheduling one another.
+      for (let i = 0; i < 6; i++) {
+        await null;
+        Scheduler.unstable_flushNumberOfYields(10);
+        Scheduler.unstable_clearLog();
+      }
+      const before = attempts;
+      for (let i = 0; i < 3; i++) {
+        await null;
+        Scheduler.unstable_flushNumberOfYields(10);
+        Scheduler.unstable_clearLog();
+      }
+      expect(container.textContent).toBe('A0B0');
+      expect(before).toBeGreaterThan(0);
+      expect(attempts).toBe(before);
+
+      await act(async () => {
+        ready = true;
+        resolve();
+      });
+      expect(container.textContent).toBe('A3B3');
+      await act(() => root.unmount());
+    },
+  );
+
+  it.each([
+    ['Suspense', 'new'],
+    ['Activity', 'new'],
+    ['Suspense', 'resumed'],
+    ['Activity', 'resumed'],
+  ])(
+    'hydrates %s in a %s transition while a sync update waits for a sibling',
+    async (kind, transition) => {
+      let cached = true;
+      let resolve;
+      const request = new Promise(r => (resolve = r));
+      let blocked = true;
+      let release;
+      const sibling = new Promise(r => (release = r));
+      let resume;
+      const pending = new Promise(r => (resume = r));
+
+      function Child({text}) {
+        if (!cached && text === 'old') {
+          throw request;
+        }
+        return <button>{text}</button>;
+      }
+
+      function Sibling({wait}) {
+        if (wait && blocked) {
+          throw sibling;
+        }
+        return null;
+      }
+
+      let setFast;
+      let setSlow;
+      let setOther;
+      function App() {
+        const [fast, updateFast] = React.useState(false);
+        const [slow, updateSlow] = React.useState(false);
+        const [other, updateOther] = React.useState(false);
+        setFast = updateFast;
+        setSlow = updateSlow;
+        setOther = updateOther;
+        if (slow && !cached) {
+          throw pending;
+        }
+        const child = (
+          <Child
+            text={fast ? 'fast' : slow ? 'slow' : other ? 'other' : 'old'}
+          />
+        );
+        return (
+          <>
+            {kind === 'Suspense' ? (
+              <Suspense fallback="Loading">{child}</Suspense>
+            ) : (
+              <React.Activity mode="visible">{child}</React.Activity>
+            )}
+            <Sibling wait={fast || other} />
+          </>
+        );
+      }
+
+      const container = document.createElement('div');
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      const button = container.firstElementChild;
+      cached = false;
+      const root = ReactDOMClient.hydrateRoot(container, <App />);
+      await waitForPaint([]);
+      if (transition === 'resumed') {
+        // The first transition hasn't even reached the boundary. The next
+        // one tries to hydrate it before getting stuck on the sibling.
+        React.startTransition(() => setSlow(true));
+        await waitForAll([]);
+        React.startTransition(() => setOther(true));
+        await waitForAll([]);
+      }
+      ReactDOM.flushSync(() => setFast(true));
+      await waitForAll([]);
+      expect(button.textContent).toBe('old');
+
+      // The server content is now available from another source. Hydration
+      // can finish even though the sync update is still blocked elsewhere.
+      cached = true;
+      if (transition === 'resumed') {
+        resume();
+      } else {
+        React.startTransition(() => setSlow(true));
+      }
+      await waitForAll([]);
+      expect(container.firstElementChild).toBe(button);
+      expect(button.textContent).toBe('slow');
+
+      await act(() => {
+        blocked = false;
+        release();
+      });
+      expect(container.firstElementChild).toBe(button);
+      expect(button.textContent).toBe('fast');
+      await act(() => resolve());
+      await act(() => root.unmount());
+    },
+  );
+
+  it('can hydrate in a transition after a blocked click', async () => {
+    let cached = true;
+    let resolve;
+    const request = new Promise(r => (resolve = r));
+    function Child({text}) {
+      if (!cached && text === 'old') {
+        Scheduler.log('Suspend');
+        throw request;
+      }
+      return <button>{text}</button>;
+    }
+    let setText;
+    function App() {
+      const [text, updateText] = React.useState('old');
+      setText = updateText;
+      return (
+        <Suspense fallback="Loading">
+          <Child text={text} />
+        </Suspense>
+      );
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    container.innerHTML = ReactDOMServer.renderToString(<App />);
+    const button = container.firstElementChild;
+    cached = false;
+    const root = ReactDOMClient.hydrateRoot(container, <App />);
+    await waitForPaint([]);
+    dispatchClickEvent(button);
+    assertLog(['Suspend']);
+
+    // A separate cache fill makes the server content available before
+    // the original request resolves. The transition can now hydrate it.
+    cached = true;
+    React.startTransition(() => setText('new'));
+    await waitForAll([]);
+    expect(container.firstElementChild).toBe(button);
+    expect(button.textContent).toBe('new');
+
+    await act(() => resolve());
+    expect(container.firstElementChild).toBe(button);
+    expect(button.textContent).toBe('new');
+    await act(() => root.unmount());
+    document.body.removeChild(container);
+  });
+
   it('can force hydration in response to sync update', async () => {
     function Child({text}) {
       Scheduler.log(`Child ${text}`);

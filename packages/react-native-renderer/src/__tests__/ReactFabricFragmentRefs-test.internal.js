@@ -80,6 +80,39 @@ describe('Fabric FragmentRefs', () => {
   });
 
   describe('observers', () => {
+    it('observes only new children of a moved row', async () => {
+      const fragmentRef = React.createRef();
+      const extraRef = React.createRef();
+      const observer = {observe: jest.fn(), unobserve: jest.fn()};
+      function Row({expanded}) {
+        return (
+          <>
+            <View nativeID="row" />
+            {expanded && <View ref={extraRef} nativeID="extra" />}
+          </>
+        );
+      }
+      function render(expanded) {
+        const row = <Row key="row" expanded={expanded} />;
+        const other = <View key="other" />;
+        ReactFabric.render(
+          <React.Fragment ref={fragmentRef}>
+            {expanded ? [other, row] : [row, other]}
+          </React.Fragment>,
+          11,
+          null,
+          true,
+        );
+      }
+      await act(() => render(false));
+      fragmentRef.current.observeUsing(observer);
+      observer.observe.mockClear();
+      await act(() => render(true));
+      expect(observer.observe).toHaveBeenCalledTimes(1);
+      expect(observer.observe).toHaveBeenCalledWith(extraRef.current);
+      fragmentRef.current.unobserveUsing(observer);
+    });
+
     it('does not observe raw text with a canonical record', async () => {
       const {
         ReactNativeFeatureFlags,

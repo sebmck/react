@@ -280,6 +280,63 @@ describe('ReactPartialChildren', () => {
     assertLog(['mount a0', 'mount b1', 'mount c0']);
   });
 
+  it('connects new refs and effects when revealing updated siblings', async () => {
+    const ref = node => Scheduler.log(node === null ? 'detach' : 'attach');
+    const rowRef = node =>
+      Scheduler.log(node === null ? 'detach row' : 'attach row');
+    function Detail() {
+      React.useLayoutEffect(() => {
+        Scheduler.log('layout');
+        return () => Scheduler.log('cleanup layout');
+      }, []);
+      React.useEffect(() => {
+        Scheduler.log('passive');
+        return () => Scheduler.log('cleanup passive');
+      }, []);
+      return <span ref={ref} />;
+    }
+    function Row({name}) {
+      const [expanded, setExpanded] = useState(false);
+      set[name] = setExpanded;
+      if (name === 10) {
+        return <span prop={name} ref={expanded ? rowRef : null} />;
+      }
+      return expanded ? <Detail /> : <span prop={name} />;
+    }
+    const rows = (
+      <div>
+        {Array.from({length: 40}, (_, i) => (
+          <Row key={i} name={i} />
+        ))}
+      </div>
+    );
+    const show = <React.Activity mode="visible">{rows}</React.Activity>;
+    const hide = <React.Activity mode="hidden">{rows}</React.Activity>;
+    const root = await render(hide);
+    await act(() => {
+      // The first row only adds a ref. The second also mounts a component.
+      set[10](true);
+      set[20](true);
+      root.render(show);
+    });
+    assertLog(['attach row', 'attach', 'layout', 'passive']);
+    await act(() => root.render(hide));
+    assertLog(['detach row', 'cleanup layout', 'detach', 'cleanup passive']);
+    await act(() => {
+      set[30](true);
+      root.render(show);
+    });
+    assertLog([
+      'attach row',
+      'attach',
+      'layout',
+      'attach',
+      'layout',
+      'passive',
+      'passive',
+    ]);
+  });
+
   it('keeps both sibling updates when a hidden tree is revealed', async () => {
     const children = (
       <div>
@@ -346,6 +403,74 @@ describe('ReactPartialChildren', () => {
         <span prop="c1" />
       </div>,
     );
+  });
+
+  it('keeps effect order across inert siblings while a row suspends', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Row({name}) {
+      const [value, setValue] = useState(0);
+      set[name] = setValue;
+      if (name === 'b' && value === 1) {
+        React.use(data);
+      }
+      React.useLayoutEffect(() => {
+        Scheduler.log('layout ' + name + value);
+        return () => Scheduler.log('remove ' + name + value);
+      }, [name, value]);
+      React.useEffect(() => {
+        Scheduler.log('mount ' + name + value);
+        return () => Scheduler.log('cleanup ' + name + value);
+      }, [name, value]);
+      return <span prop={name + value} />;
+    }
+    await render(
+      <div>
+        <Row name="a" />
+        <i />
+        <React.Suspense fallback={<Row name="loading" />}>
+          <Row name="b" />
+        </React.Suspense>
+        <i />
+        <Row name="c" />
+      </div>,
+    );
+    assertLog([
+      'layout a0',
+      'layout b0',
+      'layout c0',
+      'mount a0',
+      'mount b0',
+      'mount c0',
+    ]);
+    await act(() => {
+      ReactNoop.flushSync(() => {
+        set.a(1);
+        set.b(1);
+        set.c(1);
+      });
+    });
+    assertLog([
+      'remove a0',
+      'remove b0',
+      'remove c0',
+      'layout a1',
+      'layout loading0',
+      'layout c1',
+      'cleanup a0',
+      'cleanup c0',
+      'mount a1',
+      'mount loading0',
+      'mount c1',
+    ]);
+    await act(() => resolve('ready'));
+    assertLog([
+      'remove loading0',
+      'layout b1',
+      'cleanup loading0',
+      'cleanup b0',
+      'mount b1',
+    ]);
   });
 
   it('settles if data arrives for a boundary that was deleted', async () => {

@@ -633,6 +633,74 @@ export function cloneMutableInstance(
   return instance.cloneNode(keepChildren);
 }
 
+// Reusing a detached parent skips setup for a new instance. Only do
+// this for ordinary elements whose attributes are enough to recreate them.
+export function canReuseHostParent(type: string, props: Props): boolean {
+  switch (type) {
+    case 'img':
+    case 'title':
+    case 'meta':
+    case 'link':
+    case 'style':
+    case 'script':
+    case 'html':
+    case 'head':
+    case 'body':
+      return false;
+    default:
+      return (
+        canSkipUpdate(type) &&
+        !props.autoFocus &&
+        // Custom elements.
+        type.indexOf('-') === -1 &&
+        props.is == null
+      );
+  }
+}
+
+// Only for detached parents whose props have not changed. A retry can
+// replace a fallback in the middle without moving all the other children.
+export function replaceInitialChildren(
+  parent: Instance,
+  type: string,
+  props: Props,
+  children: Array<Instance | TextInstance>,
+): boolean {
+  if (
+    // A picture sets its children's image sources in finalizeInitialChildren.
+    type === 'picture' ||
+    parent.parentNode !== null ||
+    parent.isConnected ||
+    getFiberCurrentPropsFromNode(parent) !== props ||
+    !canReuseHostParent(type, props)
+  ) {
+    return false;
+  }
+  let first = parent.firstChild;
+  let start = 0;
+  let end = children.length;
+  while (first != null && first === children[start]) {
+    first = first.nextSibling;
+    start++;
+  }
+  let last = parent.lastChild;
+  let before = null;
+  while (end > start && last != null && last === children[end - 1]) {
+    before = last;
+    last = last.previousSibling;
+    end--;
+  }
+  while (first != null && first !== before) {
+    const next = first.nextSibling;
+    parent.removeChild(first);
+    first = next;
+  }
+  for (; start < end; start++) {
+    parent.insertBefore(children[start], before);
+  }
+  return true;
+}
+
 export function appendInitialChild(
   parentInstance: Instance,
   child: Instance | TextInstance,
@@ -2210,7 +2278,10 @@ export function startViewTransition(
           }
         }
         const blockingIndexSnapshot = blockingPromises.length;
-        if (suspendedState !== null) {
+        if (
+          suspendedState !== null &&
+          suspendedState.suspenseyImages !== null
+        ) {
           // Suspend on any images that still haven't loaded and are in the viewport.
           const suspenseyImages = suspendedState.suspenseyImages;
           let imgBytes = 0;
@@ -6098,7 +6169,7 @@ export opaque type SuspendedState = {
   count: number, // suspensey css and active view transitions
   imgCount: number, // suspensey images pending to load
   imgBytes: number, // number of bytes we estimate needing to download
-  suspenseyImages: Array<HTMLImageElement>, // instances of suspensey images (whether loaded or not)
+  suspenseyImages: null | Array<HTMLImageElement>,
   waitingForImages: boolean, // false when we're no longer blocking on images
   // Set if this has to wait for view transitions in there.
   viewTransitionDocument: null | Document,
@@ -6111,7 +6182,7 @@ export function startSuspendingCommit(): SuspendedState {
     count: 0,
     imgCount: 0,
     imgBytes: 0,
-    suspenseyImages: [],
+    suspenseyImages: null,
     waitingForImages: true,
     viewTransitionDocument: null,
     // We use a noop function when we begin suspending because if possible we want the
@@ -6151,7 +6222,11 @@ export function suspendInstance(
     // unspecified we'll fallback to a guess of 100x100 pixels.
     if (!(instance as any).complete) {
       state.imgBytes += estimateImageBytes(instance as any);
-      state.suspenseyImages.push(instance as any);
+      if (state.suspenseyImages === null) {
+        state.suspenseyImages = [instance as any];
+      } else {
+        state.suspenseyImages.push(instance as any);
+      }
     }
     const ping = () => {
       state.imgCount--;

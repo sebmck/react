@@ -1217,6 +1217,97 @@ describe('Activity', () => {
     expect(root).toMatchRenderedOutput(<div hidden={true} />);
   });
 
+  it('reconnects effects added while a nested Suspense boundary retries in a hidden Activity', async () => {
+    const root = ReactNoop.createRoot();
+    const Data = React.createContext(null);
+    const read = React.cache(value => value);
+    function Item() {
+      const text = read(React.use(Data));
+      useLayoutEffect(() => {
+        Scheduler.log('layout ' + text);
+        return () => Scheduler.log('remove layout ' + text);
+      }, [text]);
+      useEffect(() => {
+        Scheduler.log('passive ' + text);
+        return () => Scheduler.log('remove passive ' + text);
+      }, [text]);
+      return <span prop={text} />;
+    }
+
+    function Page({promise}) {
+      if (promise !== null) {
+        React.use(promise);
+      }
+      return (
+        <Data value="item">
+          <Item />
+        </Data>
+      );
+    }
+
+    function render(mode, children) {
+      return act(() => {
+        root.render(
+          <Activity mode={mode}>
+            <Suspense fallback="Loading">{children}</Suspense>
+          </Activity>,
+        );
+      });
+    }
+
+    await render('visible', <span />);
+    let resolve;
+    const pending = new Promise(r => (resolve = r));
+    const page = <Page promise={pending} />;
+    await render('hidden', page);
+    await act(() => resolve());
+    assertLog([]);
+    expect(root).toMatchRenderedOutput(<span hidden={true} prop="item" />);
+
+    await render('visible', page);
+    assertLog(['layout item', 'passive item']);
+    expect(root).toMatchRenderedOutput(<span prop="item" />);
+
+    await render('hidden', page);
+    assertLog(['remove layout item', 'remove passive item']);
+    await render('visible', page);
+    assertLog(['layout item', 'passive item']);
+  });
+
+  it.each([false, true])(
+    'uses the latest action after an update while hidden (provider: %s)',
+    async withProvider => {
+      const Context = React.createContext(null);
+      const root = ReactNoop.createRoot();
+      let dispatch;
+      function Counter({action}) {
+        const [count, increment] = React.useActionState(action, 0);
+        dispatch = increment;
+        return <span prop={count} />;
+      }
+
+      function render(mode, children) {
+        return act(() => {
+          root.render(<Activity mode={mode}>{children}</Activity>);
+        });
+      }
+
+      function page(action) {
+        const counter = <Counter action={action} />;
+        return withProvider ? <Context value="x">{counter}</Context> : counter;
+      }
+      await render(
+        'visible',
+        page(n => n + 1),
+      );
+      const updated = page(n => n + 2);
+      await render('hidden', updated);
+      await render('visible', updated);
+      await act(() => dispatch());
+      expect(root).toMatchRenderedOutput(<span prop={2} />);
+    },
+  );
+
   it('insertion effects are not disconnected when the visibility changes', async () => {
     function Child({step}) {
       useInsertionEffect(() => {

@@ -13,6 +13,7 @@ import type {Lanes, Lane} from './ReactFiberLane';
 import type {ReactContext} from 'shared/ReactTypes';
 import type {
   Instance,
+  TextInstance,
   Type,
   Props,
   Container,
@@ -63,7 +64,11 @@ import {
   ViewTransitionComponent,
   ActivityComponent,
 } from './ReactWorkTags';
-import {continueWithRows} from './ReactFiberPausedRender';
+import {
+  continueWithRows,
+  keepDroppedRowPromises,
+  resumedRender,
+} from './ReactFiberPausedRender';
 import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
 import {
   Placement,
@@ -93,6 +98,7 @@ import {
   createTextInstance,
   resolveSingletonInstance,
   appendInitialChild,
+  replaceInitialChildren,
   finalizeInitialChildren,
   finalizeHydratedChildren,
   supportsMutation,
@@ -224,11 +230,27 @@ function doesRequireClone(current: null | Fiber, completedWork: Fiber) {
   return false;
 }
 
+// The children of a detached host might have changed as its fallbacks
+// completed. Give the renderer their new order before rebuilding the host.
+function retryHostMount(work: Fiber, type: Type, props: Props): boolean {
+  if (
+    replaceInitialChildren == null ||
+    resumedRender === null ||
+    work !== resumedRender.retryingParent
+  ) {
+    return false;
+  }
+  const children: Array<Instance | TextInstance> = [];
+  appendAllChildren(work.stateNode, work, false, false, children);
+  return replaceInitialChildren(work.stateNode, type, props, children);
+}
+
 export function appendAllChildren(
   parent: Instance,
   workInProgress: Fiber,
   needsVisibilityToggle: boolean,
   isHidden: boolean,
+  collect?: Array<Instance | TextInstance>,
 ) {
   if (supportsMutation) {
     // We only have the top Fiber that was created but we need recurse down its
@@ -236,7 +258,11 @@ export function appendAllChildren(
     let node = workInProgress.child;
     while (node !== null) {
       if (node.tag === HostComponent || node.tag === HostText) {
-        appendInitialChild(parent, node.stateNode);
+        if (collect === undefined) {
+          appendInitialChild(parent, node.stateNode);
+        } else {
+          collect.push(node.stateNode);
+        }
       } else if (
         node.tag === HostPortal ||
         (supportsSingletons ? node.tag === HostSingleton : false)
@@ -1188,6 +1214,7 @@ function completeSuspenseListComponent(
           !renderedTail.alternate &&
           !getIsHydrating() // We don't cut it if we're hydrating.
         ) {
+          keepDroppedRowPromises(workInProgress, suspended, retryQueue);
           completeSuspenseList(workInProgress, renderState);
           return null;
         }
@@ -1775,7 +1802,10 @@ function completeWork(
           ) {
             workInProgress.flags |= Hydrating;
           }
-        } else {
+        } else if (
+          workInProgress.stateNode === null ||
+          !retryHostMount(workInProgress, type, newProps)
+        ) {
           createOwnInstance(
             workInProgress,
             currentHostContext,

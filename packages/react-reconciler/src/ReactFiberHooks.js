@@ -2112,6 +2112,9 @@ function useActionStateImpl<S, P>(
   // an event instead of during render.
   const actionQueueHook = getNextHook();
   if (isNewHook) {
+    // An action changed while hidden is installed by a passive effect
+    // when the tree becomes visible, even if this component bails out.
+    fiber.flags |= PassiveStaticEffect;
     const newActionQueue: ActionStateQueue<S, P> = {
       state,
       dispatch: null as any, // circular
@@ -2298,7 +2301,14 @@ function useInsertionEffect(
   if (__DEV__) {
     checkHookInDEV('useInsertionEffect', deps);
   }
-  pushEffectOfHook(UpdateEffect, NoFlags, HookInsertion, create, deps);
+  // Like layout effects, insertion effects need cleanup during deletion.
+  pushEffectOfHook(
+    UpdateEffect | LayoutStaticEffect,
+    NoFlags,
+    HookInsertion,
+    create,
+    deps,
+  );
 }
 
 function pushLayoutEffect(

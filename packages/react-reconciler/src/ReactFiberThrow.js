@@ -16,7 +16,7 @@ import type {
   OffscreenQueue,
   OffscreenState,
 } from './ReactFiberOffscreenComponent';
-import type {RetryQueue} from './ReactFiberSuspenseComponent';
+import {RetryQueue} from './ReactFiberSuspenseComponent';
 
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import {
@@ -242,7 +242,7 @@ export function getRetryQueueOfBoundary(boundary: Fiber): RetryQueue {
     if (offscreenQueue !== null && offscreenQueue.retryQueue !== null) {
       return offscreenQueue.retryQueue;
     }
-    const retryQueue: RetryQueue = new Set();
+    const retryQueue = new RetryQueue();
     if (offscreenQueue === null) {
       boundary.updateQueue = {retryQueue} as OffscreenQueue;
     } else {
@@ -251,7 +251,7 @@ export function getRetryQueueOfBoundary(boundary: Fiber): RetryQueue {
     return retryQueue;
   }
   if (boundary.updateQueue === null) {
-    boundary.updateQueue = new Set() as RetryQueue;
+    boundary.updateQueue = new RetryQueue();
   }
   return boundary.updateQueue as any;
 }

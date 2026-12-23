@@ -89,6 +89,45 @@ describe('Activity Suspense', () => {
     return text;
   }
 
+  it('keeps the outer handler when a fallback in a visible Activity suspends', async () => {
+    const root = ReactNoop.createRoot();
+    let resolveContent;
+    let resolveFallback;
+    const content = new Promise(resolve => {
+      resolveContent = resolve;
+    });
+    const fallback = new Promise(resolve => {
+      resolveFallback = resolve;
+    });
+
+    function Read({promise}) {
+      return use(promise);
+    }
+
+    function App({mode}) {
+      return (
+        <Suspense fallback="Outer">
+          <Activity mode={mode}>
+            <Activity mode="visible">
+              <Suspense fallback={<Read promise={fallback} />}>
+                <Read promise={content} />
+              </Suspense>
+            </Activity>
+          </Activity>
+        </Suspense>
+      );
+    }
+
+    await act(() => root.render(<App mode="visible" />));
+    expect(root).toMatchRenderedOutput('Outer');
+    await act(() => resolveFallback('Inner'));
+    expect(root).toMatchRenderedOutput('Inner');
+    await act(() => root.render(<App mode="hidden" />));
+    await act(() => resolveContent('Content'));
+    await act(() => root.render(<App mode="visible" />));
+    expect(root).toMatchRenderedOutput('Content');
+  });
+
   it('basic example of suspending inside hidden tree', async () => {
     const root = ReactNoop.createRoot();
 

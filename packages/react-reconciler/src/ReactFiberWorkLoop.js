@@ -15,6 +15,8 @@ import type {Lanes, Lane} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {
   BoundaryReveal,
+  RetryCache,
+  RetryQueue,
   SuspenseListRenderState,
   SuspenseState,
 } from './ReactFiberSuspenseComponent';
@@ -129,7 +131,6 @@ import {
 import {
   HostRoot,
   ClassComponent,
-  ActivityComponent,
   SuspenseComponent,
   SuspenseListComponent,
   OffscreenComponent,
@@ -441,8 +442,10 @@ import {
   markCaptured,
   markThrew,
   markUnwound,
+  nextResumedSibling,
   pauseRender,
   keepFinishedRetry,
+  pingKeptChild,
   releasePausedRendersOnCommit,
   startRender,
   keepMemoCache,
@@ -2135,7 +2138,7 @@ function pauseForHydration(
   }
   const render = getPausableRender(root, lanes);
   if (render !== null) {
-    pauseRender(root, render, unitOfWork);
+    pauseRender(root, render, unitOfWork, NoLanes);
   }
 }
 
@@ -2154,7 +2157,7 @@ export function discardUncommittedRenders(root: FiberRoot): void {
 // no matter which root that's for. A finished one is only replaced by another
 // render of the same root.
 /** @noinline */
-function pauseUncommittedRenders(root: FiberRoot): void {
+function pauseUncommittedRenders(root: FiberRoot, lanes: Lanes): void {
   const interruptedRoot = workInProgressRoot;
   if (interruptedRoot !== null && workInProgress !== null) {
     const interrupted = getPausableRender(
@@ -2162,7 +2165,7 @@ function pauseUncommittedRenders(root: FiberRoot): void {
       workInProgressRootRenderLanes,
     );
     if (interrupted !== null) {
-      pauseRender(interruptedRoot, interrupted, workInProgress);
+      pauseRender(interruptedRoot, interrupted, workInProgress, NoLanes);
     }
     // $FlowFixMe[invalid-compare] it's null in an app that never hydrates.
     if (hydration !== null && workInProgressSuspendedReason === NotSuspended) {
@@ -2174,6 +2177,8 @@ function pauseUncommittedRenders(root: FiberRoot): void {
     root.finishedRender = null;
     if (
       includesOnlyRetries(finished.lanes) &&
+      // A nested fallback can still resume siblings at their checkpoints.
+      (finished.boundaries === undefined || finished.boundaries.size === 0) &&
       // A deferred value in there would only get its next value once this commits.
       finished.deferredLane === NoLane &&
       !changesWhatShows(finished.root)
@@ -2181,7 +2186,7 @@ function pauseUncommittedRenders(root: FiberRoot): void {
       // Everything that it rendered is behind a fallback. The next retry finds it there.
       keepFinishedRetry(finished);
     } else {
-      pauseRender(root, finished, null);
+      pauseRender(root, finished, null, lanes);
     }
   }
 }
@@ -2453,7 +2458,7 @@ function prepareFreshStack(
     markReplacedLanes(root, workInProgressRootRenderLanes, lanes);
   }
   if (workInProgress !== null || root.finishedRender !== null) {
-    pauseUncommittedRenders(root);
+    pauseUncommittedRenders(root, lanes);
   }
   resetWorkInProgressStack();
   popProvidersInside(null);
@@ -2486,7 +2491,12 @@ function prepareFreshStack(
   }
   workInProgressRootIsPrerendering = checkIfRootIsPrerendering(root, lanes);
   workInProgressRootDidAttachPingListener = false;
-  workInProgressRootExitStatus = RootInProgress;
+  // The resumed retry can still include fallbacks from its last attempt.
+  // A completed sibling skipped by this retry still shows a fallback.
+  workInProgressRootExitStatus =
+    resumed !== null && resumed.boundaries.size > 0
+      ? RootSuspended
+      : RootInProgress;
   workInProgressRootInterleavedUpdatedLanes = NoLanes;
   workInProgressRootSkippedLanes =
     resumed !== null ? resumed.skippedLanes : NoLanes;
@@ -3383,6 +3393,28 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
   return next;
 }
 
+// A ping can interrupt the shell's scheduled prerender. If an existing
+// fallback suspends again, waiting for the throttled commit would postpone
+// the first read of siblings that changed in the meantime.
+function hasPendingShellPrerender(root: FiberRoot): boolean {
+  if (!includesOnlyRetries(workInProgressRootRenderLanes)) {
+    return false;
+  }
+  const shell = getShellBoundary();
+  const current = getCurrentFallback(shell);
+  const handler = getSuspenseHandler();
+  return (
+    current !== null &&
+    handler !== shell &&
+    getCurrentFallback(handler) !== null &&
+    includesRetryLane(
+      current.lanes &
+        root.suspendedLanes &
+        ~(root.pingedLanes | root.warmLanes),
+    )
+  );
+}
+
 function throwAndUnwindWorkLoop(
   root: FiberRoot,
   unitOfWork: Fiber,
@@ -3457,7 +3489,8 @@ function throwAndUnwindWorkLoop(
       // Check whether this is a prerender
       !workInProgressRootIsPrerendering &&
       // Offscreen rendering is also a form of speculative rendering
-      !includesSomeLane(workInProgressRootRenderLanes, OffscreenLane)
+      !includesSomeLane(workInProgressRootRenderLanes, OffscreenLane) &&
+      !hasPendingShellPrerender(root)
     ) {
       // This is not a prerender. Skip the siblings during this render. A
       // separate prerender will be scheduled for later.
@@ -3561,8 +3594,9 @@ function beginAgain(unitOfWork: Fiber): void {
 
 // Moves on from a node that was completed before the render was interrupted.
 function completeResumedUnitOfWork(unitOfWork: Fiber): void {
-  if (unitOfWork.sibling !== null) {
-    workInProgress = unitOfWork.sibling;
+  const sibling = nextResumedSibling(unitOfWork, entangledRenderLanes);
+  if (sibling !== null) {
+    workInProgress = sibling;
   } else {
     const returnFiber: Fiber = unitOfWork.return as any;
     workInProgress = returnFiber;
@@ -4024,6 +4058,19 @@ function commitRoot(
   if (lanesOfRunningActions !== NoLanes) {
     pingLanesWhenActionsFinish(root);
   }
+  if (
+    root.pingTarget !== null &&
+    root.pendingLanes === NoLanes &&
+    finishedWork.tag === HostRoot &&
+    (finishedWork.memoizedState as RootState).element === null
+  ) {
+    // Even after an unmount, an async action may need to ping a skipped
+    // update. Disconnect only once the root is empty and its work is done.
+    // A later render can wait on the same data again.
+    root.pingTarget.current = null;
+    root.pingTarget = null;
+    root.pingCache = null;
+  }
   releasePausedRendersOnCommit(root);
 
   // Reset this before firing side effects so we can detect recursive updates.
@@ -4422,11 +4469,12 @@ function runViewTransitionEvents(
   transition: RunningViewTransition | null,
 ): void {
   const pendingEvents = pendingViewTransitionEvents;
-  const types = pendingTransitionTypes || [];
+  const transitionTypes = pendingTransitionTypes;
   pendingTransitionTypes = null;
   if (pendingEvents !== null) {
     pendingViewTransitionEvents = null;
     if (transition !== null) {
+      const types = transitionTypes || [];
       for (let i = 0; i < pendingEvents.length; i++) {
         const viewTransitionEvent = pendingEvents[i];
         const cleanup = viewTransitionEvent(types);
@@ -4841,18 +4889,20 @@ export function flushPendingEffects(): boolean {
 }
 
 function schedulePassiveEffects(): void {
-  scheduleCallback(NormalSchedulerPriority, () => {
-    if (enableProfilerTimer && enableComponentPerformanceTrack) {
-      // Track the currently executing event if there is one so we can ignore this
-      // event when logging events.
-      trackSchedulerEvent();
-    }
-    if (pendingDelayedCommitReason === IMMEDIATE_COMMIT) {
-      pendingDelayedCommitReason = DELAYED_PASSIVE_COMMIT;
-    }
-    flushPassiveEffects();
-    return null;
-  });
+  scheduleCallback(NormalSchedulerPriority, flushScheduledPassiveEffects);
+}
+
+function flushScheduledPassiveEffects(): null {
+  if (enableProfilerTimer && enableComponentPerformanceTrack) {
+    // Track the currently executing event if there is one so we can ignore this
+    // event when logging events.
+    trackSchedulerEvent();
+  }
+  if (pendingDelayedCommitReason === IMMEDIATE_COMMIT) {
+    pendingDelayedCommitReason = DELAYED_PASSIVE_COMMIT;
+  }
+  flushPassiveEffects();
+  return null;
 }
 
 function flushPassiveEffects(): boolean {
@@ -5099,23 +5149,63 @@ function isRetryingPendingPromise(
   wakeable: Wakeable,
   lanes: Lanes,
 ): boolean {
+  if (!workInProgressRootIsPrerendering || getIsHydrating()) {
+    return false;
+  }
+  const isRetry = includesOnlyRetries(lanes);
   if (
-    !workInProgressRootIsPrerendering ||
-    !includesOnlyRetries(lanes) ||
-    getIsHydrating()
+    !isRetry &&
+    (workInProgressRootExitStatus !== RootSuspendedWithDelay ||
+      !includesOnlyTransitions(lanes))
   ) {
     return false;
   }
-  // Only while the shell is already showing a fallback.
   const shell = getShellBoundary();
   if (shell === null || shell.tag !== SuspenseComponent) {
     return false;
   }
-  const current = shell.alternate;
+  if (getCurrentFallback(shell) !== null) {
+    return hasPingListener(root, wakeable, lanes);
+  }
+  // A delayed transition can replace the boundary showing the fallback.
+  // If another render shares its first pending promise, yielding for each
+  // sibling can postpone new requests until a throttled retry commits.
+  const pingCache = root.pingCache;
+  if (
+    isRetry ||
+    shell.alternate !== null ||
+    pingCache === null ||
+    !includesRetryLane(root.pendingLanes & ~root.suspendedLanes)
+  ) {
+    return false;
+  }
+  const queue: RetryQueue | null = shell.updateQueue as any;
+  const first = queue === null ? null : queue.first;
+  const threads = pingCache.get(first === null ? wakeable : first);
+  return (
+    typeof threads === 'object' &&
+    threads.has(lanes) &&
+    (first === null || hasPingListener(root, wakeable, lanes))
+  );
+}
+
+function getCurrentFallback(boundary: Fiber | null): Fiber | null {
+  if (boundary === null || boundary.tag !== SuspenseComponent) {
+    return null;
+  }
+  const current = boundary.alternate;
   const state: SuspenseState | null =
     current === null ? null : current.memoizedState;
+  return state !== null && state.dehydrated === null ? current : null;
+}
+
+export function hasPingListener(
+  root: FiberRoot,
+  wakeable: Wakeable,
+  lanes: Lanes,
+): boolean {
   const pingCache = root.pingCache;
-  if (state === null || state.dehydrated !== null || pingCache === null) {
+  if (pingCache === null) {
     return false;
   }
   const threadIDs = pingCache.get(wakeable);
@@ -5173,7 +5263,13 @@ function addPingListener(
     }
     threadIDs.add(lanes);
   }
-  const ping = pingSuspendedRoot.bind(null, root, wakeable, lanes);
+  // A data cache can keep a promise pending beyond the lifetime of a root.
+  // Its listeners share a reference we can clear when the root unmounts.
+  let target = root.pingTarget;
+  if (target === null) {
+    target = root.pingTarget = {current: root};
+  }
+  const ping = pingSuspendedRoot.bind(null, target, wakeable, lanes);
   if (enableUpdaterTracking) {
     if (isDevToolsPresent) {
       // If we have pending work still, restore the original updaters
@@ -5218,10 +5314,14 @@ export function attachContextPreservingListener(
 }
 
 function pingSuspendedRoot(
-  root: FiberRoot,
+  target: {current: FiberRoot | null},
   wakeable: Wakeable,
   pingedLanes: Lanes,
 ) {
+  const root = target.current;
+  if (root === null) {
+    return;
+  }
   if (root === rootWithoutSiblings) {
     rootWithoutSiblings = null;
   }
@@ -5230,6 +5330,7 @@ function pingSuspendedRoot(
     // The wakeable resolved, so we no longer need to memoize, because it will
     // never be thrown again.
     pingCache.delete(wakeable);
+    pingKeptChild(wakeable);
   }
 
   markRootPinged(root, pingedLanes);
@@ -5374,50 +5475,25 @@ export function retryDehydratedSuspenseBoundary(boundaryFiber: Fiber) {
 }
 
 export function resolveRetryWakeable(
-  boundaryFiber: Fiber,
+  cache: RetryCache,
   // Whether the boundary wasn't hydrated when it began to wait for this.
   wasDehydrated: boolean,
   wakeable: Wakeable,
 ) {
-  let retryLane: Lane = NoLane; // Default
-  let retryCache: WeakSet<Wakeable> | Set<Wakeable> | null;
-  switch (boundaryFiber.tag) {
-    case ActivityComponent:
-    case SuspenseComponent:
-      retryCache = boundaryFiber.stateNode;
-      const suspenseState: null | SuspenseState | ActivityState =
-        boundaryFiber.memoizedState;
-      if (suspenseState !== null && wasDehydrated) {
-        retryLane = suspenseState.retryLane;
-      }
-      break;
-    case SuspenseListComponent:
-      retryCache = boundaryFiber.stateNode;
-      break;
-    case OffscreenComponent: {
-      const instance: OffscreenInstance | null = boundaryFiber.stateNode;
-      if (instance === null) {
-        // The boundary was deleted before the wakeable resolved. Deletion
-        // detaches the stateNode, so there's nothing to retry.
-        return;
-      }
-      retryCache = instance._retryCache;
-      break;
+  const {boundary, wakeables} = cache;
+  if (boundary === null || wakeables === null) {
+    // The boundary was deleted before the data arrived.
+    return;
+  }
+  wakeables.delete(wakeable);
+  let retryLane: Lane = NoLane;
+  if (wasDehydrated) {
+    const state: SuspenseState | ActivityState | null = boundary.memoizedState;
+    if (state !== null) {
+      retryLane = state.retryLane;
     }
-    default:
-      throw new Error(
-        'Pinged unknown suspense boundary type. ' +
-          'This is probably a bug in React.',
-      );
   }
-
-  if (retryCache !== null) {
-    // The wakeable resolved, so we no longer need to memoize, because it will
-    // never be thrown again.
-    retryCache.delete(wakeable);
-  }
-
-  retryTimedOutBoundary(boundaryFiber, retryLane);
+  retryTimedOutBoundary(boundary, retryLane);
 }
 
 export function throwIfInfiniteUpdateLoopDetected() {
