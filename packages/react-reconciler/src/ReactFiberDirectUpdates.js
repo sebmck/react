@@ -7,7 +7,7 @@
  * @flow
  */
 
-import type {ReactContext} from 'shared/ReactTypes';
+import type {ReactContext, Wakeable} from 'shared/ReactTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
@@ -24,6 +24,7 @@ import {
 import shallowEqual from 'shared/shallowEqual';
 import {
   REACT_ELEMENT_TYPE,
+  REACT_FRAGMENT_TYPE,
   REACT_PORTAL_TYPE,
   isOptimisticKey,
   isFragmentType,
@@ -59,6 +60,7 @@ import {
   needsFiberAfterRender,
   releaseWork,
   renderEarly,
+  lastFailure,
 } from './ReactFiberEarlyRender';
 import {DidBailOut} from './ReactFiberBeginWork';
 import {
@@ -86,9 +88,9 @@ import {
 import {isCompatibleFamilyForHotReloading} from './ReactFiberHotReloading';
 import {shouldSuspend} from './ReactFiberReconciler';
 import {
-  peekDeferredLane,
   canPauseRender,
   markSkippedUpdateLanes,
+  peekDeferredLane,
   renderAdded,
   shouldPauseRender,
 } from './ReactFiberWorkLoop';
@@ -116,6 +118,7 @@ import {
   StaticMask,
   StoreConsistency,
   Update,
+  Visibility,
 } from './ReactFiberFlags';
 import {
   NeedsFiberMode,
@@ -162,14 +165,14 @@ export type ListedUpdate = {
   // Its next props, and the previous ones once this has committed. If it was added,
   // removed or moved, that's its parent, because it may not lead there anymore.
   props: any,
-  // Its next ref, or undefined if that's the same.
+  // Its next ref, or undefined if that's the same. If it suspended, what it waits for.
   ref: any,
   // The fiber that it was rendered with if it's a component.
   work: Fiber | null,
   next: ListedUpdate | null,
 };
 
-type DirectChange = 0 | 1 | 2 | 3 | 4;
+type DirectChange = 0 | 1 | 2 | 3 | 4 | 5;
 export const Updated = 0;
 export const Added = 1;
 export const Removed = 2;
@@ -178,6 +181,9 @@ export const Removed = 2;
 // moves. Then an update of its own moves its DOM nodes.
 export const Reindexed = 3;
 export const Moved = 4;
+// A boundary that hides its content, because something in it suspended. Its fallback comes
+// right after it, as something that's added.
+export const Suspended = 5;
 
 // Function components have no instance, and the others no update queue.
 function isStoredOnInstance(fiber: Fiber): boolean {
@@ -532,6 +538,10 @@ export function takeOnlyUpdates(isTransition: boolean): ListedUpdate | null {
 export function giveOnlyUpdates(workInProgressRoot: Fiber): boolean {
   const component: Fiber = comparedComponent as any;
   comparedComponent = null;
+  if ((flagsOfUpdates & Visibility) !== NoFlags) {
+    // The root can't show a fallback for a boundary without a fiber.
+    comparedStatus = NeedsFiber;
+  }
   if (
     comparedStatus > UpdatedDirectly ||
     // Only the commit without the root adds this lane to the parents.
@@ -791,6 +801,17 @@ function addUpdate(
     listEnd.update = update;
   }
   return update;
+}
+
+// Removes what was added after another update. What rendered for it doesn't render again.
+function takeBackUpdates(previous: ListedUpdate | null): void {
+  keepEarlyRenders(previous === null ? firstUpdate : previous.next);
+  listEnd.update = previous;
+  if (previous === null) {
+    firstUpdate = null;
+  } else {
+    previous.next = null;
+  }
 }
 
 // Adds a node to the list, after what's in it. It needs a fiber if any of that does.
@@ -1185,6 +1206,30 @@ function showsContent(boundary: Fiber): boolean {
   );
 }
 
+// Returns what a component in the content waits for, if that's why it can't be updated.
+function findSuspendedThenable(content: Fiber): Wakeable | null {
+  const failed = lastFailure.component;
+  const render = failed !== null ? getEarlyRender(failed) : null;
+  const thenables =
+    render !== null && render.failure !== null
+      ? render.failure.thenables
+      : null;
+  if (thenables === null) {
+    return null;
+  }
+  let node: Fiber = getPermanentFiber(failed as any);
+  while (node !== content) {
+    if (node.tag === SuspenseComponent) {
+      // It's the one that shows a fallback.
+      return null;
+    }
+    // It doesn't need a fiber for that.
+    node.mode &= ~NeedsFiberOnceMode;
+    node = getPermanentFiber(node.return as any);
+  }
+  return thenables[thenables.length - 1] as any;
+}
+
 // If nothing in it suspends, a boundary that shows its content has nothing to do. If
 // something does, it needs a fiber to show its fallback.
 /** @noinline */
@@ -1203,8 +1248,48 @@ function updateBoundary(
     return NeedsFiber;
   }
   const content: Fiber = fiber.child as any;
+  const previous = listEnd.update;
+  lastFailure.component = null;
+  const statusOfContent = updateChildrenOfProps(content, prevProps, nextProps);
+  if (statusOfContent > UpdatedDirectly) {
+    if (
+      // A fiber for the root can't commit it, see giveOnlyUpdates.
+      comparedComponent === null ||
+      canPauseRender() ||
+      didContextChange ||
+      hasWork(content) ||
+      // With a fiber, the boundary keeps the lane of a deferred value in there.
+      peekDeferredLane() !== NoLane ||
+      // An Activity has no fallback.
+      fiber.tag !== SuspenseComponent
+    ) {
+      return statusOfContent;
+    }
+    const thenable = findSuspendedThenable(content);
+    if (thenable === null) {
+      return statusOfContent;
+    }
+    // Nothing in the content changes. What it had to do may still be in the flags, but then
+    // the commit finds nothing for it.
+    takeBackUpdates(previous);
+    addUpdate(previous, fiber, Suspended, nextProps, thenable, null);
+    flagsOfUpdates |= Visibility;
+    return addChild(
+      fiber,
+      {
+        $$typeof: REACT_ELEMENT_TYPE,
+        type: REACT_FRAGMENT_TYPE,
+        key: null,
+        props: {children: nextProps.fallback},
+      },
+      1,
+      false,
+    )
+      ? UpdatedDirectly
+      : NeedsFiber;
+  }
   const status = pushUpdate(
-    updateChildrenOfProps(content, prevProps, nextProps),
+    statusOfContent,
     content,
     {mode: 'visible', children: nextProps.children},
     null,
@@ -1935,6 +2020,7 @@ export function releaseComparedFibers(): void {
     parentsOfFailed.clear();
   }
   ownerOfList = childOfOwner = null as any;
+  lastFailure.component = null;
   lastParent = null;
 }
 
@@ -2001,13 +2087,7 @@ export function updateDirectly(
     parentsOfFailed.delete(child);
   }
   if (status > UpdatedDirectly) {
-    keepEarlyRenders(previous === null ? firstUpdate : previous.next);
-    listEnd.update = previous;
-    if (previous === null) {
-      firstUpdate = null;
-    } else {
-      previous.next = null;
-    }
+    takeBackUpdates(previous);
     flagsOfUpdates = prevFlags;
     staticFlagsOfUpdates = prevStaticFlags;
     return false;

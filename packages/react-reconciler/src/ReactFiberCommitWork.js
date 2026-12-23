@@ -21,6 +21,7 @@ import {
   includesOnlyRetries,
   includesLoadingIndicatorLanes,
   includesOnlySuspenseyCommitEligibleLanes,
+  claimNextRetryLane,
 } from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {SuspenseState, RetryQueue} from './ReactFiberSuspenseComponent';
@@ -51,6 +52,7 @@ import {
 import {
   discardBehindFallback,
   markClassInstanceUsed,
+  keepAddedBehindFallback,
 } from './ReactFiberPausedRender';
 import {
   FunctionComponent,
@@ -106,6 +108,7 @@ import {
   PortalStatic,
   LayoutStatic,
   PassiveStatic,
+  ContextStatic,
 } from './ReactFiberFlags';
 import {
   commitStartTime,
@@ -172,6 +175,7 @@ import {
   resolveRetryWakeable,
   attachContextPreservingListener,
   markCommitTimeOfFallback,
+  markSpawnedRetryLane,
   markBoundaryFallback,
   restorePendingUpdaters,
   scheduleViewTransitionEvent,
@@ -233,6 +237,11 @@ import {
   resetInsertionPoints,
 } from './ReactFiberCommitHostEffects';
 import type {ListedUpdate} from './ReactFiberDirectUpdates';
+import {enqueueConcurrentRenderForLane} from './ReactFiberConcurrentUpdates';
+import {
+  SUSPENDED_MARKER,
+  mountSuspenseOffscreenState,
+} from './ReactFiberBeginWork';
 import {
   Added,
   Updated,
@@ -1527,6 +1536,51 @@ export function commitDirectDeletion(removed: Fiber, parent: Fiber): void {
   commitDeletionEffects(inProgressRoot as any, parent, removed);
 }
 
+// Neither the content nor what's around it was hidden before.
+function disappearContent(offscreen: Fiber): void {
+  offscreenSubtreeIsHidden = true;
+  recursivelyTraverseDisappearLayoutEffects(
+    offscreen,
+    supportsSingletons ? IncludeHostSingletons : NoLayoutEffectTraversalFlags,
+  );
+  offscreenSubtreeIsHidden = false;
+}
+
+// For a boundary that shows its fallback now, without a fiber for it. The fallback itself is
+// added right after this.
+/** @noinline */
+export function commitSuspended(
+  boundary: Fiber,
+  props: any,
+  update: ListedUpdate,
+): void {
+  const content: Fiber = boundary.child as any;
+  content.memoizedState = mountSuspenseOffscreenState(inProgressLanes as any);
+  content.pendingProps = content.memoizedProps = {
+    mode: 'hidden',
+    children: props.children,
+  };
+  boundary.pendingProps = boundary.memoizedProps = props;
+  boundary.memoizedState = SUSPENDED_MARKER;
+  // The next content may read a context, and this doesn't know that yet. The fallback, which is
+  // added next, tells it to what's around it.
+  boundary.flags |= ContextStatic;
+  (update.next as any).fiber.flags |= ContextStatic;
+  content.stateNode._visibility &= ~OffscreenVisible;
+  disappearContent(content);
+  hideOrUnhideAllChildren(content, true, false);
+  if (enableSuspenseThrottleConfig) {
+    markBoundaryFallback(content.stateNode);
+  }
+  markCommitTimeOfFallback();
+  keepAddedBehindFallback(boundary);
+  attachSuspenseRetryListeners(boundary, new Set([update.ref]));
+  // It renders the rest of its content behind the fallback.
+  const lane = claimNextRetryLane((inProgressRoot as any).pendingLanes);
+  markSpawnedRetryLane(lane);
+  enqueueConcurrentRenderForLane(boundary, lane);
+}
+
 // For something that was added without a fiber around it. It's in the tree already, and
 // from here on it commits like everything else that mounts.
 export function commitDirectPlacement(added: Fiber): void {
@@ -2074,19 +2128,7 @@ function commitMutationEffectsOnBoundary(
             !offscreenSubtreeIsHidden &&
             !offscreenSubtreeWasHidden
           ) {
-            // Disappear the layout effects of all the children
-            let layoutEffectTraversalFlags: LayoutEffectTraversalFlags;
-            if (supportsSingletons) {
-              layoutEffectTraversalFlags = IncludeHostSingletons;
-            } else {
-              layoutEffectTraversalFlags = NoLayoutEffectTraversalFlags;
-            }
-            // Neither this nor what's around it was hidden, see above.
-            offscreenSubtreeIsHidden = true;
-            recursivelyTraverseDisappearLayoutEffects(
-              finishedWork,
-              layoutEffectTraversalFlags,
-            );
+            disappearContent(finishedWork);
 
             if (
               enableProfilerTimer &&
@@ -2103,7 +2145,6 @@ function commitMutationEffectsOnBoundary(
                 componentEffectEndTime,
               );
             }
-            offscreenSubtreeIsHidden = false;
           }
         }
 

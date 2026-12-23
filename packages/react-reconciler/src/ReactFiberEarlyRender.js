@@ -215,7 +215,11 @@ export function getEarlyRenderedProps(current: Fiber): any {
 // begins does not have to look for it.
 let didRenderEarly = false;
 
-function createFailure(thrownValue: mixed): EarlyFailure {
+// The last component that didn't return.
+export const lastFailure: {component: Fiber | null} = {component: null};
+
+function createFailure(work: Fiber, thrownValue: mixed): EarlyFailure {
+  lastFailure.component = work;
   if (thrownValue === SuspenseException) {
     // The fiber waits for the same one.
     getSuspendedThenable();
@@ -237,7 +241,7 @@ export function keepFailure(work: Fiber, thrownValue: mixed): void {
     getSuspendedThenable();
     return;
   }
-  const failure = createFailure(thrownValue);
+  const failure = createFailure(work, thrownValue);
   if (isEarlyRenderedType(work)) {
     work.memoizedProps = work.pendingProps;
     didRenderEarly = true;
@@ -303,7 +307,7 @@ function renderWork(
           renderLanes,
         );
   } catch (thrownValue) {
-    render.failure = createFailure(thrownValue);
+    render.failure = createFailure(work, thrownValue);
     resetHooksAfterThrow();
     resetHooksOnUnwind(work);
   }

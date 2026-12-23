@@ -74,6 +74,7 @@ import {
   Moved,
   Reindexed,
   Removed,
+  Suspended,
   getAddedStaticFlags,
   getFirstUpdate,
   needsHostUpdate,
@@ -118,6 +119,7 @@ import {
   enableProfilerCommitHooks,
   enableProfilerTimer,
 } from 'shared/ReactFeatureFlags';
+import {commitSuspended} from './ReactFiberCommitWork';
 import {commitEarlyRender} from './ReactFiberEarlyRender';
 import {discardBehindFallback} from './ReactFiberPausedRender';
 import {
@@ -403,6 +405,9 @@ export function commitDirectUpdates(
         break;
       case Moved:
         commitMoved(fiber);
+        break;
+      case Suspended:
+        commitSuspended(fiber, props, update);
         break;
       default:
         // Its next props are in the fiber then. DevTools compares them with these.

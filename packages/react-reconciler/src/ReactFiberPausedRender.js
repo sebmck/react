@@ -321,6 +321,30 @@ export function takeAdded(parent: Fiber, created: Fiber): Fiber | null | void {
   return added;
 }
 
+// The same if a boundary shows its fallback without a fiber. Called when that commits, because
+// until then it can still need one. The retry goes on with what's in the boundary.
+export function keepAddedBehindFallback(boundary: Fiber): void {
+  const allAdded = keptAdded;
+  if (allAdded === null) {
+    return;
+  }
+  const mounts: MountsByParent = new Map();
+  allAdded.forEach((added, parent) => {
+    let node: Fiber | null = parent;
+    while (node !== null && node !== boundary) {
+      node = node.return;
+    }
+    if (node === boundary) {
+      // What's right in the content goes by the boundary.
+      mounts.set(
+        parent === boundary.child ? boundary : parent,
+        Array.from(added.values()),
+      );
+    }
+  });
+  keptBehindFallback.set(boundary, {isDeferred: false, mounts});
+}
+
 // Whether the children of a node can continue without the node beginning again.
 // pushResumedWork has to push the same as beginWork did.
 function canContinueInside(fiber: Fiber): boolean {

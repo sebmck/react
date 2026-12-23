@@ -2389,6 +2389,7 @@ function deferHiddenUpdate(
     lanes,
     node.lanes | node.childLanes | getConcurrentlyUpdatedLanesForRoot(root),
     NoLane,
+    NoLanes,
   );
   ensureRootIsScheduled(root);
   return true;
@@ -2428,6 +2429,7 @@ function performUpdateOfComponent(
   workInProgressRootSkippedLanes = workInProgressRootRenderPhaseUpdatedLanes =
     NoLanes;
   workInProgressDeferredLane = NoLane;
+  workInProgressSuspendedRetryLanes = NoLanes;
   isRenderingConcurrently = isTransition;
   isEagerAttempt = false;
   if (isTransition) {
@@ -2535,6 +2537,7 @@ function performUpdateOfComponent(
       current.childLanes |
       getConcurrentlyUpdatedLanesForRoot(root),
     deferredLane,
+    workInProgressSuspendedRetryLanes,
   );
   cleanUpIndicatorIfDone(root);
   if (hasAllWork && (current.lanes | current.childLanes) !== NoLanes) {

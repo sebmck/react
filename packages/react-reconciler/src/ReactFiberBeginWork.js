@@ -2011,7 +2011,7 @@ function validateFunctionComponentInDev(workInProgress: Fiber, Component: any) {
   }
 }
 
-const SUSPENDED_MARKER: SuspenseState = {
+export const SUSPENDED_MARKER: SuspenseState = {
   dehydrated: null,
   treeContext: null,
   retryLane: NoLane,
@@ -2019,7 +2019,9 @@ const SUSPENDED_MARKER: SuspenseState = {
   laneStorage: null,
 };
 
-function mountSuspenseOffscreenState(renderLanes: Lanes): OffscreenState {
+export function mountSuspenseOffscreenState(
+  renderLanes: Lanes,
+): OffscreenState {
   return {
     baseLanes: renderLanes,
     deferredLanes: getDeferredLanes(null, renderLanes),

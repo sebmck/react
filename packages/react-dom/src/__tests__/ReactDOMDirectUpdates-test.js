@@ -4740,6 +4740,343 @@ describe('ReactDOMDirectUpdates', () => {
 
   // Something that needs a fiber in each update comes after the rows. If React only finds that
   // out there, it compares them a second time.
+  describe('shows a fallback', () => {
+    let log;
+    let setPage;
+
+    beforeEach(() => {
+      log = [];
+    });
+
+    function Effects({name, children}) {
+      React.useLayoutEffect(() => {
+        log.push('layout ' + name);
+        return () => log.push('clean up layout ' + name);
+      }, [name]);
+      React.useEffect(() => {
+        log.push('effect ' + name);
+        return () => log.push('clean up effect ' + name);
+      }, [name]);
+      const ref = React.useCallback(
+        node => {
+          log.push((node === null ? 'detach ' : 'attach ') + name);
+        },
+        [name],
+      );
+      return <i ref={ref}>{children || name}</i>;
+    }
+
+    function Data({promise}) {
+      return <b>{React.use(promise)}</b>;
+    }
+
+    function createPromise() {
+      let resolve;
+      const promise = new Promise(_resolve => {
+        resolve = _resolve;
+      });
+      return {promise, resolve};
+    }
+
+    it('without a fiber for what is around it', async () => {
+      const {promise, resolve} = createPromise();
+      function App() {
+        const [page, _setPage] = React.useState(null);
+        setPage = _setPage;
+        return (
+          <main>
+            <React.Suspense fallback={<Effects name="fallback" />}>
+              {page === null ? (
+                <Effects key="old" name="old" />
+              ) : (
+                <section key="new">
+                  <Effects name="new" />
+                  <Data promise={page} />
+                </section>
+              )}
+            </React.Suspense>
+          </main>
+        );
+      }
+      await render(<App />);
+      const main = container.firstChild;
+      expect(log).toEqual(['attach old', 'layout old', 'effect old']);
+      log = [];
+
+      const didNeedFiber = await needsFiber(main, () =>
+        ReactDOM.flushSync(() => setPage(promise)),
+      );
+      expect(main.innerHTML).toBe(
+        '<i style="display: none;">old</i><i>fallback</i>',
+      );
+      // The effect of the old content stays, because it's only hidden.
+      expect(log).toEqual([
+        'clean up layout old',
+        'detach old',
+        'attach fallback',
+        'layout fallback',
+        'effect fallback',
+      ]);
+      expect(didNeedFiber).toBe(false);
+      log = [];
+
+      await act(() => resolve('data'));
+      expect(main.innerHTML).toBe('<section><i>new</i><b>data</b></section>');
+      expect(log).toEqual([
+        'clean up layout fallback',
+        'detach fallback',
+        'attach new',
+        'layout new',
+        'clean up effect fallback',
+        'clean up effect old',
+        'effect new',
+      ]);
+    });
+
+    it('only for the boundary right around what waits', async () => {
+      const {promise, resolve} = createPromise();
+      function App() {
+        const [page, _setPage] = React.useState(null);
+        setPage = _setPage;
+        return (
+          <main>
+            <React.Suspense fallback="outer">
+              <section key={page === null ? 'old' : 'new'}>
+                <React.Suspense fallback="inner">
+                  {page !== null && <Data promise={page} />}
+                </React.Suspense>
+              </section>
+            </React.Suspense>
+          </main>
+        );
+      }
+      await render(<App />);
+
+      ReactDOM.flushSync(() => setPage(promise));
+      expect(container.innerHTML).toBe('<main><section>inner</section></main>');
+      await act(() => resolve('data'));
+      expect(container.innerHTML).toBe(
+        '<main><section><b>data</b></section></main>',
+      );
+    });
+
+    it('for two boundaries, and each goes on with its own content', async () => {
+      const first = createPromise();
+      const second = createPromise();
+      function Name({name}) {
+        log.push('render ' + name);
+        return name;
+      }
+      function App() {
+        const [isNew, _setPage] = React.useState(false);
+        setPage = _setPage;
+        const boundary = (name, promise) => (
+          <React.Suspense fallback={'loading ' + name}>
+            {isNew && (
+              <p>
+                <Name name={name} />
+                <Data promise={promise} />
+              </p>
+            )}
+          </React.Suspense>
+        );
+        return (
+          <main>
+            {boundary('first', first.promise)}
+            {boundary('second', second.promise)}
+          </main>
+        );
+      }
+      await render(<App />);
+
+      const didNeedFiber = await needsFiber(container.firstChild, () =>
+        ReactDOM.flushSync(() => setPage(true)),
+      );
+      expect(container.innerHTML).toBe(
+        '<main>loading firstloading second</main>',
+      );
+      expect(didNeedFiber).toBe(false);
+
+      await act(() => second.resolve('2'));
+      expect(container.innerHTML).toBe(
+        '<main>loading first<p>second<b>2</b></p></main>',
+      );
+      await act(() => first.resolve('1'));
+      expect(container.innerHTML).toBe(
+        '<main><p>first<b>1</b></p><p>second<b>2</b></p></main>',
+      );
+      // What's next to the data doesn't render again.
+      expect(log).toEqual(['render first', 'render second']);
+    });
+
+    it('of a boundary that moved before', async () => {
+      function New({name}) {
+        log.push('render ' + name);
+        return <i>{name}</i>;
+      }
+      function App() {
+        const [state, _setPage] = React.useState({
+          order: ['a', 'b', 'c'],
+          isWrapped: false,
+          page: null,
+        });
+        setPage = _setPage;
+        const {order, isWrapped, page} = state;
+        const rows = order.map(name => (
+          <React.Suspense key={name} fallback={'loading ' + name}>
+            {name === 'c' && page !== null ? (
+              <p key={page.name}>
+                <New name={page.name} />
+                <Data promise={page.promise} />
+              </p>
+            ) : (
+              <p key="old">{name}</p>
+            )}
+          </React.Suspense>
+        ));
+        return <main>{isWrapped ? <>{rows}</> : rows}</main>;
+      }
+      await render(<App />);
+      const main = container.firstChild;
+
+      const moves = [
+        {order: ['c', 'a', 'b'], isWrapped: false},
+        {order: ['a', 'c', 'b'], isWrapped: true},
+        {order: ['b', 'a', 'c'], isWrapped: false},
+      ];
+      for (let i = 0; i < moves.length; i++) {
+        const move = moves[i];
+        const expectRow = html =>
+          expect(main.innerHTML.replace(/ style=""/g, '')).toBe(
+            move.order
+              .map(name => (name === 'c' ? html : `<p>${name}</p>`))
+              .join(''),
+          );
+        await act(() => setPage({...move, page: null}));
+        // The next update after one that moves something still uses fibers.
+        await act(() => setPage({...move, page: null}));
+        expectRow('<p>c</p>');
+
+        const {promise, resolve} = createPromise();
+        const page = {name: 'new ' + i, promise};
+        log = [];
+        const didNeedFiber = await needsFiber(main, () =>
+          ReactDOM.flushSync(() => setPage({...move, page})),
+        );
+        expect(didNeedFiber).toBe(false);
+        expectRow('<p style="display: none;">c</p>loading c');
+        await act(() => resolve('data'));
+        expectRow(`<p><i>new ${i}</i><b>data</b></p>`);
+        // What was rendered before the fallback is used again.
+        expect(log).toEqual(['render new ' + i]);
+      }
+    });
+
+    it('or starts over, and does not render the content twice', async () => {
+      const {promise, resolve} = createPromise();
+      function Name({name}) {
+        log.push('render ' + name);
+        return name;
+      }
+      class Boundary extends React.Component {
+        state = {error: null};
+        static getDerivedStateFromError(error) {
+          return {error};
+        }
+        render() {
+          return this.state.error === null
+            ? this.props.children
+            : this.state.error.message;
+        }
+      }
+      function Throws({isNew}) {
+        if (isNew) {
+          throw new Error('failed');
+        }
+        return 'fine';
+      }
+      function App() {
+        const [isNew, _setPage] = React.useState(false);
+        setPage = _setPage;
+        return (
+          <main>
+            <React.Suspense fallback="loading">
+              <p>
+                {isNew && <Name name="content" />}
+                {isNew && <Data promise={promise} />}
+              </p>
+            </React.Suspense>
+            <Boundary>
+              <Throws isNew={isNew} />
+            </Boundary>
+          </main>
+        );
+      }
+      await render(<App />);
+      ReactDOM.flushSync(() => setPage(true));
+      expect(container.innerHTML).toBe(
+        '<main><p style="display: none;"></p>loadingfailed</main>',
+      );
+      await act(() => resolve('data'));
+      expect(container.innerHTML).toBe(
+        '<main><p style="">content<b>data</b></p>failed</main>',
+      );
+      expect(log).toEqual(['render content']);
+    });
+
+    it('until the deferred value of what waits is there', async () => {
+      // Only its first value waits.
+      const never = new Promise(() => {});
+      function Preview() {
+        const text = React.useDeferredValue('full', 'preview');
+        return <b>{text === 'preview' ? React.use(never) : text}</b>;
+      }
+      function App() {
+        const [isNew, _setPage] = React.useState(false);
+        setPage = _setPage;
+        return (
+          <main>
+            <React.Suspense fallback="loading">
+              {isNew && <Preview />}
+            </React.Suspense>
+          </main>
+        );
+      }
+      await render(<App />);
+      await act(() => {
+        ReactDOM.flushSync(() => setPage(true));
+        expect(container.innerHTML).toBe('<main>loading</main>');
+      });
+      expect(container.innerHTML).toBe('<main><b>full</b></main>');
+    });
+
+    it('of the boundary around it if the fallback waits as well', async () => {
+      const {promise, resolve} = createPromise();
+      function App() {
+        const [page, _setPage] = React.useState(null);
+        setPage = _setPage;
+        return (
+          <main>
+            <React.Suspense fallback="outer">
+              <p>next to it</p>
+              <React.Suspense fallback={<Data promise={promise} />}>
+                {page === null ? 'old' : <Data promise={page} />}
+              </React.Suspense>
+            </React.Suspense>
+          </main>
+        );
+      }
+      await render(<App />);
+
+      ReactDOM.flushSync(() => setPage(promise));
+      expect(container.textContent).toBe('next to itouter');
+      expect(container.querySelector('p').style.display).toBe('none');
+      await act(() => resolve('data'));
+      expect(container.textContent).toBe('next to itdata');
+      expect(container.querySelector('p').style.display).toBe('');
+    });
+  });
+
   it('compares what is next to a boundary only once if that waits', async () => {
     const never = new Promise(() => {});
     const Waits = () => React.use(never);

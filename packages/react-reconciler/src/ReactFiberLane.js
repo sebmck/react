@@ -1421,6 +1421,7 @@ export function markOnlyLanesFinished(
   lanes: Lanes,
   remainingLanes: Lanes,
   spawnedLane: Lane,
+  suspendedRetryLanes: Lanes,
 ): void {
   if (
     remainingLanes !== NoLanes ||
@@ -1434,7 +1435,7 @@ export function markOnlyLanesFinished(
       remainingLanes,
       spawnedLane,
       NoLanes,
-      NoLanes,
+      suspendedRetryLanes,
     );
     return;
   }
