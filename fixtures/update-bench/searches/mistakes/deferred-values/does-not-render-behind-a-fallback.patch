@@ -1,0 +1,24 @@
+diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+index 72cbacbf2c..5c8a0f1e93 100644
+--- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
++++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+@@ -3824,6 +3824,19 @@ function throwAndUnwindWorkLoop(
+       // This is not a prerender. Skip the siblings during this render. A
+       // separate prerender will be scheduled for later.
+       skipSiblings = true;
++      let last: Fiber | null = unitOfWork;
++      while (
++        last !== null &&
++        last.sibling === null &&
++        last.tag !== SuspenseListComponent &&
++        last !== getSuspenseHandler()
++      ) {
++        last = last.return;
++      }
++      if (last !== null && last === getSuspenseHandler()) {
++        unwindUnitOfWork(unitOfWork, skipSiblings);
++        return;
++      }
+       workInProgressRootDidSkipSuspendedSiblings = true;
+ 
+       // Because we're skipping the siblings, schedule an immediate retry of

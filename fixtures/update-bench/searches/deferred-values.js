@@ -4,6 +4,7 @@
 // or wait. React shows the previous or initial value first, and renders the real one after
 // that. If it forgets that second render, the page keeps the wrong value, and nothing else
 // looks wrong. So this knows what has to be there once all data has arrived: only real values.
+// The data of the other values may never arrive.
 //
 // Two components also defer the same value, and one of them another one too. React may render
 // deferred values one after the other, but these two have to change in the same commit. In about
@@ -24,6 +25,7 @@ module.exports = {
     const SharedContext = React.createContext(0);
     const OtherContext = React.createContext(0);
     let nextId = 0;
+    let hasList = false;
     let nodesLeft = 3 + random(8);
     const setters = new Map();
     // What each component has to show in the end, and what's shown or hidden.
@@ -51,6 +53,9 @@ module.exports = {
       }
       const kind = KINDS[random(KINDS.length)];
       isOn.set(id, random(3) > 0);
+      if (kind === 'list') {
+        hasList = true;
+      }
       return {
         kind: kind === 'list' && !SuspenseList ? 'boundary' : kind,
         id,
@@ -226,21 +231,33 @@ module.exports = {
       page.step(description);
     }
 
-    // What's shown last can need more data.
-    for (let i = 0; i < 8; i++) {
-      page.resolve();
-      await page.settle();
-    }
-    page.step('everything has arrived');
+    // In every other app, only the data of real values arrives. What an old or initial value
+    // needs never does, and the page has to become right without it.
+    // Not in a list. Those can keep a fallback then, with React today too.
+    const onlyRealData = !hasList && random(2) === 0;
+    const letDataArrive = async () => {
+      // What's shown last can need more data.
+      for (let i = 0; i < 8; i++) {
+        if (onlyRealData) {
+          values.forEach((value, id) => page.resolveName(`${id}: ${value}`));
+          switches.forEach(id => page.resolveName(`data of ${id}`));
+          page.resolveName(`shared ${shared}`);
+        } else {
+          page.resolve();
+        }
+        await page.settle();
+      }
+    };
+    await letDataArrive();
+    page.step(
+      onlyRealData ? 'the real data has arrived' : 'everything has arrived'
+    );
     // Something that waited has a state from when it mounted.
     page.update('default', () => {
       setters.forEach((setOwnValue, id) => setOwnValue(values.get(id)));
       update();
     });
-    for (let i = 0; i < 8; i++) {
-      page.resolve();
-      await page.settle();
-    }
+    await letDataArrive();
     page.step('the last update');
     container.querySelectorAll('b').forEach(element => {
       const id = Number(element.dataset.id);
