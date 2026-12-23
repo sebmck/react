@@ -7,6 +7,7 @@
  * @flow
  */
 
+import type {CapturedValue} from 'react-reconciler/src/ReactCapturedValue';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 
 import {createCapturedValueAtFiber} from 'react-reconciler/src/ReactCapturedValue';
@@ -15,7 +16,10 @@ import {
   isHostContainer,
   isHostParent,
 } from 'react-reconciler/src/ReactFiberCommitHostEffects';
-import {setRepairPage} from 'react-reconciler/src/ReactFiberMutationTracking';
+import {
+  setCheckMovedText,
+  setRepairPage,
+} from 'react-reconciler/src/ReactFiberMutationTracking';
 import {
   getCurrentFiber,
   getCurrentFirstChild,
@@ -63,6 +67,7 @@ export function markChangedOutside(
   const fiber = getHostParent(instance && instance.return);
   if (fiber !== null && (parent === null || node.parentNode !== parent)) {
     changedParents.set(fiber, error || changedParents.get(fiber));
+    setRepairPage(repairChangedParents);
   } else if (error) {
     // It's something else.
     throw error;
@@ -226,10 +231,9 @@ function repairParent(key: Fiber, hasFailed: boolean): boolean {
   return fonts.length > 0;
 }
 
-setRepairPage(previousErrors => {
-  if (changedParents.size === 0) {
-    return previousErrors;
-  }
+function repairChangedParents(
+  previousErrors: null | Array<CapturedValue<mixed>>,
+): null | Array<CapturedValue<mixed>> {
   let errors = previousErrors;
   // If something moves, it must not lose the focus.
   const wasEnabled = isEnabled();
@@ -252,8 +256,11 @@ setRepairPage(previousErrors => {
     }
   });
   changedParents.clear();
+  setRepairPage(null);
   startCheckingTexts(null);
   restoreSelection(selection, null);
   setEnabled(wasEnabled);
   return errors;
-}, checkText);
+}
+
+setCheckMovedText(checkText);
