@@ -1,6 +1,7 @@
 'use strict';
 
 /* eslint-disable no-for-of-loops/no-for-of-loops */
+// In tests, Babel only supports arrays in these loops.
 
 // Puts functions that every small update goes through into the ones that call them. A
 // browser compiles and optimizes each function on its own, and an update of one component
@@ -340,7 +341,7 @@ class FunctionJoiner {
         }
       },
     });
-    for (const used of outside) {
+    for (const used of Array.from(outside)) {
       const binding = call.scope.getBinding(used);
       if (binding !== undefined && !binding.scope.path.isProgram()) {
         binding.scope.rename(used, this.createName(used));
@@ -357,7 +358,7 @@ class FunctionJoiner {
         scopes.add(scope);
       },
     });
-    for (const scope of scopes) {
+    for (const scope of Array.from(scopes)) {
       for (const variable of Object.keys(scope.bindings)) {
         scope.rename(variable, this.createName(variable));
       }
@@ -571,8 +572,8 @@ function sortByCalls(calls) {
       sorted.add(name);
     }
   };
-  [...calls.keys()].forEach(visit);
-  return sorted;
+  Array.from(calls.keys()).forEach(visit);
+  return Array.from(sorted);
 }
 
 function isRecursive(name, calls) {
@@ -588,7 +589,11 @@ function isRecursive(name, calls) {
   return seen.has(name);
 }
 
-function joinFunctionsIn(code, {everyUpdate, someUpdates}) {
+function joinFunctionsIn(
+  code,
+  {everyUpdate, someUpdates},
+  maxAddedCharacters = MAX_ADDED_CHARACTERS
+) {
   const joiner = new FunctionJoiner(code);
   const {functions, references} = joiner;
   const calls = new Map();
@@ -634,7 +639,7 @@ function joinFunctionsIn(code, {everyUpdate, someUpdates}) {
   let total = 0;
   for (const {inUpdates, added} of candidates) {
     total += added;
-    if (total > MAX_ADDED_CHARACTERS) {
+    if (total > maxAddedCharacters) {
       break;
     }
     // All calls or none, because browsers still have to compile it for a single one. Copies
@@ -644,13 +649,13 @@ function joinFunctionsIn(code, {everyUpdate, someUpdates}) {
     }
   }
 
-  for (const [name, path] of functions) {
+  for (const [name, path] of Array.from(functions)) {
     const [reference, ...others] = references.get(name);
     if (
       reference !== undefined &&
       others.length === 0 &&
-      !functionsInUpdates.has(name) &&
-      functionsInUpdates.has(getCaller(reference)) &&
+      !functionsInUpdates.includes(name) &&
+      functionsInUpdates.includes(getCaller(reference)) &&
       !hasNoInlineComment(path.node) &&
       getMinifiedLength(path) > MAX_RARE_CHARACTERS
     ) {
