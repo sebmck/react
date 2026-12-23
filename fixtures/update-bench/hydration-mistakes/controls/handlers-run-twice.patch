@@ -1,101 +1,13 @@
-diff --git a/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js b/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
-index 73df5c7759..5f17ee358e 100644
---- a/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
-+++ b/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
-@@ -52,7 +52,7 @@ import {
-   attemptSynchronousHydration,
- } from 'react-reconciler/src/ReactFiberReconciler';
- 
--import {replayChangeEvents, setHydratingEvent} from './ReactDOMMissedChanges';
-+import {replayChangeEvents} from './ReactDOMMissedChanges';
- import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
- 
- // TODO: Upgrade this definition once we're on a newer version of Flow that
-@@ -466,12 +466,7 @@ function dispatchBlockedEvent(
-     while (blockedOn !== null) {
-       const fiber = getInstanceFromNode(blockedOn);
-       if (fiber !== null) {
--        const previousEvent = setHydratingEvent(nativeEvent);
--        try {
--          attemptSynchronousHydration(fiber);
--        } finally {
--          setHydratingEvent(previousEvent);
--        }
-+        attemptSynchronousHydration(fiber);
-       }
-       const nextBlockedOn = findInstanceBlockingTarget(nativeEventTarget);
-       if (nextBlockedOn === null) {
 diff --git a/packages/react-dom-bindings/src/events/ReactDOMMissedChanges.js b/packages/react-dom-bindings/src/events/ReactDOMMissedChanges.js
-index eaa6abc08b..7e0aa04eaf 100644
+index b3613e4a28..cd3e7d90c3 100644
 --- a/packages/react-dom-bindings/src/events/ReactDOMMissedChanges.js
 +++ b/packages/react-dom-bindings/src/events/ReactDOMMissedChanges.js
-@@ -8,11 +8,7 @@
-  */
- 
- import {getFiberCurrentPropsFromNode} from '../client/ReactDOMComponentTree';
--import {
--  isCheckable,
--  isSameField,
--  wasChanged,
--} from '../client/inputValueTracking';
-+import {isSameField, wasChanged} from '../client/inputValueTracking';
- import {enqueueStateRestore} from './ReactDOMControlledComponent';
- import {batchedUpdates} from './ReactDOMUpdateBatching';
- import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
-@@ -40,42 +36,9 @@ export function restoreUnwrittenFields(): void {
-   }
- }
- 
--// The event that something hydrates for right now. React handles it right after that.
--let hydratingEvent: any = null;
--
--// Returns the previous one, because an event can cause another one.
--export function setHydratingEvent(event: any): any {
--  const previousEvent = hydratingEvent;
--  hydratingEvent = event;
--  return previousEvent;
--}
--
--// Whether the field is hydrating for the event that changes it. Then this isn't a change
--// from before that.
--function isChangingNow(field: any): boolean {
+@@ -54,7 +54,7 @@ export function setHydratingEvent(event: any): any {
+ // Whether the field is hydrating for the event that changes it. Then this isn't a change
+ // from before that.
+ function isChangingNow(field: any): boolean {
 -  if (hydratingEvent === null || !isSameField(hydratingEvent.target, field)) {
--    return false;
--  }
--  switch (hydratingEvent.type) {
--    case 'click':
--      return isCheckable(field);
--    case 'input':
--      return !isCheckable(field);
--    case 'change':
--      // For text, this only says that the field loses focus, long after the change.
--      return field.nodeName === 'SELECT' || field.type === 'file';
--    default:
--      return false;
--  }
--}
--
- export function queueChangeEvent(field: any): void {
--  if (
--    enableHydrationChangeEvent &&
--    // For radio buttons, the change event only fires on the selected one.
--    (field.type !== 'radio' || field.checked) &&
--    !isChangingNow(field)
--  ) {
-+  // For radio buttons, the change event only fires on the selected one.
-+  if (enableHydrationChangeEvent && (field.type !== 'radio' || field.checked)) {
-     missedChanges.add(field);
++  if (hydratingEvent !== undefined) {
+     return false;
    }
- }
-@@ -83,9 +46,8 @@ export function queueChangeEvent(field: any): void {
- // Whether the app still has to hear about a change of this field.
- export function hasMissedChange(node: any): boolean {
-   return (
--    isChangingNow(node) ||
--    (missedChanges.size > 0 &&
--      Array.from(missedChanges).some(field => isSameField(field, node)))
-+    missedChanges.size > 0 &&
-+    Array.from(missedChanges).some(field => isSameField(field, node))
-   );
- }
- 
+   switch (hydratingEvent.type) {
