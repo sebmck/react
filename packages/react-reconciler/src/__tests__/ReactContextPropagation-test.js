@@ -1734,4 +1734,81 @@ describe('ReactLazyContextPropagation', () => {
       expect(root).toMatchRenderedOutput('first data new');
     },
   );
+
+  it('keeps hook reads and all the contexts returned as children', async () => {
+    const root = ReactNoop.createRoot();
+    const A = React.createContext('a');
+    const B = React.createContext('b');
+    const C = React.createContext('c');
+    const D = React.createContext('d');
+
+    function Read() {
+      return [useContext(A), B, C, B, D];
+    }
+
+    const children = <Read />;
+    async function render(a, b, c, d) {
+      await act(() => {
+        root.render(
+          <A value={a}>
+            <B value={b}>
+              <C value={c}>
+                <D value={d}>{children}</D>
+              </C>
+            </B>
+          </A>,
+        );
+      });
+      expect(root).toMatchRenderedOutput(a + b + c + b + d);
+    }
+
+    await render('a', 'b', 'c', 'd');
+    await render('a', 'b', 'C', 'd');
+    await render('A', 'b', 'C', 'd');
+    await render('A', 'b', 'C', 'D');
+    await render('A', 'B', 'C', 'D');
+  });
+
+  it('rechecks other dependencies after an interrupted provider change', async () => {
+    const root = ReactNoop.createRoot();
+    const A = React.createContext('a');
+    const B = React.createContext('b');
+    let resolve;
+    const promise = new Promise(r => {
+      resolve = r;
+    });
+    let suspended = false;
+
+    function Read() {
+      const a = useContext(A);
+      const b = useContext(B);
+      if (b === 'pending') {
+        suspended = true;
+        use(promise);
+      }
+      return a + b;
+    }
+    const child = <Read />;
+    function render(a, b) {
+      root.render(
+        <Suspense fallback="Loading">
+          <A value={a}>
+            <B value={b}>{child}</B>
+          </A>
+        </Suspense>,
+      );
+    }
+
+    await act(() => render('a', 'b'));
+    expect(root).toMatchRenderedOutput('ab');
+    await act(() => React.startTransition(() => render('a', 'pending')));
+    expect(suspended).toBe(true);
+    expect(root).toMatchRenderedOutput('ab');
+
+    // B returns to its committed value while A changes.
+    await act(() => render('A', 'b'));
+    expect(root).toMatchRenderedOutput('Ab');
+    await act(() => resolve());
+    expect(root).toMatchRenderedOutput('Ab');
+  });
 });

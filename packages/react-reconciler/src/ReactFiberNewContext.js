@@ -66,7 +66,13 @@ if (__DEV__) {
 }
 
 let currentlyRenderingFiber: Fiber | null = null;
+let lastReconciledDependencies: Dependencies | null = null;
 let lastContextDependency: ContextDependency<mixed> | null = null;
+
+// A direct update, a bailout and the hooks check can all visit the same
+// list. Remember where we found a change so we can check that item first.
+let changedList: Dependencies | null = null;
+let changedItem: ContextDependency<mixed> | null = null;
 
 let isDisallowedContextReadInDEV: boolean = false;
 
@@ -75,6 +81,9 @@ export function resetContextDependencies(): void {
   // cannot be called outside the render phase.
   currentlyRenderingFiber = null;
   lastContextDependency = null;
+  lastReconciledDependencies = null;
+  changedList = null;
+  changedItem = null;
   if (__DEV__) {
     isDisallowedContextReadInDEV = false;
   }
@@ -589,10 +598,24 @@ export function checkIfContextChanged(
   // relatively uncommon path, except at the root of a changed subtree.
   // Alternatively, we could move these comparisons into `readContext`, but
   // that's a much hotter path, so I think this is an appropriate trade off.
+  if (currentDependencies === changedList) {
+    // A provider may have changed again, so always read its current value.
+    const item = changedItem;
+    if (
+      item !== null &&
+      !is(readCurrentValue(item.context), item.memoizedValue)
+    ) {
+      return true;
+    }
+  }
   let dependency = currentDependencies.firstContext;
   while (dependency !== null) {
     const oldValue = dependency.memoizedValue;
     if (!is(readCurrentValue(dependency.context), oldValue)) {
+      if (dependency !== currentDependencies.firstContext) {
+        changedList = currentDependencies;
+        changedItem = dependency;
+      }
       return true;
     }
     dependency = dependency.next;
@@ -606,6 +629,7 @@ export function prepareToReadContext(
 ): void {
   currentlyRenderingFiber = workInProgress;
   lastContextDependency = null;
+  lastReconciledDependencies = null;
   workInProgress.dependencies = null;
 }
 
@@ -613,6 +637,7 @@ export function prepareToReadContext(
 // remember it as well.
 export function prepareHooksToReadContext(workInProgress: Fiber): void {
   currentlyRenderingFiber = null;
+  lastReconciledDependencies = null;
   lastContextDependency = null;
   workInProgress.dependencies = null;
 }
@@ -672,9 +697,16 @@ export function readContextsFor(consumer: Fiber): void {
     // Nothing has read a context for it in this render. These are the previous ones.
     consumer.dependencies = null;
   }
-  // If the consumer is a component, then it can have read contexts already. Don't
-  // rely on what is rendering, because other components may have rendered since.
-  continueToReadContext(consumer);
+  // Contexts used as siblings are normally read back to back. If another
+  // component rendered in between, find the end of this list again.
+  const dependencies = consumer.dependencies;
+  if (
+    consumer !== currentlyRenderingFiber ||
+    dependencies === null ||
+    dependencies !== lastReconciledDependencies
+  ) {
+    continueToReadContext(consumer);
+  }
 }
 
 // Reads a context that is used as a child.
@@ -683,7 +715,9 @@ export function readContextDuringReconciliation<T>(
   context: ReactContext<T>,
 ): T {
   readContextsFor(consumer);
-  return readContextForConsumer(consumer, context);
+  const value = readContextForConsumer(consumer, context);
+  lastReconciledDependencies = consumer.dependencies;
+  return value;
 }
 
 function readContextForConsumer<T>(
