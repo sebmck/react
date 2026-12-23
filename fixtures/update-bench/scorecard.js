@@ -94,7 +94,15 @@ async function run(args, {env = {}, cores = 1, cwd = __dirname, log}) {
             // Nothing else from the shell, because ONLY, SEED or COUNT would leave out a part.
             env: {
               ...Object.fromEntries(
-                ['PATH', 'HOME', 'NODE_PATH', 'URGENT', 'RUN_FOLDER', 'TMPDIR']
+                [
+                  'PATH',
+                  'HOME',
+                  'NODE_PATH',
+                  'URGENT',
+                  'RUN_FOLDER',
+                  'TMPDIR',
+                  'PLAYWRIGHT_BROWSERS_PATH',
+                ]
                   .filter(name => process.env[name] !== undefined)
                   .map(name => [name, process.env[name]])
               ),
@@ -330,7 +338,7 @@ function readJob(check, job, output, code, browser) {
     failures.push(`${path.basename(job.script)} exited with ${code}`);
   }
   const whyUnfinished = [];
-  if (!isComplete) {
+  if (!isComplete || (code !== 0 && code !== 1)) {
     whyUnfinished.push(
       ...(output.match(
         /^(?:run\.py: stopped after.*|\w+ isn't installed\.)$|\d+ skipped because .*?(?=,|$)/gm
@@ -341,7 +349,9 @@ function readJob(check, job, output, code, browser) {
         `${path.basename(job.script)} ` +
           (result === null
             ? `printed no result, and exited with ${code}`
-            : `ran ${result.cases} of ${job.expected ?? `at least ${job.atLeast ?? 1}`}`)
+            : isComplete
+              ? `exited with ${code}`
+              : `ran ${result.cases} of ${job.expected ?? `at least ${job.atLeast ?? 1}`}`)
       );
     }
   }

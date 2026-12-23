@@ -114,6 +114,7 @@ const FIFTY = {expected: 50};
     check(`${id}: one was skipped`, get(count - 1), 'unfinished');
     assert(get(count - 1).whyUnfinished.length > 0, `${id} doesn't say why`);
     check(`${id}: it was stopped in the end`, get(count, 143), 'failed');
+    assert(get(count, 143).whyUnfinished[0].endsWith('exited with 143'), id);
     check(`${id}: it printed nothing`, getResult(id, '', 0, job), 'unfinished');
   }
 }
