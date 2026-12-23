@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+index cb65354f7b..dfdf12dbbe 100644
+--- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
++++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+@@ -1259,7 +1259,7 @@ function staysHidden(boundary: Fiber, prevProps: any, nextProps: any): boolean {
+     nextProps.mode !== 'hidden' ||
+     prevProps.mode !== 'hidden' ||
+     (boundary.lanes | boundary.childLanes) !== NoLanes ||
+-    (didContextChange && mayReadContext(boundary))
++    false
+   ) {
+     return false;
+   }
