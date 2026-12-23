@@ -2926,6 +2926,13 @@ function continueAfterSuspending(
   } else {
     switch (reason) {
       case SuspendedOnImmediate: {
+        // During a prerender we may hit the same pending promise on
+        // every retry. We've already given it a chance to resolve in
+        // a microtask and subscribed to it for these lanes. Keep
+        // warming the siblings behind the fallback in this task.
+        if (isRetryingPendingPromise(root, thrownValue as any, lanes)) {
+          break;
+        }
         // If this fiber just suspended, it's possible the data is already
         // cached. Yield to the main thread to give it a chance to ping. If
         // it does, we can retry immediately without unwinding the stack.
@@ -5085,6 +5092,34 @@ export function captureCommitPhaseError(
       error,
     );
   }
+}
+
+function isRetryingPendingPromise(
+  root: FiberRoot,
+  wakeable: Wakeable,
+  lanes: Lanes,
+): boolean {
+  if (
+    !workInProgressRootIsPrerendering ||
+    !includesOnlyRetries(lanes) ||
+    getIsHydrating()
+  ) {
+    return false;
+  }
+  // Only while the shell is already showing a fallback.
+  const shell = getShellBoundary();
+  if (shell === null || shell.tag !== SuspenseComponent) {
+    return false;
+  }
+  const current = shell.alternate;
+  const state: SuspenseState | null =
+    current === null ? null : current.memoizedState;
+  const pingCache = root.pingCache;
+  if (state === null || state.dehydrated !== null || pingCache === null) {
+    return false;
+  }
+  const threadIDs = pingCache.get(wakeable);
+  return threadIDs !== undefined && threadIDs.has(lanes);
 }
 
 export function attachPingListener(
