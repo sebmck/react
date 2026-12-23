@@ -86,6 +86,8 @@ One small thing changes, again and again, after a warm-up. [The benchmark](fixtu
 
 What someone waits for in an app with pages, forms, a table, a feed and a dialog, on a slow processor. Most of that is the browser’s own work, so nearly everything looks the same.
 
+**With Vite 8, opening a page and the first click are slower than this says.** These apps are bundled with esbuild, and React is in the page as text instead of in a file of its own. Neither is what a new Vite app does, and esbuild favors us: the browser reads all of React today’s file twice with it, and only once with Vite 8’s bundler. With that and React in a file, on a slower server, the first click while a page opens is done after 58 ms instead of 49, and opening a page after 59 instead of 54. The runs are far apart, but all six numbers that we took point the same way. We’re measuring everything again like this, on the same Mac as the rest and with webpack too.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/app-seen-dark.png">
   <img alt="An ordinary app on a slow processor: until people see it" src="branch-graphs/app-seen-light.png">
