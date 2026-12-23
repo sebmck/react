@@ -195,6 +195,9 @@ async function createList(build) {
       'effects',
       'rows',
       'context',
+      'swap',
+      'rotate',
+      'transition',
       'click',
     ];
     const coverage = await getCoverage(browser, updateScript, '', [

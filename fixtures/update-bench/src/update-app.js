@@ -1,9 +1,10 @@
 // Small updates that nearly every app has, for start-functions.js: one component changes an
 // attribute, a text, or what it shows, has effects or a context, or renders another one or
-// a few rows.
+// a few rows, also in another order or in a transition.
 
 import {
   createContext,
+  startTransition,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -82,6 +83,22 @@ function Rows() {
   );
 }
 
+// Two of ten change places, or the last one becomes the first.
+function MovedRows({name, order}) {
+  const ids = useValue(name) % 2 === 0 ? ORDER : order;
+  return (
+    <ul>
+      {ids.map(id => (
+        <li key={id}>{id}</li>
+      ))}
+    </ul>
+  );
+}
+
+const ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+const SWAPPED = [0, 8, 2, 3, 4, 5, 6, 7, 1, 9];
+const ROTATED = [9, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+
 const SomeContext = createContext(0);
 
 function Reader() {
@@ -113,6 +130,8 @@ window.start = {
           <Parent />
           <Button />
           <Rows />
+          <MovedRows name="swap" order={SWAPPED} />
+          <MovedRows name="rotate" order={ROTATED} />
           <Provider />
         </main>
       )
@@ -127,9 +146,16 @@ for (const name of [
   'effects',
   'rows',
   'context',
+  'swap',
+  'rotate',
 ]) {
   window.start[name] = () => flushSync(() => setters[name](it => it + 1));
 }
 window.start.remove = () => flushSync(() => setters.toggle(1));
 window.start.add = () => flushSync(() => setters.toggle(0));
+window.start.transition = () => {
+  startTransition(() => setters.attribute(it => it + 1));
+  // Nothing here takes that long.
+  return new Promise(resolve => setTimeout(resolve, 50));
+};
 window.start.click = () => container.querySelector('button').click();

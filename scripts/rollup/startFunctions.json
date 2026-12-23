@@ -3,8 +3,8 @@
   "mostUpdates": {
     "applyUpdates": [
       "addBaseUpdates",
+      "includesSomeLane",
       "isSubsetOfLanes",
-      "peekRunningActionThenable",
       "removeLanes"
     ],
     "commitDirectUpdate": [
@@ -27,6 +27,9 @@
       "needsHostUpdate"
     ],
     "commitOnlyMutations": [
+      "commitOnlyMutationsOfRoot"
+    ],
+    "commitOnlyMutationsOfRoot": [
       "commitDirectUpdates"
     ],
     "commitUpdate": [
@@ -58,6 +61,9 @@
       "createFiber",
       "markFiberOwner"
     ],
+    "deferHiddenUpdate": [
+      "getLanesWithHiddenUpdates"
+    ],
     "dispatchSetState": [
       "dispatchSetStateInternal",
       "requestUpdateLane"
@@ -87,9 +93,6 @@
     ],
     "ensureScheduleIsScheduled": [
       "scheduleImmediateRootScheduleTask"
-    ],
-    "entangleTransitionsOfQueue": [
-      "isTransitionLane"
     ],
     "finishLanes": [
       "forgetChildrenWithWork",
@@ -127,11 +130,14 @@
     "getEarlyRender": [
       "isEarlyRenderedType"
     ],
+    "getLanesWithHiddenUpdates": [
+      "pickArbitraryLaneIndex"
+    ],
     "getNextHook": [
       "checkIsRendering",
       "createHook"
     ],
-    "getOnlyBlockingLanes": [
+    "getOnlyLanes": [
       "getHighestPriorityLane"
     ],
     "getOnlyUpdatedFiber": [
@@ -166,8 +172,7 @@
       "unsuspendLanes"
     ],
     "markRootUpdated": [
-      "markRootUpdated$1",
-      "pingLanesWhenActionsFinish"
+      "markRootUpdated$1"
     ],
     "markSkippedUpdateLanes": [
       "mergeLanes"
@@ -184,9 +189,10 @@
       "removeLanes"
     ],
     "performOnlyUpdate": [
-      "getOnlyBlockingLanes",
+      "getOnlyLanes",
       "getOnlyUpdatedFiber",
       "includesSomeLane",
+      "includesTransitionLane",
       "isEarlyRenderedType",
       "performUpdateOfComponent",
       "settlePermanentTree"
@@ -195,12 +201,14 @@
       "commitOnlyMutations",
       "compareOnlyComponent",
       "countNestedUpdates",
+      "deferHiddenUpdate",
       "ensureRootIsUnscheduled",
       "finishOnlyUpdate",
       "finishQueueingConcurrentUpdates",
       "flushSyncWorkOnAllRoots",
       "getConcurrentlyUpdatedLanesForRoot",
       "getCurrentUpdatePriority",
+      "includesTransitionLane",
       "markOnlyLanesFinished",
       "popAsyncDispatcher",
       "popDispatcher",
@@ -210,7 +218,9 @@
       "releaseComparedFibers",
       "reportRecoverableErrors",
       "resetAfterCommit",
+      "resetContextDependencies",
       "resetHydrationState",
+      "setCanAnimateCommit",
       "setCurrentUpdatePriority",
       "startOnlyUpdate",
       "takeOnlyUpdates"
@@ -271,7 +281,7 @@
     ],
     "scheduleHookUpdate": [
       "enqueueConcurrentUpdate",
-      "entangleTransitionsOfQueue",
+      "isTransitionLane",
       "scheduleUpdateOnFiber"
     ],
     "scheduleTaskForRootDuringMicrotask": [
@@ -319,8 +329,7 @@
       "needsHostUpdate",
       "pushUpdate",
       "shouldPauseComparing",
-      "shouldSetTextContent",
-      "updateInsideChanged"
+      "shouldSetTextContent"
     ],
     "updateChild": [
       "getNextProps",
@@ -345,10 +354,6 @@
     "updateElement": [
       "compareNode"
     ],
-    "updateInsideChanged": [
-      "hasOwnWork",
-      "updateInside"
-    ],
     "updateNode": [
       "updateElement"
     ],
@@ -368,6 +373,18 @@
       "addDispatchListener",
       "getListener"
     ],
+    "addChild": [
+      "canChangeChildrenDirectly",
+      "create",
+      "getKey",
+      "pushAdded"
+    ],
+    "addLaneToQueue": [
+      "laneToIndex"
+    ],
+    "appendChild": [
+      "rememberFocus"
+    ],
     "batchedUpdates": [
       "finishEventHandler",
       "runEventHandlers"
@@ -385,6 +402,10 @@
     ],
     "checkText": [
       "isPageTranslated"
+    ],
+    "claimNextTransitionUpdateLane": [
+      "getTransitionUpdateLaneAfter",
+      "laneToIndex"
     ],
     "commitAdded": [
       "commitDirectPlacement",
@@ -432,6 +453,8 @@
     ],
     "commitDirectUpdates": [
       "commitAdded",
+      "commitIndexes",
+      "commitMoved",
       "commitRemoved"
     ],
     "commitFragmentInstanceDeletionEffects": [
@@ -465,14 +488,20 @@
     "commitHostUpdate": [
       "updateFiberProps"
     ],
+    "commitIndexes": [
+      "addAfter"
+    ],
     "commitLayoutEffectsOfUpdate": [
       "commitHookLayoutEffects"
+    ],
+    "commitMoved": [
+      "commitHostPlacement"
     ],
     "commitMutationEffectsOnFiber": [
       "commitReconciliationEffects",
       "recursivelyTraverseMutationEffects"
     ],
-    "commitOnlyMutations": [
+    "commitOnlyMutationsOfRoot": [
       "forgetPreviousSiblings",
       "prepareToCommitHoistables",
       "resetInsertionPoints"
@@ -521,7 +550,8 @@
     ],
     "create": [
       "createDirectly",
-      "enterContainer"
+      "enterContainer",
+      "getHostContextInside"
     ],
     "createAddedInstances": [
       "createInstances",
@@ -531,7 +561,6 @@
     ],
     "createDirectly": [
       "createFiberFromElement",
-      "getHostContextInside",
       "getRootHostContainer",
       "isText",
       "mount",
@@ -583,6 +612,9 @@
       "extractEvents",
       "processDispatchQueue"
     ],
+    "entangleTransitionsOfQueue": [
+      "addLaneToQueue"
+    ],
     "enterContainer": [
       "setRootHostContainer"
     ],
@@ -614,6 +646,9 @@
       "getClosestInstanceFromNode",
       "getNearestMountedFiber"
     ],
+    "findPlaces": [
+      "getPlace"
+    ],
     "finishEarlyMount": [
       "isEarlyRenderedType"
     ],
@@ -642,6 +677,9 @@
       "scheduleSkippedTasks",
       "settlePermanentTree"
     ],
+    "flushPendingEffectsDelayed": [
+      "flushPendingEffects"
+    ],
     "forEachParentFragmentInstance": [
       "isFragmentInstanceHostBoundary",
       "isFragmentInstanceParent"
@@ -652,8 +690,16 @@
     "getChildHostContext": [
       "getChildHostContextProd"
     ],
+    "getCurrentEventLane": [
+      "claimNextTransitionUpdateLane",
+      "ensureScheduleIsScheduled"
+    ],
     "getFirstChildInFinishedTree": [
       "hasPartialChildren"
+    ],
+    "getHighestPriorityLanes": [
+      "getHighestPriorityLane",
+      "getOldestTransitionLane"
     ],
     "getHostContext": [
       "requiredContext"
@@ -674,6 +720,9 @@
     "getInsertionPoint": [
       "getHostSibling"
     ],
+    "getLaneOfTask": [
+      "getHighestPriorityLane"
+    ],
     "getListener": [
       "isInteractive"
     ],
@@ -683,6 +732,9 @@
     "getNextLanes": [
       "getHighestPriorityLanes",
       "getNewerTransitionLanes"
+    ],
+    "getOldestTransitionLane": [
+      "pickArbitraryLaneIndex"
     ],
     "getParentFragmentInstances": [
       "forEachParentFragmentInstance"
@@ -716,13 +768,25 @@
       "rememberFocus"
     ],
     "insertOrAppendPlacementNode": [
+      "appendChild",
       "commitNewChildToFragmentInstances",
       "insertBefore",
       "isHostContainer",
       "trackHostMutation"
     ],
+    "isSamePlace": [
+      "getKey",
+      "rendersNothing"
+    ],
+    "joinRunningActions": [
+      "pickArbitraryLane"
+    ],
+    "laneToIndex": [
+      "pickArbitraryLaneIndex"
+    ],
     "lanesToEventPriority": [
       "getHighestPriorityLane",
+      "includesNonIdleWork",
       "isHigherEventPriority"
     ],
     "leaveContainer": [
@@ -731,6 +795,10 @@
     "markStarvedLanesAsExpired": [
       "computeExpirationTime",
       "pickArbitraryLaneIndex"
+    ],
+    "mayHaveToAnimateOrWait": [
+      "startSuspendingCommit",
+      "suspendOnActiveViewTransition"
     ],
     "mount": [
       "mountNode"
@@ -752,13 +820,26 @@
     "onCapturedEvent": [
       "dispatchEventWithPriority"
     ],
+    "performOnlyUpdate": [
+      "mayHaveToAnimateOrWait"
+    ],
     "performUpdateOfComponent": [
       "commitDirectEffectEvents",
       "commitDirectLayoutEffects",
       "detachRemovedTrees",
       "flushPassiveEffects",
       "includesSyncLane",
-      "schedulePassiveEffects"
+      "resetRenderTimer"
+    ],
+    "performWorkOnRootViaSchedulerTask": [
+      "flushPendingEffectsDelayed",
+      "hasPendingCommitEffects",
+      "performOnlyUpdate",
+      "scheduleTaskForRootDuringMicrotask",
+      "shouldSkipTask"
+    ],
+    "pickArbitraryLane": [
+      "getHighestPriorityLane"
     ],
     "popProvider": [
       "didProviderChange",
@@ -771,7 +852,8 @@
       "executeDispatch"
     ],
     "processRootScheduleInMicrotask": [
-      "includesSyncLane"
+      "includesSyncLane",
+      "shouldAttemptEagerTransition"
     ],
     "pushAdded": [
       "addUpdate"
@@ -783,6 +865,9 @@
     ],
     "pushLayoutEffect": [
       "pushEffectOfHook"
+    ],
+    "pushMoved": [
+      "addUpdate"
     ],
     "pushPassiveEffect": [
       "pushEffectOfHook"
@@ -797,9 +882,6 @@
     "readContext": [
       "readContextForConsumer"
     ],
-    "recursivelyTraverseMutationEffects": [
-      "commitDirectUpdates"
-    ],
     "rememberFocus": [
       "getSelectionInformation"
     ],
@@ -807,12 +889,26 @@
       "checkTextInPage",
       "rememberFocus"
     ],
-    "schedulePassiveEffects": [
-      "scheduleCallback"
+    "requestTransitionLane": [
+      "ensureScheduleIsScheduled",
+      "getCurrentActionLane",
+      "getCurrentEventLane",
+      "joinRunningActions",
+      "mayBeInUnknownAction"
+    ],
+    "requestUpdateLane": [
+      "requestTransitionLane"
+    ],
+    "scheduleHookUpdate": [
+      "entangleTransitionsOfQueue"
     ],
     "scheduleTaskForRootDuringMicrotask": [
+      "cancelCallback",
       "checkIfRootIsPrerendering",
-      "includesSyncLane"
+      "getLaneOfTask",
+      "includesSyncLane",
+      "lanesToEventPriority",
+      "scheduleCallback$1"
     ],
     "setInitialProperties": [
       "listenToNonDelegatedEventsOfTag",
@@ -827,6 +923,12 @@
     "setRootHostContainer": [
       "getRootHostContext"
     ],
+    "shouldAttemptEagerTransition": [
+      "getWindowEvent"
+    ],
+    "shouldSkipTask": [
+      "getExecutionContext"
+    ],
     "takeOnlyUpdates": [
       "createAddedInstances",
       "enterContainer",
@@ -838,7 +940,8 @@
     ],
     "updateChangedElement": [
       "comparePlainChildren",
-      "updateChildren"
+      "updateChildren",
+      "updateInsideChanged"
     ],
     "updateChild$1": [
       "commitTextUpdate",
@@ -855,12 +958,13 @@
       "updateChild$1"
     ],
     "updateChildren": [
+      "addChild",
       "addUpdate",
-      "canChangeChildrenDirectly",
+      "canPauseRender",
       "canRemoveDirectly",
-      "create",
-      "getKey",
-      "pushAdded"
+      "findPlaces",
+      "isSamePlace",
+      "updateRestOfChildren"
     ],
     "updateChildrenOfProps": [
       "updateInsideChanged"
@@ -871,11 +975,24 @@
       "includesSomeLane",
       "leaveUnchanged"
     ],
+    "updateInsideChanged": [
+      "hasOwnWork",
+      "updateInside"
+    ],
     "updateProvider": [
       "popProvider",
       "pushProvider",
       "pushUpdate",
       "updateChildrenOfProps"
+    ],
+    "updateRestOfChildren": [
+      "canChangeChildrenDirectly",
+      "getKey",
+      "getPlace",
+      "isReplaced",
+      "pushMoved",
+      "rendersNothing",
+      "updateChild"
     ],
     "useContext": [
       "resolveDispatcher"
@@ -895,16 +1012,22 @@
     "addWaitingUpdate",
     "basicStateReducer",
     "canBeDehydrated",
+    "canPauseRender",
     "canRenderEarly",
     "checkDidRenderIdHook",
     "checkIfWorkInProgressReceivedUpdate",
     "checkIsRendering",
+    "claimNextTransitionUpdateLane",
+    "commitAdded",
     "commitDirectDeletion",
+    "commitDirectPlacement",
     "commitDirectUpdate",
     "commitEarlyRender",
-    "commitHostPlacement",
     "commitHostRemoveChild",
+    "commitIndexes",
+    "commitMoved",
     "commitOnlyMutations",
+    "commitOnlyMutationsOfRoot",
     "commitOnlyPassiveEffects",
     "commitPlacement",
     "commitRemoved",
@@ -914,6 +1037,7 @@
     "createDirectly",
     "createHook",
     "createStateUpdate",
+    "deferHiddenUpdate",
     "detachFiberMutation",
     "disconnectEarlyWork",
     "endLaneStorageEvent",
@@ -927,10 +1051,12 @@
     "extractEvents$4",
     "extractEvents$5",
     "extractEvents$7",
+    "findPlaces",
     "finishEarlyMount",
     "finishEventHandler",
     "finishLanes",
     "finishOnlyUpdate",
+    "flushPendingEffectsDelayed",
     "flushSyncWork$1",
     "forgetAttempt",
     "forgetChildrenWithWork",
@@ -941,11 +1067,13 @@
     "getConcurrentlyUpdatedLanesForRoot",
     "getCurrentFiber",
     "getCurrentUpdatePriority",
-    "getHighestPriorityLane",
+    "getExecutionContext",
     "getHostSibling",
     "getInsertionPoint",
+    "getLaneOfTask",
     "getNewerTransitionLanes",
-    "getOnlyBlockingLanes",
+    "getOldestTransitionLane",
+    "getOnlyLanes",
     "getOnlyUpdatedFiber",
     "getPlainNodes",
     "getWorkInProgressRoot",
@@ -955,6 +1083,8 @@
     "hasUpdates",
     "hasWork",
     "holdRootLanes",
+    "includesNonIdleWork",
+    "includesTransitionLane",
     "isAttributeNameSafe",
     "isAttributeValue",
     "isChangeEvent",
@@ -967,17 +1097,19 @@
     "isSubsetOfLanes",
     "isTransitionLane",
     "isUpdateQueued",
+    "joinRunningActions",
     "leaveContainer",
     "lowerEventPriority",
     "markChildWithWork",
     "markFiberOwner",
-    "markOnlyLanesFinished",
     "markRootUpdated",
     "markRootUpdated$1",
     "markSkippedUpdateLanes",
     "markStarvedLanesAsExpired",
     "markUpdatedWhilePaused",
     "markWorkInProgressReceivedUpdate",
+    "mayBeInUnknownAction",
+    "mayHaveToAnimateOrWait",
     "mergeLanes",
     "mountNode",
     "needsFiberAfterRender",
@@ -986,7 +1118,6 @@
     "needsStateRestore",
     "onCommitUnmount",
     "onPostCommitRoot",
-    "pickArbitraryLaneIndex",
     "popAsyncDispatcher",
     "popDispatcher",
     "precacheFiberNode",
@@ -998,24 +1129,28 @@
     "pushAdded",
     "pushAsyncDispatcher",
     "pushDispatcher",
+    "pushMoved",
     "releaseComparedFibers",
     "releaseLanes",
     "releasePlainNodes",
     "renderEarly",
-    "rendersNothing",
     "requestCurrentTransition",
     "resetAfterCommit",
+    "resetContextDependencies",
     "resetDidReadFromEntangledAsyncAction",
     "resetHydrationState",
+    "resetRenderTimer",
     "resolveUpdatePriority",
     "restoreFocus",
-    "scheduleCallback",
+    "scheduleCallback$1",
     "scheduleSkippedTasks",
+    "setCanAnimateCommit",
     "setEarlyRender",
     "setEnabled",
     "setTextContent",
     "setValueForAttribute",
     "setValueForKnownAttribute",
+    "shouldAttemptEagerTransition",
     "shouldPauseComparing",
     "shouldPauseRender",
     "startCheckingTexts",
