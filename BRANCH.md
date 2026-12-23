@@ -493,7 +493,7 @@ Don't change these without asking. If one changes, update it here.
 
 | Decision | Why |
 | --- | --- |
-| Very old browsers aren't supported, such as Internet Explorer | Everyone downloads the code for them, and almost nobody uses them. From reading the code, it needs at least Chrome 51, Edge 16, Firefox 49 or Safari 10.1, but we haven't tried those. React dropped Internet Explorer with version 18, but still has the code |
+| Very old browsers aren't supported, such as Internet Explorer | Everyone downloads the code for them, and almost nobody uses them. From reading the code, it needs at least Chrome 53, Edge 16, Firefox 49 or Safari 10.1, but we haven't tried those. React dropped Internet Explorer with version 18, but still has the code |
 | Everything that's only for Meta goes | This branch isn't built for their site and apps. The builds on npm don't change, and what everyone uses for React Native stays |
 | The old React Compiler and `eslint-plugin-react-hooks` aren't part of this repository | The new compiler [has its own](https://github.com/react/compiler). The plugin needs its source, and oxlint has the same rules built in |
 | `autoFocus` [only works on buttons and form fields](https://github.com/sebmck/react/issues/8), like in React today | On every element, it broke React Aria's Picker, and other libraries may pass it on too |
