@@ -52,6 +52,7 @@
     "compare-hydration": "node compare-hydration.js",
     "compare-server": "node compare-server.js",
     "compare-flight": "node compare-flight.js",
+    "check-loader": "node check-loader.js",
     "test-without": "node test-without.js",
     "trace-app": "node trace-app.js",
     "test-all": "node test-all.js",
