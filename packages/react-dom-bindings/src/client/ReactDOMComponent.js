@@ -2669,11 +2669,11 @@ export function detachOutputs(form: HTMLFormElement): void {
   }
   if (detachedOutputs.size > 0) {
     // The browser resets the form after this event, and doesn't tell when it's done.
-    setTimeout(attachOutputs);
+    setTimeout(finishFormReset);
   }
 }
 
-export function attachOutputs(): void {
+export function finishFormReset(): void {
   detachedOutputs.forEach((formId, output) => {
     if (formId === null) {
       output.removeAttribute('form');
@@ -2682,12 +2682,60 @@ export function attachOutputs(): void {
     }
   });
   detachedOutputs.clear();
+  if (changedDefaults.size > 0) {
+    restoreDefaults();
+  }
+}
+
+// The defaults from before a reset, of checkboxes, radio buttons and options that are
+// controlled. Until the reset is done, they have their state as the default.
+const changedDefaults: Map<any, boolean> = new Map();
+
+function changeDefault(node: any, key: string, value: boolean): void {
+  if (node[key] !== value) {
+    if (changedDefaults.size === 0) {
+      setTimeout(finishFormReset);
+    }
+    if (!changedDefaults.has(node)) {
+      changedDefaults.set(node, !value);
+    }
+    node[key] = value;
+  }
+}
+
+function restoreDefaults(): void {
+  const selected: Array<any> = [];
+  const others: Array<any> = [];
+  changedDefaults.forEach((value, node) => {
+    if (isCheckable(node)) {
+      // Until something sets its state, the default changes that too.
+      const {checked} = node;
+      node.checked = checked;
+      node.defaultChecked = value;
+    } else {
+      (node.selected ? selected : others).push(node);
+    }
+  });
+  // The default of an option always changes its state.
+  changedDefaults.forEach((value, node) => {
+    if (!isCheckable(node)) {
+      node.defaultSelected = value;
+    }
+  });
+  changedDefaults.clear();
+  // Those first, because that changes the others of the same select.
+  selected.forEach(option => {
+    option.selected = true;
+  });
+  others.forEach(option => {
+    option.selected = false;
+  });
 }
 
 /**
  * A reset sets every field to its default, and doesn't tell anyone. So before it
- * happens, the default of a controlled field becomes what it's controlled to,
- * and React remembers the defaults as the values that it knows about.
+ * happens, the default of a controlled field becomes what it's controlled to until it's
+ * done, and React remembers the defaults as the values that it knows about.
  *
  * If an event handler called form.reset(), the fields are already reset when this
  * runs. That's why it also sets the value itself.
@@ -2704,13 +2752,15 @@ function prepareFormReset(form: HTMLFormElement): void {
     }
     if (isCheckable(field)) {
       if (props.checked != null) {
-        field.defaultChecked = field.checked = toChecked(props.checked);
+        const checked = toChecked(props.checked);
+        changeDefault(field, 'defaultChecked', checked);
+        field.checked = checked;
       }
     } else if (props.value != null && field.options) {
       updateSelect(field, props, null);
       for (let j = 0; j < field.options.length; j++) {
         const option = field.options[j];
-        option.defaultSelected = option.selected;
+        changeDefault(option, 'defaultSelected', option.selected);
       }
     }
     resetTrackedValue(field);

@@ -80,7 +80,7 @@ export {detachDeletedInstance};
 import {hasRole} from './DOMAccessibilityRoles';
 import type {SingletonType} from './ReactDOMComponent';
 import {
-  attachOutputs,
+  finishFormReset,
   setInitialImageSource,
   setInitialProperties,
   updateProperties,
@@ -6470,6 +6470,6 @@ export function resetFormInstance(form: FormInstance): void {
   (typeof reset === 'function' ? reset : HTMLFormElement.prototype.reset).call(
     form,
   );
-  attachOutputs();
+  finishFormReset();
   ReactBrowserEventEmitterSetEnabled(false);
 }

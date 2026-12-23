@@ -234,6 +234,131 @@ describe('ReactDOMFormFields', () => {
   });
 
   // Regression test for #19078
+  it.each(['an action', 'a person', 'a script'])(
+    'keeps the defaults of controlled fields if %s resets the form',
+    async how => {
+      let setState;
+      function App() {
+        const [state, _setState] = React.useState('a');
+        setState = _setState;
+        const onChange = () => {};
+        return (
+          <form action={() => {}}>
+            <input
+              id="box"
+              type="checkbox"
+              checked={state === 'b'}
+              onChange={onChange}
+            />
+            <input
+              id="radio-a"
+              type="radio"
+              name="radio"
+              checked={state === 'a'}
+              onChange={onChange}
+            />
+            <input
+              id="radio-b"
+              type="radio"
+              name="radio"
+              checked={state === 'b'}
+              onChange={onChange}
+            />
+            <select id="select" value={state} onChange={onChange}>
+              <option>a</option>
+              <option>b</option>
+            </select>
+            <select
+              id="multiple"
+              multiple={true}
+              value={['c', state]}
+              onChange={onChange}>
+              <option>a</option>
+              <option>b</option>
+              <option>c</option>
+            </select>
+            <button id="submit" />
+            <button id="reset" type="reset" />
+          </form>
+        );
+      }
+      await act(() => root.render(<App />));
+      const form = container.firstChild;
+      const getDefaults = () => [
+        ...Array.from(form.querySelectorAll('input'), it => it.defaultChecked),
+        ...Array.from(
+          form.querySelectorAll('option'),
+          it => it.defaultSelected,
+        ),
+      ];
+      const getState = () => [
+        ...Array.from(form.querySelectorAll('input'), it => it.checked),
+        find('select').value,
+        Array.from(find('multiple').selectedOptions, it => it.value).join(),
+      ];
+      const stateA = [false, true, false, 'a', 'a,c'];
+      const stateB = [true, false, true, 'b', 'b,c'];
+      const defaults = getDefaults();
+      expect(getState()).toEqual(stateA);
+      const states = ['b', 'a', 'b'];
+      for (let i = 0; i < states.length; i++) {
+        const next = states[i];
+        const expected = next === 'a' ? stateA : stateB;
+        await act(() => setState(next));
+        await act(() => {
+          if (how === 'a script') {
+            form.reset();
+          } else {
+            find(how === 'an action' ? 'submit' : 'reset').click();
+          }
+          expect(getState()).toEqual(expected);
+        });
+        // The browser doesn't tell when it's done.
+        jest.runAllTimers();
+        expect(getState()).toEqual(expected);
+        expect(getDefaults()).toEqual(defaults);
+      }
+    },
+  );
+
+  it('keeps the state of a radio button that was added later if its form is reset', async () => {
+    const Radio = ({id, checked}) => (
+      <input
+        id={id}
+        type="radio"
+        name="radio"
+        checked={checked}
+        onChange={() => {}}
+      />
+    );
+    await act(() =>
+      root.render(
+        <form>
+          <Radio id="first" checked={true} />
+        </form>,
+      ),
+    );
+    await act(() =>
+      root.render(
+        <form>
+          <Radio id="first" checked={false} />
+          <Radio id="added" checked={true} />
+        </form>,
+      ),
+    );
+    // Each of them was checked when it mounted.
+    expect(find('first').defaultChecked).toBe(true);
+    expect(find('added').defaultChecked).toBe(true);
+    for (let i = 0; i < 2; i++) {
+      await act(() => container.firstChild.reset());
+      jest.runAllTimers();
+      expect(find('added').checked).toBe(true);
+      expect(find('first').checked).toBe(false);
+      expect(find('first').defaultChecked).toBe(true);
+      expect(find('added').defaultChecked).toBe(true);
+    }
+  });
+
   it('calls onChange for the first change after a reset', async () => {
     let preventReset = false;
     await act(() =>
