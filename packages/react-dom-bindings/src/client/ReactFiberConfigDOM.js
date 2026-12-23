@@ -4676,45 +4676,34 @@ export function resolveSingletonInstance(
   const ownerDocument = getOwnerDocumentFromRootContainer(
     rootContainerInstance,
   );
-  switch (type) {
-    case 'html': {
-      const documentElement = ownerDocument.documentElement;
-      if (!documentElement) {
-        throw new Error(
+  const name = type === 'html' ? 'documentElement' : type;
+  const instance: null | Instance = (ownerDocument as any)[name];
+  if (!instance) {
+    throw type === 'html'
+      ? new Error(
           'React expected an <html> element (document.documentElement) to exist in the Document but one was' +
             ' not found. React never removes the documentElement for any Document it renders into so' +
             ' the cause is likely in some other script running on this page.',
-        );
-      }
-      return documentElement;
-    }
-    case 'head': {
-      const head = ownerDocument.head;
-      if (!head) {
-        throw new Error(
-          'React expected a <head> element (document.head) to exist in the Document but one was' +
-            ' not found. React never removes the head for any Document it renders into so' +
-            ' the cause is likely in some other script running on this page.',
-        );
-      }
-      return head;
-    }
-    case 'body': {
-      const body = ownerDocument.body;
-      if (!body) {
-        throw new Error(
-          'React expected a <body> element (document.body) to exist in the Document but one was' +
-            ' not found. React never removes the body for any Document it renders into so' +
-            ' the cause is likely in some other script running on this page.',
-        );
-      }
-      return body;
-    }
-    default: {
-      throw new Error(
-        'resolveSingletonInstance was called with an element type that is not supported. This is a bug in React.',
-      );
-    }
+        )
+      : type === 'head'
+        ? new Error(
+            'React expected a <head> element (document.head) to exist in the Document but one was' +
+              ' not found. React never removes the head for any Document it renders into so' +
+              ' the cause is likely in some other script running on this page.',
+          )
+        : new Error(
+            'React expected a <body> element (document.body) to exist in the Document but one was' +
+              ' not found. React never removes the body for any Document it renders into so' +
+              ' the cause is likely in some other script running on this page.',
+          );
+  }
+  return instance;
+}
+
+function removeAttributes(instance: Instance): void {
+  const attributes = instance.attributes;
+  while (attributes.length) {
+    instance.removeAttributeNode(attributes[0]);
   }
 }
 
@@ -4765,10 +4754,7 @@ export function acquireSingletonInstance(
   // If React rendered it before, its attributes were removed when that unmounted. What's
   // left comes from others, such as a script that sets the theme.
   if (!releasedSingletons.has(instance)) {
-    const attributes = instance.attributes;
-    while (attributes.length) {
-      instance.removeAttributeNode(attributes[0]);
-    }
+    removeAttributes(instance);
   }
 
   setInitialProperties(instance, type, props);
@@ -4808,10 +4794,7 @@ function clearSingletonPreambleContribution(instance: Instance): void {
   // edge case.
   // TODO: Include the contributed properties in the marker so this cleanup can
   // remove only the attributes owned by the boundary.
-  const attributes = instance.attributes;
-  while (attributes.length) {
-    instance.removeAttributeNode(attributes[0]);
-  }
+  removeAttributes(instance);
   detachDeletedInstance(instance);
 }
 
@@ -4890,20 +4873,11 @@ const preconnectsSet: Set<string> = new Set();
 
 export type HoistableRoot = Document | ShadowRoot;
 
-// getRootNode is missing from IE and old jsdom versions
 export function getHoistableRoot(container: Container): HoistableRoot {
-  // $FlowFixMe[method-unbinding]
-  if (typeof container.getRootNode === 'function') {
-    const rootNode = container.getRootNode();
-    if (rootNode.nodeType === DOCUMENT_NODE) {
-      return rootNode as any as Document;
-    }
-    if (rootNode.nodeType === DOCUMENT_FRAGMENT_NODE) {
-      return rootNode as any as ShadowRoot;
-    }
-  }
-  return container.nodeType === DOCUMENT_NODE
-    ? (container as any as Document)
+  const rootNode: any = container.getRootNode();
+  return rootNode.nodeType === DOCUMENT_NODE ||
+    rootNode.nodeType === DOCUMENT_FRAGMENT_NODE
+    ? rootNode
     : container.ownerDocument;
 }
 

@@ -178,7 +178,7 @@ export function setValueForPropertyOnCustomComponent(
         // remove it when switching to event listener mode.
         if (name in (node as any)) {
           (node as any)[name] = null;
-        } else if (node.hasAttribute(name)) {
+        } else {
           node.removeAttribute(name);
         }
       }
