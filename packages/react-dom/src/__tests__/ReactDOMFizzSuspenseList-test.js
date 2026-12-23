@@ -1799,4 +1799,33 @@ describe('ReactDOMFizzSuspenseList', () => {
       });
     });
   });
+
+  it('calls onAllReady if a "together" row no longer needs a boundary in a fallback', async () => {
+    const Content = createAsyncText('content');
+    const Never = createAsyncText('never');
+    const calls = [];
+    await serverAct(async () => {
+      const {pipe} = ReactDOMFizzServer.renderToPipeableStream(
+        <SuspenseList revealOrder="together">
+          <div>
+            <Suspense
+              fallback={
+                <Suspense>
+                  <Never />
+                </Suspense>
+              }>
+              <Content />
+            </Suspense>
+          </div>
+        </SuspenseList>,
+        {onAllReady: () => calls.push('all ready')},
+      );
+      pipe(writable);
+    });
+    expect(calls).toEqual([]);
+
+    // The rest isn't needed anymore, but React only finds that out while it writes this.
+    await serverAct(() => Content.resolve());
+    expect(calls).toEqual(['all ready']);
+  });
 });
