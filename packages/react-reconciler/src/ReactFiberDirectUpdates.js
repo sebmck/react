@@ -59,6 +59,10 @@ import {
   renderEarly,
 } from './ReactFiberEarlyRender';
 import {DidBailOut} from './ReactFiberBeginWork';
+import {
+  resolveClassComponentProps,
+  setInstanceWithChangedProps,
+} from './ReactFiberClassComponent';
 import {NoLanes, includesSomeLane} from './ReactFiberLane';
 import type {ReplacedHostContainer} from './ReactFiberHostContext';
 import {
@@ -1029,6 +1033,17 @@ function updateChangedElement(
   return Unchanged;
 }
 
+// Whether it's a PureComponent that has nothing else to call or to read if its props are
+// equal. Its state only changes in an update of its own.
+function comparesOnlyProps(Component: any, instance: any): boolean {
+  return (
+    Component.prototype.isPureReactComponent === true &&
+    typeof instance.shouldComponentUpdate !== 'function' &&
+    typeof Component.getDerivedStateFromProps !== 'function' &&
+    Component.contextType == null
+  );
+}
+
 function updateComponent(
   fiber: Fiber,
   prevProps: any,
@@ -1052,7 +1067,31 @@ function updateComponent(
     prevProps === nextProps ||
     (fiber.tag === SimpleMemoComponent && shallowEqual(prevProps, nextProps));
   if (isUnchanged && !hasOwnWork(fiber)) {
+    markSkippedUpdateLanes(fiber.lanes);
     return updateInside(fiber, false);
+  }
+  if (
+    // Otherwise something before it may suspend. Then it has to begin like the others, so
+    // that an update of its own that comes next doesn't wait for that.
+    canRenderNow &&
+    fiber.tag === ClassComponent &&
+    fiber.ref === nextRef &&
+    comparesOnlyProps(fiber.type, fiber.stateNode) &&
+    !hasOwnWork(fiber)
+  ) {
+    const instance = fiber.stateNode;
+    if (shallowEqual(prevProps, nextProps)) {
+      // The same as if it had rendered. The next props are equal, so it doesn't matter if
+      // this render is abandoned. An earlier one that was can have left other props and
+      // state in the instance.
+      fiber.pendingProps = fiber.memoizedProps = nextProps;
+      instance.props = resolveClassComponentProps(fiber.type, nextProps);
+      instance.state = fiber.memoizedState;
+      markSkippedUpdateLanes(fiber.lanes);
+      return updateInside(fiber, false);
+    }
+    // So it doesn't compare them again.
+    setInstanceWithChangedProps(instance);
   }
   const work = renderEarly(
     fiber,
@@ -1061,6 +1100,7 @@ function updateComponent(
     renderLanes,
     canRenderNow,
   );
+  setInstanceWithChangedProps(null);
   if (work === null) {
     return NeedsFiber;
   }

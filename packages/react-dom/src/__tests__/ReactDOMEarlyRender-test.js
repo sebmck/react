@@ -2278,6 +2278,94 @@ describe('ReactDOMEarlyRender', () => {
     }
   });
 
+  it('has nothing to do for a PureComponent with equal props', async () => {
+    const previousHook = global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    const updated = [];
+    let renderer;
+    global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      supportsFiber: true,
+      inject(internals) {
+        renderer = internals;
+        return 1;
+      },
+      onCommitFiberRoot(id, fiberRoot) {
+        renderer.forEachDirectUpdate(fiberRoot.current, fiber => {
+          updated.push(
+            typeof fiber.type === 'string' ? fiber.type : fiber.type.name,
+          );
+        });
+      },
+      onCommitFiberUnmount() {},
+      onPostCommitFiberRoot() {},
+    };
+    try {
+      jest.resetModules();
+      React = require('react');
+      ReactDOMClient = require('react-dom/client');
+      act = require('internal-test-utils').act;
+      root = ReactDOMClient.createRoot(container);
+      class Row extends React.PureComponent {
+        render() {
+          return <li>{this.props.text}</li>;
+        }
+      }
+      await mount(
+        changed => (
+          <ul>
+            {['a', 'b', 'c'].map(text => (
+              <Row key={text} text={text === changed ? 'changed' : text} />
+            ))}
+          </ul>
+        ),
+        null,
+      );
+      // Each row that's in here had a fiber and an entry in the list, so a long list has
+      // a lot of garbage in each update.
+      await act(() => setApp('b'));
+      expect(updated).toEqual(['li', 'Row', 'ul', 'App']);
+      expect(container.innerHTML).toBe(
+        '<ul><li>a</li><li>changed</li><li>c</li></ul>',
+      );
+    } finally {
+      if (previousHook === undefined) {
+        delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+      } else {
+        global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = previousHook;
+      }
+    }
+  });
+
+  it('shows an update of a PureComponent next to something that waits', async () => {
+    const {flushSync} = require('react-dom');
+    const waits = new Promise(() => {});
+    const Waits = ({value}) => (value === 0 ? 'ready' : React.use(waits));
+    let row;
+    class Row extends React.PureComponent {
+      state = {count: 0};
+      render() {
+        row = this;
+        return <b>{this.state.count}</b>;
+      }
+    }
+    await mount(
+      value => (
+        <div>
+          <Waits value={value} />
+          <Row />
+        </div>
+      ),
+      0,
+    );
+    expect(container.textContent).toBe('ready0');
+    await act(async () => {
+      flushSync(() => setApp(1));
+      await null;
+      await null;
+      row.setState({count: 1});
+    });
+    expect(container.textContent).toBe('ready1');
+  });
+
   it('updates random apps to what a new root renders', async () => {
     const Context = React.createContext(0);
     const Plain = ({node}) => create(node);

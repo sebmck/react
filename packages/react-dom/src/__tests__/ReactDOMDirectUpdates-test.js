@@ -72,6 +72,139 @@ describe('ReactDOMDirectUpdates', () => {
     return {reads, text: list.textContent};
   }
 
+  it('gives a PureComponent its own props back after a render was given up', async () => {
+    let instance;
+    let setValue;
+    const Slow = ({value}) => {
+      Scheduler.log('Slow ' + value);
+      return null;
+    };
+    class Row extends React.PureComponent {
+      state = {shown: 'nothing'};
+      render() {
+        instance = this;
+        return <p onClick={this.show}>{this.props.value}</p>;
+      }
+      show = () => this.setState({shown: this.props.value});
+    }
+    const App = ({title}) => {
+      const [value, set] = React.useState('A');
+      setValue = set;
+      return (
+        <div title={title}>
+          <Row value={value} />
+          <Slow value={value} />
+          <Slow value={value} />
+        </div>
+      );
+    };
+    await render(<App title="1" />);
+    Scheduler.unstable_clearLog();
+    await act(async () => {
+      React.startTransition(() => setValue('B'));
+      // The row has rendered with the new value, and isn't on the page yet.
+      await waitFor(['Slow B']);
+      expect(container.textContent).toBe('A');
+      ReactDOM.flushSync(() => root.render(<App title="2" />));
+      expect(container.firstChild.title).toBe('2');
+      expect(container.textContent).toBe('A');
+      expect(instance.props.value).toBe('A');
+    });
+    Scheduler.unstable_clearLog();
+    expect(container.textContent).toBe('B');
+    expect(instance.props.value).toBe('B');
+    await act(() => container.querySelector('p').click());
+    expect(instance.state.shown).toBe('B');
+  });
+
+  it('only renders a PureComponent again for what changed', async () => {
+    const {assertConsoleErrorDev} = require('internal-test-utils');
+    const Context = React.createContext('light');
+    const log = [];
+    class Row extends React.PureComponent {
+      static contextType = Context;
+      state = {count: 0};
+      render() {
+        log.push(`row ${this.props.id} ${this.context} ${this.state.count}`);
+        return (
+          <li onClick={() => this.setState({count: this.state.count + 1})}>
+            <Theme />
+          </li>
+        );
+      }
+    }
+    class Derived extends React.PureComponent {
+      state = {calls: 0};
+      static getDerivedStateFromProps(props, state) {
+        return {calls: state.calls + 1};
+      }
+      render() {
+        return <b>{this.state.calls}</b>;
+      }
+    }
+    class Asks extends React.PureComponent {
+      shouldComponentUpdate() {
+        return true;
+      }
+      render() {
+        log.push('asks');
+        return null;
+      }
+    }
+    const Theme = () => <i>{React.useContext(Context)}</i>;
+    class WithRef extends React.PureComponent {
+      render() {
+        log.push('with ref');
+        return <u />;
+      }
+    }
+    const App = ({theme, title, itemRef}) => (
+      <Context value={theme}>
+        <ul title={title}>
+          <Row id={1} />
+          <Row id={2} />
+          <Derived />
+          <Asks />
+          <WithRef ref={itemRef} />
+        </ul>
+      </Context>
+    );
+    const first = React.createRef();
+    const second = React.createRef();
+    const update = async element => {
+      log.length = 0;
+      await render(element);
+      return log.slice();
+    };
+    await update(<App theme="light" title="1" itemRef={first} />);
+    assertConsoleErrorDev([
+      'Asks has a method called shouldComponentUpdate(). shouldComponentUpdate should ' +
+        'not be used when extending React.PureComponent. Please extend React.Component ' +
+        'if shouldComponentUpdate is used.\n    in App (at **)',
+    ]);
+    expect(container.querySelector('b').textContent).toBe('1');
+    const withRef = first.current;
+    expect(withRef).not.toBe(null);
+
+    expect(
+      await update(<App theme="light" title="2" itemRef={first} />),
+    ).toEqual(['asks']);
+    expect(container.querySelector('b').textContent).toBe('2');
+
+    await update(<App theme="light" title="2" itemRef={second} />);
+    expect(first.current).toBe(null);
+    expect(second.current).toBe(withRef);
+
+    log.length = 0;
+    await act(() => container.querySelectorAll('li')[1].click());
+    expect(log).toEqual(['row 2 light 1']);
+
+    expect(
+      await update(<App theme="dark" title="3" itemRef={second} />),
+    ).toEqual(['row 1 dark 0', 'row 2 dark 1', 'asks']);
+    expect(container.querySelector('i').textContent).toBe('dark');
+  });
+
   it('keeps the elements and state inside of fragments and nested lists', async () => {
     const Counter = () => {
       const [count, setCount] = React.useState(0);
