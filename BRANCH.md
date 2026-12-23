@@ -530,6 +530,7 @@ Didn't work out:
 | Cheaper fibers for small changes, by leaving out fields and steps | Fewer instructions, but swapping rows, `Activity` and `Suspense` took as long as before |
 | Copy props with `Object.assign` in `createElement` | No measurable difference in react-admin and antd, and slower in Safari's engine by itself |
 | One object for what a component rendered and its entry in the list, instead of two | 4% less garbage for 4,000 rows, but Chromium takes 2 to 3% more instructions, and Firefox gains nothing |
+| One entry in the list for each row, instead of one each for `memo`, the component and its element | An update of 4,000 rows creates 590 KB instead of 920, and Firefox needs 13% fewer instructions. But on a Mac it took as long as before, for 0.33 KB |
 | Render all function components with one shared fiber, and only keep what the commit needs, because Firefox needs long for new objects | 4 to 5% fewer instructions in Firefox, but 3 to 4% more in Chromium. Reusing the entries of the list as well made it 32 to 40% more there |
 | Have a compiler say which components don't need to run when a page hydrates | In a large app, that's true for 1 to 5% of its 2,138 components. Most use a hook, a handler or something that isn't known |
 | Order functions in the bundle so that similar ones are next to each other | 1.4% smaller with gzip, but only 0.3% with Brotli, and React today gains the same |
