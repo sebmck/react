@@ -1,8 +1,8 @@
 diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
-index b2c560fd0e..3051cc0c3a 100644
+index fe93e8b485..abd2bd04c7 100644
 --- a/packages/react-reconciler/src/ReactFiberPausedRender.js
 +++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
-@@ -1408,7 +1408,7 @@ export function rememberSuspended(
+@@ -1413,7 +1413,7 @@ export function rememberSuspended(
      if (retryQueue !== null) {
        suspendedComponents.set(
          retryQueue,

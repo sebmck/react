@@ -1434,7 +1434,12 @@ export function rememberSuspended(
   boundary: Fiber | null,
   didSkipSiblings: boolean,
 ): void {
-  if (boundary !== null && boundary.tag === SuspenseComponent) {
+  // A list catches it if the row has no boundary.
+  if (
+    boundary !== null &&
+    (boundary.tag === SuspenseComponent ||
+      boundary.tag === SuspenseListComponent)
+  ) {
     const retryQueue: RetryQueue | null = boundary.updateQueue as any;
     if (retryQueue !== null) {
       suspendedComponents.set(
@@ -1471,18 +1476,55 @@ function isStillWaiting(boundary: Fiber, top: Fiber | null): boolean {
   return result;
 }
 
+// For each list in what's checked now, whether it's used again. Most have no list.
+let listsUsedAgain: Map<Fiber, boolean> | null = null;
+
+// Whether a boundary only shows its fallback because an earlier row of a list waits. It gets
+// its turn once that list begins again.
+function isHeldBackByList(boundary: Fiber): boolean {
+  const lists = listsUsedAgain;
+  if (
+    lists === null ||
+    boundary.tag !== SuspenseComponent ||
+    boundary.updateQueue !== null ||
+    (boundary.flags & ScheduleRetry) !== NoFlags
+  ) {
+    return false;
+  }
+  let parent = boundary.return;
+  while (parent !== null) {
+    const isUsedAgain = lists.get(parent);
+    if (isUsedAgain !== undefined) {
+      return isUsedAgain;
+    }
+    parent = parent.return;
+  }
+  return false;
+}
+
 // Whether something that suspended would only do the same again. If not, rendering it can
-// ask for more. A list that left out a row always could. The content of a boundary can wait
-// for other data, which the boundary doesn't know about. `waiting` gets all of those.
+// ask for more. The content of a boundary can wait for other data, which the boundary doesn't
+// know about. `waiting` gets all of those.
 function wouldSuspendAgain(
   suspended: Fiber,
   top: Fiber | null,
   waiting: Array<Fiber>,
 ): boolean {
-  if (
-    suspended.tag === SuspenseListComponent ||
-    !isStillWaiting(suspended, top)
-  ) {
+  if (suspended.tag === SuspenseListComponent) {
+    const isUsedAgain =
+      // It goes through its rows twice, and forgets what the others wait for.
+      suspended.pendingProps.revealOrder !== 'together' &&
+      isStillWaiting(suspended, top);
+    if (listsUsedAgain === null) {
+      listsUsedAgain = new Map();
+    }
+    listsUsedAgain.set(suspended, isUsedAgain);
+    if (isUsedAgain) {
+      waiting.push(suspended);
+    }
+    return isUsedAgain;
+  }
+  if (!isStillWaiting(suspended, top)) {
     return false;
   }
   waiting.push(suspended);
@@ -1496,11 +1538,13 @@ function wouldSuspendAgain(
     });
     while (nodes.length > 0) {
       const node: Fiber = nodes.pop() as any;
-      if (hasSuspended(node)) {
+      if (hasSuspended(node) && !isHeldBackByList(node)) {
         if (!wouldSuspendAgain(node, top, waiting)) {
           return false;
         }
-        continue;
+        if (node.tag !== SuspenseListComponent) {
+          continue;
+        }
       }
       let child = node.child;
       while (child !== null) {
@@ -1567,14 +1611,16 @@ function continueWithMounts(
       current.didReadStore = true;
     }
     let mustRetry = false;
-    if (hasSuspended(node)) {
+    if (hasSuspended(node) && !isHeldBackByList(node)) {
       const waiting: Array<Fiber> = [];
       mustRetry = !wouldSuspendAgain(node, top, waiting);
       if (mustRetry) {
         node.updateQueue = null;
       } else {
         // This render still has to know when they're ready.
-        waiting.forEach(boundary => trackKeptBoundary(root, boundary));
+        for (let i = 0; i < waiting.length; i++) {
+          trackKeptBoundary(root, waiting[i]);
+        }
         // If it's paused, they can be ready when it continues.
         current.boundariesToRestart.add(node);
       }
@@ -1597,6 +1643,7 @@ function continueWithMounts(
       next = next.sibling;
     }
   }
+  listsUsedAgain = null;
   mountsToReuse.set(parent, mounts);
   resumedRender = current;
 }
