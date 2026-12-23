@@ -51,6 +51,13 @@ function resolveInBuild(build, request, conditions) {
     : path.join(folder, target);
 }
 
+// The ES modules of react and react-dom/client only pass on what's in another file, so that
+// they can be their own default export. This returns the one with the code.
+function getFileWithCode(file) {
+  const other = file.replace(/\.production\.js$/, '.exports.production.js');
+  return fs.existsSync(other) ? other : file;
+}
+
 // Without this, a bundle that isn't an ES module runs in sloppy mode, also what comes from
 // ES modules. Only CommonJS files with their own 'use strict' would be in strict mode, and
 // that's React today, but not this branch. Then a function that uses `arguments`, such as
@@ -248,6 +255,7 @@ module.exports = {
   addCopy,
   describeSpeedup,
   resolveInBuild,
+  getFileWithCode,
   findBuilds,
   bundleWithBuild,
   launchBrowser,

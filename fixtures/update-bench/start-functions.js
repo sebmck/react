@@ -38,6 +38,7 @@ const {
   bundleWithBuild,
   launchBrowser,
   resolveInBuild,
+  getFileWithCode,
 } = require('./builds');
 const {
   joinFunctionsIn,
@@ -61,20 +62,25 @@ async function renderRealisticPage(build) {
   return module.exports.renderPage('tasks');
 }
 
+function readESModule(build, entry) {
+  const conditions = ['module', 'production', 'default'];
+  const file = resolveInBuild(build, entry, conditions);
+  return fs.readFileSync(getFileWithCode(file), 'utf8');
+}
+
 // The names of all functions at the top of the ES modules that the build changes.
 function getFunctionsOfReact(build) {
   const names = new Set();
   for (const entry of ['react', 'react/jsx-runtime', 'react-dom/client']) {
-    const file = resolveInBuild(build, entry, [
-      'module',
-      'production',
-      'default',
-    ]);
-    const code = fs.readFileSync(file, 'utf8');
+    const code = readESModule(build, entry);
+    const countBefore = names.size;
     for (const node of parse(code, {sourceType: 'module'}).program.body) {
       if (node.type === 'FunctionDeclaration') {
         names.add(node.id.name);
       }
+    }
+    if (names.size === countBefore) {
+      throw new Error(`Where are the functions of ${entry}?`);
     }
   }
   return names;
@@ -250,13 +256,8 @@ async function withFastBuild(channel, callback) {
 
 // Which functions the build puts into others with a list.
 function getJoined(build, list) {
-  const file = resolveInBuild(build, 'react-dom/client', [
-    'module',
-    'production',
-    'default',
-  ]);
-  return joinFunctionsIn(fs.readFileSync(file, 'utf8'), {...list, joined: []})
-    .joined;
+  const code = readESModule(build, 'react-dom/client');
+  return joinFunctionsIn(code, {...list, joined: []}).joined;
 }
 
 async function main() {

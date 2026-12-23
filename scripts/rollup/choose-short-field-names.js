@@ -34,7 +34,9 @@ function readClients(folder) {
       fs
         .readdirSync(location)
         .filter(file =>
-          /-(client|profiling)\.(production|profiling)\.js$/.test(file)
+          /-(client|profiling)(\.exports)?\.(production|profiling)\.js$/.test(
+            file
+          )
         )
         .map(file => fs.readFileSync(path.join(location, file), 'utf8'))
     );
