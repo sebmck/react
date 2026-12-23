@@ -1,13 +1,13 @@
 diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
-index 5fde4b63a3..4a54891265 100644
+index 27e7b117e1..615eb189b2 100644
 --- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
 +++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
-@@ -1026,7 +1026,7 @@ function updateComponent(
+@@ -1069,7 +1069,7 @@ function updateComponent(
    }
    const isUnchanged =
      prevProps === nextProps ||
 -    (fiber.tag === SimpleMemoComponent && shallowEqual(prevProps, nextProps));
 +    shallowEqual(prevProps, nextProps);
    if (isUnchanged && !hasOwnWork(fiber)) {
+     markSkippedUpdateLanes(fiber.lanes);
      return updateInside(fiber, false);
-   }

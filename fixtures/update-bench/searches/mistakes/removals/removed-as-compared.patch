@@ -1,9 +1,9 @@
 diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
-index d63ddd4fc5..09ad92fa9c 100644
+index 941f95451c..369fd3be0b 100644
 --- a/packages/react-reconciler/src/ReactFiberPausedRender.js
 +++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
-@@ -1675,7 +1675,6 @@ function findOutdatedChildren(
-       includesSomeLane(child.lanes | child.childLanes, renderLanes) ||
+@@ -1898,7 +1898,6 @@ function findOutdatedChildren(
+       (change === Added && includesUpdate(fiber.lanes | fiber.childLanes)) ||
        // Whether something can be removed without a fiber, and what has to be cleaned up
        // then, was decided by what was in it. An effect may have mounted in there since.
 -      (change === Removed && readNodeChanges(root, fiber).below > since) ||

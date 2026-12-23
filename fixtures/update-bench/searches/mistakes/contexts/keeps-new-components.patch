@@ -1,11 +1,11 @@
 diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
-index d63ddd4fc5..e1b96fbcab 100644
+index 941f95451c..72b5dbc84e 100644
 --- a/packages/react-reconciler/src/ReactFiberPausedRender.js
 +++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
-@@ -1212,7 +1212,6 @@ export function isRenderOutdated(
- // render that didn't get to it and was thrown away.
+@@ -1273,7 +1273,6 @@ export function isRenderOutdated(
  export function isMountOutdated(work: Fiber, since: number): boolean {
    return (
+     gotUpdateBeforeMount(work) ||
 -    hasDifferentContext(work) ||
      (since !== lastChange && readsChangedStore(work))
    );
