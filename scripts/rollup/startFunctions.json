@@ -131,6 +131,9 @@
       "checkIsRendering",
       "createHook"
     ],
+    "getOnlyBlockingLanes": [
+      "getHighestPriorityLane"
+    ],
     "getOnlyUpdatedFiber": [
       "isStillWaiting"
     ],
@@ -153,7 +156,8 @@
       "getOwner",
       "hasValidKey"
     ],
-    "markOnlyLaneFinished": [
+    "markOnlyLanesFinished": [
+      "getHighestPriorityLane",
       "pickArbitraryLaneIndex",
       "releaseLane"
     ],
@@ -180,7 +184,7 @@
       "removeLanes"
     ],
     "performOnlyUpdate": [
-      "getOnlyBlockingLane",
+      "getOnlyBlockingLanes",
       "getOnlyUpdatedFiber",
       "includesSomeLane",
       "isEarlyRenderedType",
@@ -197,7 +201,7 @@
       "flushSyncWorkOnAllRoots",
       "getConcurrentlyUpdatedLanesForRoot",
       "getCurrentUpdatePriority",
-      "markOnlyLaneFinished",
+      "markOnlyLanesFinished",
       "popAsyncDispatcher",
       "popDispatcher",
       "prepareForCommit",
@@ -753,6 +757,7 @@
       "commitDirectLayoutEffects",
       "detachRemovedTrees",
       "flushPassiveEffects",
+      "includesSyncLane",
       "schedulePassiveEffects"
     ],
     "popProvider": [
@@ -909,7 +914,6 @@
     "createDirectly",
     "createHook",
     "createStateUpdate",
-    "detachDeletedInstance",
     "detachFiberMutation",
     "disconnectEarlyWork",
     "endLaneStorageEvent",
@@ -941,7 +945,7 @@
     "getHostSibling",
     "getInsertionPoint",
     "getNewerTransitionLanes",
-    "getOnlyBlockingLane",
+    "getOnlyBlockingLanes",
     "getOnlyUpdatedFiber",
     "getPlainNodes",
     "getWorkInProgressRoot",
@@ -951,7 +955,6 @@
     "hasUpdates",
     "hasWork",
     "holdRootLanes",
-    "isArray",
     "isAttributeNameSafe",
     "isAttributeValue",
     "isChangeEvent",
@@ -968,7 +971,7 @@
     "lowerEventPriority",
     "markChildWithWork",
     "markFiberOwner",
-    "markOnlyLaneFinished",
+    "markOnlyLanesFinished",
     "markRootUpdated",
     "markRootUpdated$1",
     "markSkippedUpdateLanes",
