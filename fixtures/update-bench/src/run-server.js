@@ -163,10 +163,23 @@ function createPlan(random, tree) {
     options: {
       progressiveChunkSize: [undefined, undefined, 1, 600, 5000][random(5)],
       identifierPrefix: random(6) === 0 ? 'prefix-' : undefined,
-      nonce: random(8) === 0 ? 'nonce' : undefined,
-      bootstrapScriptContent: random(2) === 0 ? 'testBoots++' : undefined,
-      bootstrapScripts: random(6) === 0 ? ['boot.js'] : undefined,
-      bootstrapModules: random(6) === 0 ? ['boot.mjs'] : undefined,
+      nonce: ['nonce', {script: 'script'}][random(16)],
+      bootstrapScriptContent: [
+        ...['testBoots++', 'testBoots++;"</script><script>"', undefined],
+        undefined,
+      ][random(4)],
+      bootstrapScripts:
+        random(6) === 0
+          ? [
+              'boot.js',
+              {src: 'boot2.js', integrity: 'a"b', crossOrigin: 'anonymous'},
+              {src: 'boot3.js', crossOrigin: 'use-credentials'},
+            ]
+          : undefined,
+      bootstrapModules:
+        random(6) === 0 ? ['boot.mjs', {src: 'boot2.mjs'}] : undefined,
+      importMap:
+        random(6) === 0 ? {imports: {a: '/a.js?</script>'}} : undefined,
       maxHeadersLength: [undefined, 100][random(2)],
       hasHeaders: random(4) === 0,
       formState: canHaveFormState
@@ -237,7 +250,14 @@ class ServerSession {
 
   getOptions(isResuming) {
     const {options} = this.plan;
-    const onError = error => {
+    const onError = (error, errorInfo) => {
+      // Many apps send this somewhere.
+      if (
+        typeof errorInfo?.componentStack !== 'string' &&
+        !/large document|#561;/.test(error?.message)
+      ) {
+        this.problems.push('an error has no component stack');
+      }
       this.counts.errors++;
       this.idleTicks = 0;
       if (error === ABORT_REASON) {

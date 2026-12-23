@@ -27,6 +27,8 @@ const KINDS = [
   // These make several nodes that have to be together.
   ...['nestedArrays', 'nestedArrays', 'waitingFallback', 'waitingFallback'],
   ...['failingProvider', 'failingProvider'],
+  ...['anchor', 'pre', 'object', 'attributes', 'attributes', 'attributes'],
+  ...['olderClass', 'hooks', 'wrappers', 'contextConsumer'],
 ];
 
 const TEXTS = [
@@ -71,6 +73,85 @@ const HOST_PROPS = [
   {unknown: 'custom', other: 5},
   {onClick() {}},
   {suppressHydrationWarning: true},
+];
+
+// Elements with attributes that React writes in its own way, and maybe a text in them.
+const ELEMENTS_WITH_ATTRIBUTES = [
+  // Those that can be there without a value, or with one.
+  ['a', {href: '/file', download: true}, 'link'],
+  ['a', {href: '/file', download: 'name "a".txt'}, 'link'],
+  ['a', {href: '', target: '_blank', rel: 'noopener', ping: '/a /b'}, 'link'],
+  ['a', {href: 'javascript:alert(1)'}, 'link'],
+  ['input', {type: 'file', capture: 'user', accept: 'image/*'}],
+  ['input', {type: 'file', capture: true, multiple: true}],
+  // Booleans, and what isn't one but looks like it.
+  ['input', {disabled: true, required: true, readOnly: false}],
+  ['input', {disabled: 0, required: '', formNoValidate: true}],
+  ['details', {open: true}, 'text'],
+  ['dialog', {open: true}, 'text'],
+  ['video', {controls: true, loop: true, playsInline: true, preload: 'none'}],
+  ['ol', {start: 0, reversed: true}],
+  ['ol', {start: 3, reversed: false}],
+  ['div', {inert: true}, 'text'],
+  ['div', {inert: false}, 'text'],
+  ['div', {popover: 'auto'}],
+  ['div', {draggable: true, spellCheck: true, contentEditable: false}, 'text'],
+  ['div', {draggable: 'false', translate: 'no', autoCapitalize: 'none'}, 'a'],
+  ['div', {accessKey: 'a', enterKeyHint: 'go', inputMode: 'numeric'}],
+  // Numbers. Some have to be larger than 0.
+  ['textarea', {rows: 3, cols: 0, maxLength: 5, minLength: 0}],
+  ['input', {type: 'number', min: 0, max: 5, step: 0.5, defaultValue: 0}],
+  ['input', {size: 5, maxLength: -1, tabIndex: -1}],
+  ['progress', {value: 0.5, max: 1}],
+  ['meter', {value: 0, min: 0, max: 10, low: 2, high: 8, optimum: 5}],
+  ['canvas', {width: 10, height: 0}],
+  // Names that are different in HTML.
+  ['label', {htmlFor: 'a', className: 'b'}, 'label'],
+  ['time', {dateTime: '2026-01-01'}, 'today'],
+  [
+    'form',
+    {action: '/a?b', method: 'post', encType: 'text/plain', target: '_self'},
+    'text',
+  ],
+  ['form', {acceptCharset: 'utf-8', autoComplete: 'off', noValidate: true}],
+  ['button', {type: 'button', popoverTarget: 'popover'}, 'text'],
+  ['input', {type: 'range', list: 'a', 'aria-valuenow': 5, 'aria-label': ''}],
+  // What a field shows.
+  ['input', {value: 0, onChange() {}}],
+  ['input', {value: '', placeholder: 'a\nb', onChange() {}}],
+  ['input', {type: 'checkbox', checked: true, value: 'on', onChange() {}}],
+  ['input', {type: 'submit', value: undefined}],
+  ['input', {type: 'reset', value: ''}],
+  ['textarea', {value: 'a <b> & c', onChange() {}}],
+  ['textarea', {}, '\na'],
+  // Nothing can be in these.
+  ['br', {}],
+  ['hr', {className: 'line'}],
+  ['wbr', {}],
+  ['embed', {src: 'a.svg', type: 'image/svg+xml'}],
+  ['area', {shape: 'rect', coords: '0,0,1,1', href: '#a', alt: 'a'}],
+  ['source', {src: 'a.mp4', type: 'video/mp4'}],
+  ['track', {kind: 'captions', src: 'a.vtt', default: true}],
+  ['img', {src: 'data:image/png;base64,AA', srcSet: 'data:a 2x', alt: ''}],
+  ['img', {alt: 'no source'}],
+  // Not all of these are attributes.
+  ['div', {children: 'text', dangerouslySetInnerHTML: null}],
+  ['div', {style: {margin: 0, flex: 1, width: '50%', height: '', top: null}}],
+  ['div', {style: {msTransform: 'none', MozAppearance: 'none', zIndex: -1}}],
+  ['div', {style: {content: '"a"', fontFamily: 'a & "b"', zoom: 1.5}}],
+  // React only leaves out `innerText` in the client. Nobody sets it, so it isn't in here.
+  ['div', {onclick: 'no', onFocus() {}, defaultValue: 'y'}],
+  ['div', {'data-a': () => {}, 'data-b': Symbol('b'), 'bad name': 1}],
+  ['div', {'data-c': NaN, 'data-d': 10n, 'data-e': {toString: () => 'e'}}],
+  ['div', {title: true, lang: false, 'aria-busy': true}],
+];
+const SVG_WITH_ATTRIBUTES = [
+  ['text', {textAnchor: 'middle', xmlSpace: 'preserve', fontSize: 0}, 'a  b'],
+  ['use', {xlinkHref: '#a', xlinkTitle: 'title', x: 1.5}],
+  ['a', {xlinkHref: '#b', xmlLang: 'de', target: '_top'}, 'link'],
+  ['g', {clipPath: 'url(#a)', fillOpacity: 0, focusable: false}],
+  ['circle', {cx: 5, r: '1em', strokeDasharray: '1, 2', className: ''}],
+  ['image', {preserveAspectRatio: 'none', href: 'a.png'}],
 ];
 
 const SUBMIT_PROPS = {
@@ -272,6 +353,8 @@ function createRandomServerTree(random) {
       case 'image':
       case 'innerHTML':
       case 'textarea':
+      case 'anchor':
+      case 'attributes':
       case 'error':
       case 'lateError':
       case 'nestedRender':
@@ -282,6 +365,11 @@ function createRandomServerTree(random) {
           where,
           nodesLeft < 0 ? 0 : random(depth < 3 ? 4 : 3)
         );
+    }
+    if (kind === 'attributes') {
+      node.element = random(
+        ELEMENTS_WITH_ATTRIBUTES.length + SVG_WITH_ATTRIBUTES.length
+      );
     }
     if (kind === 'host' && random(3) === 0) {
       node.props = HOST_PROPS[random(HOST_PROPS.length)];
@@ -583,6 +671,87 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
     return createElement('div', {title: theme}, theme, renderContent(node));
   }
 
+  // Like components before hooks, with updates before the first render. On the client, React
+  // never stops if data next to one fails, and the fallback waits too. React today does the
+  // same. So the client starts with what these updates give.
+  class OlderClassComponent extends React.Component {
+    static defaultProps = {title: 'default'};
+    state =
+      target === 'server'
+        ? {values: ['first']}
+        : {values: ['first', this.props.node.variant], count: 2};
+    UNSAFE_componentWillMount() {
+      if (target !== 'server') {
+        return;
+      }
+      this.setState({count: 1});
+      this.setState((state, props) => ({
+        values: [...state.values, props.node.variant],
+        count: state.count + 1,
+      }));
+      this.setState(null);
+      this.setState(() => undefined);
+    }
+    render() {
+      const {values, count} = this.state;
+      return createElement(
+        'section',
+        {title: `${this.props.title} ${values.join(' ')}`},
+        count,
+        renderContent(this.props.node)
+      );
+    }
+  }
+
+  // Some of these don't do much on a server. What they give has to be right anyway.
+  function Hooks({node}) {
+    const [count, setCount] = React.useState(0);
+    const same = React.useMemo(() => ['same'], []);
+    const changing = React.useMemo(() => [count], [count]);
+    const callback = React.useCallback(() => count, []);
+    const newCallback = React.useCallback(() => count);
+    const ref = React.useRef(same);
+    const id = React.useId();
+    React.useDebugValue(count);
+    React.useImperativeHandle(null, () => null, []);
+    React.useInsertionEffect(() => {});
+    React.useLayoutEffect(() => {});
+    const onEvent = React.useEffectEvent?.(() => {});
+    React.useEffect(() => onEvent?.(), []);
+    if (count < 2) {
+      setCount(n => n + 1);
+    }
+    return createElement(
+      'div',
+      {
+        id,
+        title: [changing[0], callback(), newCallback(), same === ref.current],
+      },
+      renderContent(node)
+    );
+  }
+
+  function ContextConsumer({node}) {
+    return createElement(ThemeContext.Consumer, null, theme =>
+      createElement('div', {title: theme}, renderContent(node))
+    );
+  }
+
+  function Attributes({node}) {
+    const isSvg = node.element >= ELEMENTS_WITH_ATTRIBUTES.length;
+    const [type, props, ...children] = isSvg
+      ? SVG_WITH_ATTRIBUTES[node.element - ELEMENTS_WITH_ATTRIBUTES.length]
+      : ELEMENTS_WITH_ATTRIBUTES[node.element];
+    // A form can't have another one in it.
+    const isInForm = React.useContext(NoForms);
+    const element = createElement(
+      type === 'form' && isInForm ? 'div' : type,
+      props,
+      ...children
+    );
+    return isSvg ? createElement('svg', null, element) : element;
+  }
+
   function Id({node}) {
     return createElement('i', {id: React.useId()}, 'id');
   }
@@ -604,6 +773,8 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
   }
 
   function serverAction() {}
+  // Like for a real one, what's bound to it keeps these.
+  serverAction.bind = () => serverAction;
   serverAction.$$FORM_ACTION = prefix => ({
     name: '$ACTION_ID_1',
     method: 'POST',
@@ -856,7 +1027,11 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
                   dangerouslySetInnerHTML: {__html: `Title of ${id} &amp;`},
                 }
               : {'data-resource': id},
-            variant % 3 === 0 ? undefined : `Title of ${id} </title>`
+            variant % 3 === 0
+              ? undefined
+              : variant % 3 === 1
+                ? `Title of ${id} </title>`
+                : [`Title ${variant} & `, variant]
           )
         );
       case 'meta':
@@ -888,7 +1063,26 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
       ReactDOM.prefetchDNS('https://example.org/' + (variant % 3));
       ReactDOM.preload(name + '.woff2', {as: 'font', crossOrigin: ''});
       ReactDOM.preload(`sheet-${variant % 6}`, {as: 'style'});
+      ReactDOM.preload(`image-${variant}`, {
+        as: 'image',
+        imageSrcSet: variant % 2 === 0 ? 'a.png 1x, b.png 2x' : undefined,
+        imageSizes: variant % 4 === 0 ? '50vw' : undefined,
+        fetchPriority: ['high', 'low', undefined][variant % 3],
+      });
       ReactDOM.preinit(`script-${variant % 4}`, {as: 'script'});
+      if (variant > 8) {
+        const sheet = variant % 6;
+        ReactDOM.preinit(`sheet-${sheet}`, {
+          as: 'style',
+          precedence: ['low', 'medium', 'high'][sheet % 3],
+        });
+      }
+      // These end up in the headers too.
+      ReactDOM.preload(`a "b" <c>, ${variant % 3};`, {
+        as: 'script',
+        type: 'text/"a"',
+        integrity: 'x\ny',
+      });
       ReactDOM.preloadModule(name + '.mjs');
       ReactDOM.preinitModule(name + '-init.mjs');
     }
@@ -1098,10 +1292,52 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
       case 'image':
         return createElement('img', {
           src: 'image-' + variant,
-          srcSet: variant === 0 ? 'image 2x' : undefined,
+          srcSet: variant % 4 === 0 ? 'image 2x, "b" 3x' : undefined,
+          sizes: variant === 0 ? '50vw' : undefined,
+          fetchPriority: ['high', 'low', undefined][variant % 3],
+          crossOrigin: [undefined, '', 'use-credentials'][variant % 5],
+          referrerPolicy: variant === 7 ? 'no-referrer' : undefined,
           loading: variant < 3 ? 'lazy' : undefined,
           alt: '',
         });
+      case 'anchor':
+        return createElement(
+          'a',
+          {href: ['/a?b=c&d="e"', '#', undefined][variant % 3]},
+          variant < 6 ? TEXTS[variant] : ['a', createElement('b', {key: 1}, 1)]
+        );
+      case 'pre':
+        // A browser leaves out the first line if it's empty.
+        return createElement(
+          'pre',
+          null,
+          ['\n', '\ntext', 'text\n', '\n\ntext', null, ''][variant % 6],
+          variant < 6 ? null : renderContent(node)
+        );
+      case 'object':
+        return createElement(
+          'object',
+          {data: ['a.svg', '', undefined][variant % 3], type: 'image/svg+xml'},
+          renderContent(node)
+        );
+      case 'attributes':
+        return createElement(Attributes, {node});
+      case 'olderClass':
+        return createElement(OlderClassComponent, {node});
+      case 'hooks':
+        return createElement(Hooks, {node});
+      case 'contextConsumer':
+        return createElement(ContextConsumer, {node});
+      case 'wrappers':
+        return createElement(
+          React.StrictMode,
+          null,
+          createElement(
+            React.Profiler,
+            {id: node.id, onRender() {}},
+            renderContent(node)
+          )
+        );
       case 'large':
         return createElement(
           'p',

@@ -46,8 +46,23 @@ const NODE_KINDS = [
   ...['asyncComponent', 'asyncComponent', 'asyncComponent', 'clientComponent'],
   ...['clientComponent', 'fragment', 'array', 'promise', 'lazy', 'suspense'],
   ...['string', 'number', 'null', 'throws', 'rejectsLater', 'again'],
-  ...['set', 'deepNodes', 'longString'],
+  ...['set', 'deepNodes', 'longString', 'media'],
 ];
+
+// React preloads what these need, so the client also gets a hint for them.
+const MEDIA = [
+  ['img', {src: 'a', alt: ''}],
+  ['img', {src: 'b', srcSet: 'b 1x, c 2x', sizes: '50vw', alt: 'text'}],
+  ['img', {src: 'd', crossOrigin: 'use-credentials', referrerPolicy: 'origin'}],
+  ['img', {src: 'e', fetchPriority: 'high', type: 'image/png'}],
+  // Nothing for these.
+  ['img', {src: 'f', loading: 'lazy'}],
+  ['img', {src: 'data:image/png;base64,AA'}],
+  ['link', {rel: 'stylesheet', href: 'g', precedence: 'low'}],
+  ['link', {rel: 'stylesheet', href: 'h', media: 'print'}],
+  ['link', {rel: 'author', href: 'i'}],
+];
+const HINTS_OF_MEDIA = ['L a', 'L b', 'L d', 'L e', null, null, 'L g', null];
 
 // Those can be there twice, and then have to arrive as one.
 const KINDS_WITH_IDENTITY = new Set([
@@ -131,7 +146,7 @@ function createRandomValue(random, isReply) {
       ['array', 'object'].includes(kind) ||
       // Server Functions don't support it.
       (kind === 'map' && !isReply);
-    // If a Server Component sends it in an iterable, React runs out of stack and never ends.
+    // React doesn't support it in an iterable of a Server Component.
     const isSupported = isReply || iterablesAround === 0;
     if (canContainItself && isSupported && !isNode) {
       existing.push(spec);
@@ -228,6 +243,12 @@ function forEachValue(spec, callback) {
   }
 }
 
+// Not those from an object for all exports. If a promise or an async generator gives one of
+// them, JavaScript looks for its `then`, and React says that it can't be awaited.
+const getClientReferenceIndex = ({variant}) => variant % 2;
+
+const getMedia = ({variant}) => MEDIA[variant % MEDIA.length];
+
 function getSimpleValue({kind, variant}) {
   switch (kind) {
     case 'string':
@@ -307,11 +328,28 @@ function createValues(
     return spec.variant % 3 > 0;
   }
 
+  const usedPromises = new Map();
   const getCached = React.cache?.(spec => getProps(spec));
 
   function Component({spec, passed}) {
     callHooks(spec);
     callHint(spec);
+    if (spec.variant === 7) {
+      // Like data that some other component has asked for already.
+      let promise = usedPromises.get(spec.id);
+      if (promise === undefined) {
+        promise = wait(spec.id).then(() => spec.id);
+        usedPromises.set(spec.id, promise);
+      }
+      if (React.use(promise) !== spec.id) {
+        throw new Error('use returned something else');
+      }
+    } else if (spec.variant === 9 && React.cacheSignal !== undefined) {
+      const signal = React.cacheSignal();
+      if (!(signal instanceof AbortSignal) || signal.aborted) {
+        throw new Error('The signal of the cache is wrong');
+      }
+    }
     const nodes = copyNodes(spec, passed ?? getNodes(spec));
     return nodes.length === 1 ? nodes[0] : nodes;
   }
@@ -511,13 +549,21 @@ function createValues(
         return args.length === 0 ? action : action.bind(null, ...args);
       }
       case 'clientReference':
-        return client[spec.variant % client.length];
+        return client[getClientReferenceIndex(spec)];
       case 'host':
         return createElement(
           'div',
           {key: getKey(spec), ...getProps(spec)},
           ...getNodes(spec)
         );
+      case 'media': {
+        const [type, props] = getMedia(spec);
+        const hint = HINTS_OF_MEDIA[spec.variant % MEDIA.length];
+        if (hint) {
+          onHint?.(hint);
+        }
+        return createElement(type, {key: getKey(spec), ...props});
+      }
       case 'clientComponent':
         return createElement(
           client[spec.variant % client.length],
@@ -607,5 +653,7 @@ module.exports = {
   createRandomValue,
   createValues,
   forEachValue,
+  getClientReferenceIndex,
+  getMedia,
   getSimpleValue,
 };

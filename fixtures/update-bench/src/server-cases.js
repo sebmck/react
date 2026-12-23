@@ -187,6 +187,7 @@ function findDifference(a, b, tree) {
 
 const NODE_DETAILS = [
   ...['variant', 'isLarge', 'props', 'revealOrder', 'tail', 'isIterable'],
+  'element',
 ];
 
 // What React's scripts contain is always the same.

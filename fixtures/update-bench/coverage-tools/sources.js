@@ -124,10 +124,23 @@ module.exports = {
           cores: 1,
         }))
       ),
-      {script: 'compare-server.js', args: [plain, recording], cores: 2},
-      {script: 'compare-flight.js', args: [plain, recording], cores: 2},
+      // Each platform has files of its own.
+      ...['node', 'edge', 'browser'].flatMap(RUNTIME =>
+        ['compare-server.js', 'compare-flight.js'].flatMap(script =>
+          range(1, 3000, 500).map(seeds => ({
+            script,
+            args: [plain, recording, ...seeds],
+            env: {RUNTIME},
+            cores: 1,
+          }))
+        )
+      ),
+      {script: 'check-loader.js', args: [recording], cores: 1},
     ],
-    isDone: isSuccess,
+    isDone: (output, code, {script}) =>
+      isSuccess(output, code) ||
+      // If it finds something, it still went through all of them.
+      (script === 'check-loader.js' && /^seeds 1 to /m.test(output)),
   },
   chromium: createBrowserSource('chromium', 'Chromium'),
   firefox: createBrowserSource('firefox', 'Firefox'),

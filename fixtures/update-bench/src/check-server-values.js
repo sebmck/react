@@ -5,7 +5,11 @@
  * random-server-values.js.
  */
 
-const {getSimpleValue} = require('./random-server-values');
+const {
+  getClientReferenceIndex,
+  getMedia,
+  getSimpleValue,
+} = require('./random-server-values');
 
 const WAITING = Symbol('waiting');
 const FRAGMENT = Symbol.for('react.fragment');
@@ -136,15 +140,20 @@ class ValueChecker {
   checkIdentity(spec, value, path) {
     this.counts.values++;
     if (this.arrived.has(spec.id)) {
-      // What an iterable yields is always sent again.
-      if (this.arrived.get(spec.id) !== value && !path.includes('[')) {
+      // What an iterable yields is always sent again, wherever else it is.
+      const first = this.arrived.get(spec.id);
+      if (
+        first.value !== value &&
+        !path.includes('[') &&
+        !first.path.includes('[')
+      ) {
         this.fail(path, `it's another ${spec.kind} than before`);
       }
       this.counts.again++;
       return false;
     }
     if (value !== null && typeof value === 'object') {
-      this.arrived.set(spec.id, value);
+      this.arrived.set(spec.id, {value, path});
     }
     return true;
   }
@@ -226,6 +235,10 @@ class ValueChecker {
         const others = spec.children.filter(child => !isPrimitive(child));
         const unique = new Set(others.map(child => this.resolve(child)));
         const received = items.filter(isObject);
+        if (others.some(child => /component/i.test(this.resolve(child).kind))) {
+          // A component can also give a text, or nothing.
+          return;
+        }
         if (this.checkLength(received.length, unique.size, path)) {
           this.checkMany([...unique], received, path);
         }
@@ -387,7 +400,7 @@ class ValueChecker {
         return;
       }
       case 'clientReference':
-        if (value !== this.client[spec.variant % this.client.length]) {
+        if (value !== this.client[getClientReferenceIndex(spec)]) {
           this.fail(path, `it's ${describe(value)} instead of the component`);
         }
         return;
@@ -491,7 +504,8 @@ class ValueChecker {
       if ('error' in result) {
         // An item that is a rejected promise ends an iterator early.
         const failing = this.resolve(spec.children[i] ?? spec.last);
-        return failing?.kind === 'rejected'
+        return failing?.kind === 'rejected' ||
+          (failing != null && this.failedInside(failing, result.error))
           ? undefined
           : this.fail(path, `item ${i} failed: ${result.error?.message}`);
       }
@@ -511,6 +525,10 @@ class ValueChecker {
 
   async checkStream(spec, value, path) {
     if (!this.checkType(value, ReadableStream, path)) {
+      return;
+    }
+    if (value.locked) {
+      // It's in there twice, and the other check reads it.
       return;
     }
     const reader = value.getReader();
@@ -605,13 +623,15 @@ class ValueChecker {
         );
       }
       const Type =
-        spec.kind === 'host'
-          ? 'div'
-          : spec.kind === 'paragraph'
-            ? 'p'
-            : spec.kind === 'suspense'
-              ? Symbol.for('react.suspense')
-              : this.client[spec.variant % this.client.length];
+        spec.kind === 'media'
+          ? getMedia(spec)[0]
+          : spec.kind === 'host'
+            ? 'div'
+            : spec.kind === 'paragraph'
+              ? 'p'
+              : spec.kind === 'suspense'
+                ? Symbol.for('react.suspense')
+                : this.client[spec.variant % this.client.length];
       let type = node.type;
       if (type?.$$typeof === LAZY) {
         // The script of a Client Component still loads.
@@ -635,6 +655,13 @@ class ValueChecker {
       const {children, ...props} = node.props;
       if (spec.kind === 'suspense') {
         delete props.fallback;
+      }
+      if (spec.kind === 'media') {
+        const expected = JSON.stringify(getMedia(spec)[1]);
+        if (JSON.stringify(props) !== expected) {
+          this.fail(name, `its props are ${JSON.stringify(props)}`);
+        }
+        continue;
       }
       this.run(() => this.checkNodes(spec.nodes, children, name));
       this.checkEntries(spec.entries ?? [], props, name);

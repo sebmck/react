@@ -489,8 +489,14 @@ function compareWithMap(mapItems, allPageItems, path, result) {
             : b.digest === FROM_ABORT
               ? !result.canAbort
               : !hasError(a.content, true) &&
-                // An aborted page can also say what failed inside of this one.
-                !(result.canAbort && isInside(result.tree, a.id, b.digest))
+                // An aborted page can also say what failed inside of this one, or of one
+                // whose fallback it's in.
+                !(
+                  result.canAbort &&
+                  [...name.matchAll(/\[(n\d+)\]/g)].some(([, id]) =>
+                    isInside(result.tree, id, b.digest)
+                  )
+                )
         ) {
           problems.push(
             `${name} shows its fallback for no reason (${b.digest})`
@@ -545,8 +551,9 @@ function checkResources(document, names, problems) {
   }
   for (const name of new Set(names)) {
     if (!found.includes(name)) {
-      // A script that was preinitialized doesn't have our attribute.
-      if (document.querySelector(`script[src="${name}"]`) === null) {
+      // One that was preinitialized doesn't have our attribute.
+      const selector = `script[src="${name}"],link[rel="stylesheet"][href="${name}"]`;
+      if (document.querySelector(selector) === null) {
         problems.push(`the resource ${name} is missing`);
       }
     }

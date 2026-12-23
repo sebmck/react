@@ -69,9 +69,9 @@ const SERVER_WAYS = {
   browser: ['web', 'prerender'],
 }[RUNTIME];
 const REPLY_WAYS = {
-  node: ['decodeReply', 'busboy', 'iterable'],
-  edge: ['decodeReply', 'iterable'],
-  browser: ['decodeReply'],
+  node: ['decodeReply', 'busboy', 'iterable', 'formAction', 'temporary'],
+  edge: ['decodeReply', 'iterable', 'formAction', 'temporary'],
+  browser: ['decodeReply', 'temporary'],
 }[RUNTIME];
 
 function tick() {
@@ -112,6 +112,11 @@ async function bundle(folder, modules, alias) {
   return module.exports;
 }
 
+// Like the code that compilers write for an import.
+function getDefaultExport(module) {
+  return module && module.__esModule ? module.default : module;
+}
+
 async function loadBuild(name, folder) {
   const flight = {'react-server-dom-webpack': 'react-server-dom-webpack'};
   const server = await bundle(
@@ -146,13 +151,15 @@ async function loadBuild(name, folder) {
     internals.d[name] = url => receivedHints.add(`${name} ${url}`);
   });
   const references = CLIENT_COMPONENTS.map((_, i) =>
-    server.Server.registerClientReference(
-      () => {
-        throw new Error('This only runs on the client.');
-      },
-      'module' + i,
-      'default'
-    )
+    i > 1
+      ? getDefaultExport(server.Server.createClientModuleProxy('module' + i))
+      : server.Server.registerClientReference(
+          () => {
+            throw new Error('This only runs on the client.');
+          },
+          'module' + i,
+          'default'
+        )
   );
   return {name, server, client, references, receivedHints};
 }
@@ -168,25 +175,48 @@ const CLIENT_COMPONENTS = [
   function Second() {
     return null;
   },
+  // The server gets this one like in Next.js: from an object for all exports of the file. The
+  // file isn't an ES module, so this is all that it exports.
+  function Third() {
+    return null;
+  },
+  // The same, and its file has a top-level await.
+  function Fourth() {
+    return null;
+  },
 ];
 const ACTIONS = {
   run: (...args) => args,
   other: (...args) => args,
 };
 
-globalThis.__webpack_require__ = id =>
-  id === 'action' ? ACTIONS : {default: CLIENT_COMPONENTS[Number(id)]};
+const modules = new Map([['action', ACTIONS]]);
+globalThis.__webpack_require__ = id => {
+  if (!modules.has(id)) {
+    const component = CLIENT_COMPONENTS[Number(id)];
+    const module = {__esModule: true, default: component};
+    modules.set(
+      id,
+      id === '2' ? component : id === '3' ? tick().then(() => module) : module
+    );
+  }
+  return modules.get(id);
+};
 globalThis.__webpack_chunk_load__ = () => tick().then(tick);
 globalThis.__webpack_get_script_filename__ = id => id;
 
 // The second one has a script that loads later.
 const CLIENT_MODULES = CLIENT_COMPONENTS.map((_, i) => ({
   id: String(i),
-  chunks: i === 0 ? [] : ['chunk', 'chunk.js'],
+  chunks: i % 2 === 0 ? [] : ['chunk', 'chunk.js'],
   name: 'default',
+  async: i === 3,
 }));
 const CLIENT_MANIFEST = Object.fromEntries(
-  CLIENT_MODULES.map((entry, i) => [`module${i}#default`, entry])
+  CLIENT_MODULES.flatMap((entry, i) => [
+    [`module${i}#default`, entry],
+    [`module${i}`, {...entry, name: '*'}],
+  ])
 );
 const SERVER_MANIFEST = Object.fromEntries(
   Object.keys(ACTIONS).map(name => [
@@ -196,7 +226,10 @@ const SERVER_MANIFEST = Object.fromEntries(
 );
 const CONSUMER_MANIFEST = {
   moduleMap: Object.fromEntries(
-    CLIENT_MODULES.map(entry => [entry.id, {default: entry}])
+    CLIENT_MODULES.map(entry => [
+      entry.id,
+      {default: entry, '': {...entry, name: ''}, '*': {...entry, name: '*'}},
+    ])
   ),
   moduleLoading: null,
   serverModuleMap: null,
@@ -216,7 +249,7 @@ function createCase(seed) {
     value: createRandomValue(random, isReply),
     way: ways[random(ways.length)],
     // After how many steps it's aborted.
-    abortStep: !isReply && random(6) === 0 ? random(20) : -1,
+    abortStep: !isReply && random(4) === 0 ? random(20) : -1,
     isSlow: random(2) === 0,
     highWaterMark: [1, 100, 16384][random(3)],
     // How large the pieces are at most.
@@ -503,9 +536,99 @@ async function runServer(build, testCase, random, problems) {
   };
 }
 
+// What the client sends, if it isn't only the value.
+function createSentValue(build, way, value) {
+  const {Server} = build.server;
+  const {Client} = build.client;
+  if (way === 'formAction') {
+    return createFormAction(Server, Client, value);
+  }
+  if (way === 'temporary') {
+    return createValueWithTemporaryReferences(Server, Client, value);
+  }
+  return {encode: () => Client.encodeReply(value)};
+}
+
+// Someone submits a form without JavaScript. Its action is bound to the value.
+function createFormAction(Server, Client, value) {
+  const action = Client.createServerReference('action#run', () => {}).bind(
+    null,
+    value
+  );
+  async function encode() {
+    let fields = null;
+    while (fields === null) {
+      try {
+        fields = action.$$FORM_ACTION('p');
+      } catch (thrown) {
+        if (typeof thrown?.then !== 'function') {
+          throw thrown;
+        }
+        await thrown;
+      }
+    }
+    const body = new FormData();
+    body.append('field', 'typed');
+    fields.data?.forEach((entry, name) => body.append(name, entry));
+    body.append(fields.name, '');
+    body.append('$ACTION_KEY', 'key');
+    return body;
+  }
+  async function decode(body, problems) {
+    const run = await Server.decodeAction(body, SERVER_MANIFEST);
+    const [received, form] = await run();
+    if (form.get('field') !== 'typed' || [...form.keys()].length !== 1) {
+      problems.push('the action got other fields');
+    }
+    const state = await Server.decodeFormState('result', body, SERVER_MANIFEST);
+    if (JSON.stringify(state) !== '["result","key","action#run",0]') {
+      problems.push(`the state of the form is ${JSON.stringify(state)}`);
+    }
+    return received;
+  }
+  return {encode, decode};
+}
+
+// The value, and something next to it that can't be sent. The server only gets a placeholder for
+// that, and the client gets its own one back.
+function createValueWithTemporaryReferences(Server, Client, value) {
+  const own = [() => 'own', Symbol('own'), new (class Own {})(), new WeakMap()];
+  const references = Client.createTemporaryReferenceSet();
+  async function decode(body, problems) {
+    const temporaryReferences = Server.createTemporaryReferenceSet();
+    const received = await Server.decodeReply(body, SERVER_MANIFEST, {
+      temporaryReferences,
+    });
+    const stream = await Server.renderToReadableStream(
+      received.own,
+      CLIENT_MANIFEST,
+      {
+        temporaryReferences,
+        onError: error => problems.push(`it can't send it back: ${error}`),
+      }
+    );
+    const back = await Client.createFromReadableStream(stream, {
+      serverConsumerManifest: CONSUMER_MANIFEST,
+      temporaryReferences: references,
+    });
+    own.forEach((item, i) => {
+      if (back[i] !== item) {
+        problems.push(`the client got something else back for its item ${i}`);
+      }
+    });
+    return received.value;
+  }
+  return {
+    encode: () =>
+      Client.encodeReply({value, own}, {temporaryReferences: references}),
+    decode,
+  };
+}
+
 async function runReply(build, testCase, random, problems) {
   const {React, Server} = build.server;
   const {Client} = build.client;
+  const {way} = testCase;
   const gates = createGates(random);
   const value = createValues(testCase.value, {
     React,
@@ -516,7 +639,8 @@ async function runReply(build, testCase, random, problems) {
     wait: gates.wait,
   });
   let encoded = null;
-  Client.encodeReply(value).then(
+  const sent = createSentValue(build, way, value);
+  sent.encode().then(
     body => (encoded = {body}),
     error => (encoded = {error})
   );
@@ -541,11 +665,13 @@ async function runReply(build, testCase, random, problems) {
   }
   const {body} = encoded;
   const entries = typeof body === 'string' ? [['0', body]] : [...body];
-  let isSent = testCase.way !== 'busboy' || typeof body === 'string';
+  let isSent = way !== 'busboy' || typeof body === 'string';
   let response;
-  if (testCase.way === 'decodeReply' || typeof body === 'string') {
+  if (sent.decode !== undefined) {
+    response = sent.decode(body, problems);
+  } else if (way === 'decodeReply' || typeof body === 'string') {
     response = Server.decodeReply(body, SERVER_MANIFEST);
-  } else if (testCase.way === 'iterable') {
+  } else if (way === 'iterable') {
     response = Server.decodeReplyFromAsyncIterable(
       (async function* () {
         for (const entry of entries) {
@@ -591,6 +717,10 @@ async function runReply(build, testCase, random, problems) {
     isReply: true,
     waitALittle: tick,
     async runAction(action, where, check) {
+      if (RUNTIME === 'browser' && way === 'temporary') {
+        // The browser can't send one that it bound to something, so this is a placeholder.
+        return null;
+      }
       const result = await check.wait(where, action('extra'));
       if ('error' in result) {
         check.fail(where, `the function failed: ${result.error?.message}`);
