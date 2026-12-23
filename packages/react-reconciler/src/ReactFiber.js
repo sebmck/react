@@ -28,7 +28,13 @@ import {
   isHostSingletonType,
 } from './ReactFiberConfig';
 import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
-import {NoFlags, Placement, StaticMask} from './ReactFiberFlags';
+import {
+  LayoutStatic,
+  NoFlags,
+  PassiveStatic,
+  Placement,
+  StaticMask,
+} from './ReactFiberFlags';
 import {
   ClassComponent,
   HostRoot,
@@ -643,6 +649,8 @@ export function createFiberFromOffscreen(
   key: ReactKey,
 ): Fiber {
   const fiber = createFiber(OffscreenComponent, pendingProps, key, mode);
+  // It has to know if everything around it is hidden, also without effects in it.
+  fiber.flags = LayoutStatic | PassiveStatic;
   fiber.lanes = lanes;
   return fiber;
 }

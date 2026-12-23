@@ -147,6 +147,7 @@ import {
   Incomplete,
   StoreConsistency,
   HostEffectMask,
+  StaticMask,
   ForceClientRender,
   BeforeMutationMask,
   MutationMask,
@@ -3473,8 +3474,8 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
       // begin phase. This branch will return us to the normal work loop.
       //
       // Since we're restarting, remove anything that is not a host effect
-      // from the effect tag.
-      next.flags &= HostEffectMask;
+      // from the effect tag. What's static is about the instance, which stays.
+      next.flags &= HostEffectMask | StaticMask;
       markCaptured(next);
       workInProgress = next;
       return;

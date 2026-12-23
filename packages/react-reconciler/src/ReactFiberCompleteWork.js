@@ -83,6 +83,7 @@ import {
   Cloned,
   ViewTransitionStatic,
   ViewTransitionStaticParent,
+  LayoutStatic,
   Hydrating,
   PortalStatic,
 } from './ReactFiberFlags';
@@ -1441,6 +1442,7 @@ function completeWork(
         const nextResource: Resource | null = workInProgress.memoizedState;
         if (current === null) {
           // We are mounting and must Update this Hoistable in this commit
+          workInProgress.flags |= LayoutStatic;
           // @TODO refactor this block to create the instance here in complete
           // phase if we are not hydrating.
           markUpdate(workInProgress);
@@ -1968,7 +1970,7 @@ function completeWork(
       // We're a component that might need an exit transition. This flag will
       // bubble up to the parent tree to indicate that there's a child that
       // might need an exit View Transition upon unmount.
-      workInProgress.flags |= ViewTransitionStatic;
+      workInProgress.flags |= ViewTransitionStatic | LayoutStatic;
       if (enableViewTransitionParentEnterExit) {
         const props = workInProgress.pendingProps;
         if (
