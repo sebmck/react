@@ -7936,6 +7936,20 @@ function retryTaskWithRequest(request: Request, task: Task): void {
     // in the same resolveModel walk if it is cyclic.
     modelRoot = task.model;
 
+    const model = task.model;
+    if (
+      (model instanceof Map ||
+        model instanceof Set ||
+        // TODO: FormData is not available in old Node. Remove the typeof later.
+        (typeof FormData === 'function' && model instanceof FormData)) &&
+      !request.writtenObjects.has(model)
+    ) {
+      // The value of a promise wasn't there yet in createTask. Other objects get their entry
+      // below, but what these render to is only a reference. An element doesn't get one here,
+      // because it can wait, and then what refers to it would wait too.
+      writeToDedupeMap(request, model, task.id, serializeByValueID(task.id));
+    }
+
     if (__DEV__) {
       // Track that we can emit debug info for the current task.
       canEmitDebugInfo = true;

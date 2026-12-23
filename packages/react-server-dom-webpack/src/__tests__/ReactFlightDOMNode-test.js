@@ -3628,4 +3628,78 @@ describe('ReactFlightDOMNode', () => {
       expect(Array.from(result.bytes)).toEqual([1, 2, 3]);
     }
   });
+
+  it('sends a Map or Set once if a promise gives it, and it is somewhere else too', async () => {
+    const map = new Map([['key', 'value']]);
+    map.set('self', map);
+    const set = new Set(['value']);
+    const formData = new FormData();
+    formData.append('key', 'value');
+    const wait = async value => {
+      await null;
+      return value;
+    };
+    const readable = new Stream.PassThrough();
+    const response = ReactServerDOMClient.createFromNodeStream(readable, {
+      moduleMap: null,
+      moduleLoading: null,
+    });
+    await serverAct(() => {
+      ReactServerDOMServer.renderToPipeableStream(
+        {
+          promises: [wait(map), wait(set), wait(formData)],
+          later: wait(wait({map, set, formData})),
+          before: {set},
+        },
+        webpackMap,
+      ).pipe(readable);
+    });
+    const result = await response;
+    const [receivedMap, receivedSet, receivedFormData] = await Promise.all(
+      result.promises,
+    );
+    const later = await result.later;
+    expect(receivedMap.get('key')).toBe('value');
+    expect(receivedMap.get('self')).toBe(receivedMap);
+    expect(later.map).toBe(receivedMap);
+    expect(later.set).toBe(receivedSet);
+    expect(result.before.set).toBe(receivedSet);
+    expect(later.formData).toBe(receivedFormData);
+  });
+
+  it('shows a fallback for an element that a promise gave before', async () => {
+    let resolve;
+    const promise = new Promise(_resolve => (resolve = _resolve));
+    const Slow = async () => <span>{await promise}</span>;
+    const slow = <Slow />;
+    const wait = async value => {
+      await null;
+      return value;
+    };
+    const Later = async () => {
+      await wait(await wait());
+      return <React.Suspense fallback="Loading">{slow}</React.Suspense>;
+    };
+    const readable = new Stream.PassThrough();
+    const response = ReactServerDOMClient.createFromNodeStream(readable, {
+      moduleMap: null,
+      moduleLoading: null,
+    });
+    await serverAct(() => {
+      ReactServerDOMServer.renderToPipeableStream(
+        {promise: wait(slow), page: <Later />},
+        webpackMap,
+      ).pipe(readable);
+    });
+    let html = '';
+    const App = () => <main>{React.use(response).page}</main>;
+    await serverAct(() => {
+      ReactDOMServer.renderToPipeableStream(<App />)
+        .pipe(new Stream.PassThrough())
+        .on('data', chunk => (html += chunk));
+    });
+    expect(html).toContain('Loading');
+    await serverAct(() => resolve('Done'));
+    expect(html).toContain('Done');
+  });
 });

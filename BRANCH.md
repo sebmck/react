@@ -891,6 +891,7 @@ We found these while working on this branch. Each one happens in React today, wi
 - If the `value` of a context throws when it's read, other components can read a wrong value of their contexts after that, even one of React's own objects.
 - If a page is thousands of elements deep, most of it [can be missing](https://github.com/sebmck/react/commit/50bf62c94c) in the HTML from the server, without an error.
 - If a Server Component's result is read so deep in a page that the stack overflows, the server [keeps that error](https://github.com/sebmck/react/commit/3249ecba17) instead of trying again.
+- If a promise gives a `Map`, `Set` or `FormData` that's also somewhere else in the props of a Client Component, a Server Component sends it twice, and the client gets two of them.
 - In Safari's engine, if the element under the mouse is removed, `onMouseEnter` [is called again](https://github.com/sebmck/react/commit/e1b0fd73fb) for elements that the mouse never left.
 - If a context is used as a child in several places next to each other, only the first [gets the new value](https://github.com/sebmck/react/commit/bcc3003260) when it changes.
 - If a store changes while content appears again, the page [can show the old value](https://github.com/sebmck/react/commit/c2fa6c9676) for a moment.
