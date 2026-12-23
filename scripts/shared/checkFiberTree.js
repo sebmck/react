@@ -35,6 +35,7 @@ const ClassComponent = 1;
 const HostRoot = 3;
 const HostPortal = 4;
 const HostComponent = 5;
+const Fragment = 7;
 const ContextProvider = 10;
 const ForwardRef = 11;
 const SuspenseComponent = 13;
@@ -205,6 +206,62 @@ function getWaitingLanes(fiber, pendingLanes, read) {
   return 0;
 }
 
+// These forget the contexts from before when they render.
+const COMPONENTS = new Set([0, 1, 9, 11, 14, 15]);
+
+const isIterable = child => typeof child[Symbol.iterator] === 'function';
+
+// Elements, portals and texts can't be a context. What's in another list has a fragment of its
+// own. All others can be one, or turn out to be one: a promise, or something that's lazy.
+function canBeContext(child) {
+  return (
+    child !== null &&
+    typeof child === 'object' &&
+    !isIterable(child) &&
+    child.$$typeof !== Symbol.for('react.transitional.element') &&
+    child.$$typeof !== Symbol.for('react.portal')
+  );
+}
+
+// Whether a fiber with these children may have read a context for one of them.
+function mayHaveContext(givenChildren) {
+  let children = givenChildren;
+  if (
+    children !== null &&
+    typeof children === 'object' &&
+    children.type === Symbol.for('react.fragment') &&
+    children.key === null &&
+    children.props.ref === undefined
+  ) {
+    // React leaves out this fragment, but not another one in it.
+    children = children.props.children;
+  }
+  if (children === null || typeof children !== 'object') {
+    return false;
+  }
+  if (Array.isArray(children)) {
+    return children.some(canBeContext);
+  }
+  // Another iterable is the app's own code, which can only run while React renders.
+  return isIterable(children) || canBeContext(children);
+}
+
+// Everything that isn't a component only reads a context if that's one of its children. If
+// it has other children later, it still remembers the context. Then React looks at it once
+// too often when that changes, but it shows nothing of it.
+function mayRead(fiber, read) {
+  if (COMPONENTS.has(fiber.tag)) {
+    return true;
+  }
+  const props = read(fiber, 'memoizedProps');
+  // Those of a fragment and of a portal are its children.
+  return mayHaveContext(
+    fiber.tag === Fragment || fiber.tag === HostPortal || props === null
+      ? props
+      : props.children
+  );
+}
+
 // Whether something is shown with the value that a context had before.
 function hasOldValue(fiber, read) {
   const dependencies = read(fiber, 'dependencies');
@@ -221,6 +278,7 @@ function hasOldValue(fiber, read) {
     // The default can't change.
     if (
       provider !== null &&
+      mayRead(fiber, read) &&
       !Object.is(
         read(item, 'memoizedValue'),
         read(provider, 'memoizedProps').value
