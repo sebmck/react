@@ -1,24 +1,33 @@
 'use strict';
 
 // Finds the functions of React that run when a page opens and in its first updates, and
-// writes their names to scripts/rollup/startFunctions.json. Browsers compile those before
-// they're called, see scripts/rollup/plugins/start-functions-plugin.js.
+// writes their names to scripts/rollup/startFunctions.json:
 //
-//   node start-functions.js <build>           Writes the list.
-//   node start-functions.js <build> --check   Exits with 1 if more than 5% of the functions
-//                                             that run aren't in it. For CI.
+// - `start` has all of those. Browsers compile them before they're called, see
+//   scripts/rollup/plugins/start-functions-plugin.js.
+// - `updates` has which functions call which others in a small update. The build puts some
+//   of those into each other, see scripts/rollup/plugins/join-functions-plugin.js.
 //
-// The build needs react-dom/server (SERVER=1). Make the list again after large changes. A
-// name that's missing only means that this function is compiled when it's called, and one
-// that doesn't exist anymore does nothing. So this isn't worth stopping a build for.
+//   node start-functions.js           Writes the list.
+//   node start-functions.js --check   Exits with 1 if more than 5% of the functions that
+//                                     run aren't in it. For CI.
+//
+// It makes a build of the files as they are now. That one is without Closure, because
+// Closure puts functions into each other, and then their names are gone. Make the list again
+// after large changes. A name that's missing only means that a function is compiled when it's
+// called, and one that doesn't exist anymore does nothing. So this isn't worth stopping
+// a build for.
 //
 // A function that's compiled but never runs costs memory, and time on another thread. So
 // this only does what nearly everyone does first: open a page, also one from the server,
 // click, and go to another page and back.
 
+const {execFileSync} = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const {parse} = require('@babel/parser');
+const traverse = require('@babel/traverse').default;
 const {
   findBuilds,
   bundleWithBuild,
@@ -44,8 +53,7 @@ async function renderRealisticPage(build) {
   return module.exports.renderPage('tasks');
 }
 
-// The names of all functions in the ES modules that start-functions-plugin.js changes. A
-// build that already used a list has them in variables.
+// The names of all functions at the top of the ES modules that the build changes.
 function getFunctionsOfReact(build) {
   const names = new Set();
   for (const entry of ['react', 'react/jsx-runtime', 'react-dom/client']) {
@@ -58,79 +66,164 @@ function getFunctionsOfReact(build) {
     for (const node of parse(code, {sourceType: 'module'}).program.body) {
       if (node.type === 'FunctionDeclaration') {
         names.add(node.id.name);
-      } else if (node.type === 'VariableDeclaration') {
-        for (const {id, init} of node.declarations) {
-          if (/Function/.test(init?.type)) {
-            names.add(id.name);
-          }
-        }
       }
     }
   }
   return names;
 }
 
-// Runs the steps in a new page, and adds the names of all functions that ran.
-async function addCalledFunctions(called, browser, script, html, steps) {
+// Runs the steps in a new page, and returns which functions ran, with the parts of each
+// that did. The first steps don't count if they're `ignored`.
+async function getCoverage(browser, script, html, steps, ignored = 0) {
   const page = await browser.newPage({viewport: {width: 1400, height: 900}});
   await page.setContent(`<body><div id="root">${html}</div></body>`);
   const session = await page.context().newCDPSession(page);
   await session.send('Profiler.enable');
-  await session.send('Profiler.startPreciseCoverage', {callCount: true});
+  await session.send('Profiler.startPreciseCoverage', {
+    callCount: true,
+    detailed: true,
+  });
   await page.addScriptTag({content: script});
-  for (const step of steps) {
+  const coverage = [];
+  for (const [i, step] of steps.entries()) {
     await page.evaluate(name => window.start[name](), step);
-  }
-  const {result} = await session.send('Profiler.takePreciseCoverage');
-  for (const {functions} of result) {
-    for (const {functionName, ranges} of functions) {
-      if (ranges[0].count > 0) {
-        called.add(functionName);
-      }
+    // This also starts counting from zero again.
+    const {result} = await session.send('Profiler.takePreciseCoverage');
+    if (i >= ignored) {
+      coverage.push(...result.flatMap(({functions}) => functions));
     }
   }
   await page.close();
+  return coverage.filter(({ranges}) => ranges[0].count > 0);
 }
 
-async function main() {
-  const isCheck = process.argv.includes('--check');
-  const [build] = findBuilds(
-    process.argv.slice(2).filter(argument => argument !== '--check')
-  );
-  if (build === undefined) {
-    console.error('Usage: node start-functions.js <build> [--check]');
-    process.exit(2);
+// Which functions called which others. V8 only tells which parts of a function ran.
+function getCalls(script, coverage, functionsOfReact) {
+  const coverageOfFunctions = new Map();
+  for (const {ranges} of coverage) {
+    const {startOffset} = ranges[0];
+    const all = coverageOfFunctions.get(startOffset) ?? [];
+    coverageOfFunctions.set(startOffset, [...all, ranges]);
   }
+  const calls = new Map();
+  traverse(parse(script), {
+    CallExpression(call) {
+      const {callee, start} = call.node;
+      const caller = call.getFunctionParent()?.node;
+      if (
+        caller?.type !== 'FunctionDeclaration' ||
+        !functionsOfReact.has(caller.id.name) ||
+        !functionsOfReact.has(callee.name)
+      ) {
+        return;
+      }
+      const didRun = coverageOfFunctions.get(caller.start)?.some(
+        ranges =>
+          // The last range around it is the smallest one.
+          ranges.findLast(
+            ({startOffset, endOffset}) =>
+              startOffset <= start && start < endOffset
+          ).count > 0
+      );
+      if (didRun) {
+        const {name} = caller.id;
+        calls.set(name, (calls.get(name) ?? new Set()).add(callee.name));
+      }
+    },
+  });
+  return Object.fromEntries(
+    [...calls]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([name, called]) => [name, [...called].sort()])
+  );
+}
+
+async function createList(build) {
+  const functionsOfReact = getFunctionsOfReact(build);
   const {text} = await bundleWithBuild(build, 'src/start-app.js');
+  const {text: updateScript} = await bundleWithBuild(
+    build,
+    'src/update-app.js'
+  );
   const html = await renderRealisticPage(build);
-  const called = new Set();
   const browser = await launchBrowser();
   try {
-    const run = (page, ...steps) =>
-      addCalledFunctions(called, browser, text, page, steps);
-    await run('', 'openSmall', 'clickSmall');
-    await run('', 'open', 'click', 'navigate', 'goBack');
-    await run(html, 'hydrate', 'click');
+    const run = (page, ...steps) => getCoverage(browser, text, page, steps);
+    const called = new Set(
+      [
+        ...(await run('', 'openSmall', 'clickSmall')),
+        ...(await run('', 'open', 'click', 'navigate', 'goBack')),
+        ...(await run(html, 'hydrate', 'click')),
+      ].map(({functionName}) => functionName)
+    );
+    // The second time, nothing is there that's only for the first one.
+    const updates = [
+      'attribute',
+      'text',
+      'effects',
+      'rows',
+      'context',
+      'click',
+    ];
+    const coverage = await getCoverage(
+      browser,
+      updateScript,
+      '',
+      ['mount', ...updates, ...updates],
+      1 + updates.length
+    );
+    return {
+      start: [...functionsOfReact].filter(name => called.has(name)).sort(),
+      updates: getCalls(updateScript, coverage, functionsOfReact),
+    };
   } finally {
     await browser.close();
   }
-  const names = [...getFunctionsOfReact(build)]
-    .filter(name => called.has(name))
-    .sort();
-  const before = require(LIST);
+}
+
+// Says what changed, and returns whether that's too much.
+function compareNames(label, names, before) {
   const missing = names.filter(name => !before.includes(name));
   const unused = before.filter(name => !names.includes(name));
   console.log(
-    `${names.length} functions. ` +
+    `${label}: ${names.length} functions. ` +
       `New: ${missing.join(', ') || 'none'}. ` +
       `Not needed anymore: ${unused.join(', ') || 'none'}.`
   );
-  if (!isCheck) {
-    fs.writeFileSync(LIST, JSON.stringify(names, null, 2) + '\n');
-  } else if (missing.length > names.length * MAX_MISSING) {
+  return missing.length > names.length * MAX_MISSING;
+}
+
+async function main() {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'start-functions-'));
+  let list;
+  try {
+    const result = path.join(folder, 'build');
+    execFileSync(process.execPath, [path.join(__dirname, 'build.js'), result], {
+      stdio: 'inherit',
+      env: {...process.env, FAST: '1', CHANNEL: 'stable', SERVER: '1'},
+    });
+    list = await createList(findBuilds([result], {allowFastBuilds: true})[0]);
+  } finally {
+    fs.rmSync(folder, {recursive: true, force: true});
+  }
+  const before = JSON.parse(fs.readFileSync(LIST, 'utf8'));
+  const isOutdated = [
+    compareNames('start', list.start, before.start),
+    compareNames(
+      'updates',
+      Object.keys(list.updates),
+      Object.keys(before.updates)
+    ),
+  ].includes(true);
+  if (!process.argv.includes('--check')) {
+    fs.writeFileSync(LIST, JSON.stringify(list, null, 2) + '\n');
+  } else if (isOutdated) {
     console.error('The list is outdated. Run this without --check.');
     process.exit(1);
   }
 }
 
-main();
+main().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

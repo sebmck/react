@@ -447,6 +447,10 @@ function getPlugins(
       },
       needsCompression &&
         require('./plugins/compression-plugins').groupFunctions(),
+      needsMinifiedByClosure &&
+        isProduction &&
+        entry === 'react-dom/client' &&
+        require('./plugins/join-functions-plugin').joinFunctions(),
       // For production builds, compile with Closure. We do this even for the
       // "non-minified" production builds because Closure is much better at
       // minification than what most applications use. During this step, we do
