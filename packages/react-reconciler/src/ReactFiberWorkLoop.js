@@ -1861,7 +1861,9 @@ function pingLanesWhenActionsFinish(root: FiberRoot): void {
 
 function markRootUpdated(root: FiberRoot, updatedLanes: Lanes) {
   _markRootUpdated(root, updatedLanes);
-  pingLanesWhenActionsFinish(root);
+  if (lanesOfRunningActions !== NoLanes) {
+    pingLanesWhenActionsFinish(root);
+  }
 }
 
 function markRootPinged(root: FiberRoot, pingedLanes: Lanes) {
@@ -2113,12 +2115,14 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
 // something suspended. But it may also commit later, while another root renders.
 function markRenderFinished(root: FiberRoot, lanes: Lanes): void {
   // $FlowFixMe[invalid-compare] it's null in an app that never hydrates.
-  if (hydration !== null) {
+  if (hydration !== null && resumedRender !== null) {
     hydration.queueErrorsBeforePause();
   }
   root.finishedRender =
     // After an error, all of it renders again.
-    workInProgressRootConcurrentErrors === null
+    workInProgressRootConcurrentErrors === null &&
+    // Most updates are. This saves compiling the function when a page opens.
+    !includesBlockingLane(workInProgressRootEntangledRenderLanes)
       ? getPausableRender(root, lanes)
       : null;
 }
@@ -2155,6 +2159,7 @@ export function discardUncommittedRenders(root: FiberRoot): void {
 // Called before a root starts to render. This interrupts the render in progress,
 // no matter which root that's for. A finished one is only replaced by another
 // render of the same root.
+/** @noinline */
 function pauseUncommittedRenders(root: FiberRoot): void {
   const interruptedRoot = workInProgressRoot;
   if (interruptedRoot !== null && workInProgress !== null) {
@@ -2726,7 +2731,9 @@ function prepareFreshStack(
   if (workInProgressRoot === root) {
     markReplacedLanes(root, workInProgressRootRenderLanes, lanes);
   }
-  pauseUncommittedRenders(root);
+  if (workInProgress !== null || root.finishedRender !== null) {
+    pauseUncommittedRenders(root);
+  }
   resetWorkInProgressStack();
   const entangledLanes = getEntangledLanes(root, lanes);
   const resumed = isAfterOnlyUpdate
@@ -3468,33 +3475,42 @@ function workLoopConcurrentByScheduler() {
   }
 }
 
+// Returns false if this has to begin like in any other render. It's a function of its own
+// because browsers compile a function completely when it's called first, and a page that
+// opens has nothing to continue with.
+/** @noinline */
+function continueResumedWork(unitOfWork: Fiber): boolean {
+  switch (getResumedWorkStatus(unitOfWork, entangledRenderLanes)) {
+    case AlreadyComplete:
+      completeResumedUnitOfWork(unitOfWork);
+      return true;
+    case ContinueWithChildren:
+      resetToOwnDuration(unitOfWork);
+      pushResumedWork(unitOfWork, entangledRenderLanes);
+      addChildrenWithWork(unitOfWork, entangledRenderLanes, outdatedChildren);
+      if (
+        unitOfWork.child !== null &&
+        // Otherwise it shares its children with the permanent fiber.
+        unitOfWork.child.renderId === unitOfWork.renderId
+      ) {
+        workInProgress = unitOfWork.child;
+      } else {
+        completeUnitOfWork(unitOfWork);
+      }
+      return true;
+    case RenderFromCurrent:
+      beginAgain(unitOfWork);
+      markBoundaryBelowChangedProvider(unitOfWork);
+      break;
+    default:
+      break;
+  }
+  return false;
+}
+
 function performUnitOfWork(unitOfWork: Fiber): void {
-  if (resumedRender !== null) {
-    switch (getResumedWorkStatus(unitOfWork, entangledRenderLanes)) {
-      case AlreadyComplete:
-        completeResumedUnitOfWork(unitOfWork);
-        return;
-      case ContinueWithChildren:
-        resetToOwnDuration(unitOfWork);
-        pushResumedWork(unitOfWork, entangledRenderLanes);
-        addChildrenWithWork(unitOfWork, entangledRenderLanes, outdatedChildren);
-        if (
-          unitOfWork.child !== null &&
-          // Otherwise it shares its children with the permanent fiber.
-          unitOfWork.child.renderId === unitOfWork.renderId
-        ) {
-          workInProgress = unitOfWork.child;
-        } else {
-          completeUnitOfWork(unitOfWork);
-        }
-        return;
-      case RenderFromCurrent:
-        beginAgain(unitOfWork);
-        markBoundaryBelowChangedProvider(unitOfWork);
-        break;
-      default:
-        break;
-    }
+  if (resumedRender !== null && continueResumedWork(unitOfWork)) {
+    return;
   }
 
   // The current, flushed, state of this fiber is the alternate. Ideally
@@ -4250,7 +4266,9 @@ function commitRoot(
   if (__DEV__ && hasPotentialUseWarnings()) {
     clearUseWarningsOfRoot(root);
   }
-  trackChangesOfCommit(root, finishedWork);
+  if (root.pausedRenders !== null) {
+    trackChangesOfCommit(root, finishedWork, root.pausedRenders);
+  }
 
   // Check which lanes no longer have any work scheduled on them, and mark
   // those as finished.
@@ -4294,7 +4312,9 @@ function commitRoot(
     updatedLanes,
     suspendedRetryLanes,
   );
-  pingLanesWhenActionsFinish(root);
+  if (lanesOfRunningActions !== NoLanes) {
+    pingLanesWhenActionsFinish(root);
+  }
   releasePausedRendersOnCommit(root);
 
   // Reset this before firing side effects so we can detect recursive updates.
@@ -4881,7 +4901,9 @@ function flushSpawnedWork(): void {
     onCommitRootTestSelector();
   }
 
-  reportRecoverableErrors(root, recoverableErrors);
+  if (recoverableErrors !== null) {
+    reportRecoverableErrors(root, recoverableErrors);
+  }
 
   // We should now be after the startViewTransition's .ready call which is late enough
   // to start animating any pseudo-elements. We do this before flushing any passive

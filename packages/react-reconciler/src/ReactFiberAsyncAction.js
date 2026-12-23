@@ -23,7 +23,6 @@ import {
   combineLanes,
   finishActionInLane,
   includesSomeLane,
-  isTransitionLane,
   lanesOfRunningActions,
   markRootEntangled,
   pickArbitraryLane,
@@ -136,9 +135,6 @@ export function entangleTransitionsOfQueue(
   queue: interface {},
   lane: Lane,
 ): void {
-  if (!isTransitionLane(lane)) {
-    return;
-  }
   // The lane of an action may not be pending on the root if the queue is in a
   // hidden tree.
   const lanesOfQueue = addLaneToQueue(

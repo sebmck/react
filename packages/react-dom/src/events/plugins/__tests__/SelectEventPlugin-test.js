@@ -340,4 +340,37 @@ describe('SelectEventPlugin', () => {
     press('ArrowLeft');
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
+
+  it('ignores a new selection while nothing has the focus', async () => {
+    const onSelect = jest.fn();
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(
+        <input type="text" defaultValue="hello" onSelect={onSelect} />,
+      );
+    });
+    const node = container.firstChild;
+    const changeSelection = () => {
+      const event = new Event('selectionchange', {bubbles: true});
+      const getTarget = jest.fn(() => node);
+      Object.defineProperty(event, 'target', {get: getTarget});
+      node.dispatchEvent(event);
+      return getTarget.mock.calls.length > 0;
+    };
+    // Something from another test may still have the focus.
+    node.focus();
+    node.blur();
+
+    // Chromium dispatches this for each new field with a value. The rest of the event
+    // system isn't needed then, and a page with fields would have to compile it to open.
+    expect(changeSelection()).toBe(false);
+    expect(onSelect).toHaveBeenCalledTimes(0);
+
+    node.focus();
+    expect(changeSelection()).toBe(true);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+
+    node.blur();
+    expect(changeSelection()).toBe(false);
+  });
 });

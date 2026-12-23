@@ -16,7 +16,8 @@ type RecoverableErrors = null | Array<CapturedValue<mixed>>;
 // Something other than React can change the page too. A renderer that can repair that sets
 // these. They aren't part of the config, because no other renderer needs them.
 
-// Called when all mutations are done, and the new tree is the current one.
+// Called when all mutations are done, and the new tree is the current one. It's only set
+// if there's something to repair.
 export let repairPage:
   | null
   | ((errors: RecoverableErrors) => RecoverableErrors) = null;
@@ -24,11 +25,11 @@ export let repairPage:
 export let checkMovedText: null | ((instance: any, text: string) => void) =
   null;
 
-export function setRepairPage(
-  repair: typeof repairPage,
-  check: typeof checkMovedText,
-): void {
+export function setRepairPage(repair: typeof repairPage): void {
   repairPage = repair;
+}
+
+export function setCheckMovedText(check: typeof checkMovedText): void {
   checkMovedText = check;
 }
 

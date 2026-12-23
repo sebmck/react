@@ -3842,6 +3842,10 @@ function findHydratableNode(
   return instance;
 }
 
+// Whether any text from the server was translated before it hydrated. Looking for something
+// that an element doesn't have takes long, and hydrating would do it for each.
+let didKeepTranslation = false;
+
 export function canHydrateTextInstance(
   instance: HydratableInstance,
   text: string,
@@ -3864,6 +3868,7 @@ export function canHydrateTextInstance(
     }
     const original: any = node.ownerDocument.createTextNode(text);
     original._translation = last;
+    didKeepTranslation = true;
     return original;
   }
   return node;
@@ -4137,7 +4142,8 @@ export function getNextHydratableSibling(
   instance: HydratableInstance,
 ): null | HydratableInstance {
   // See canHydrateTextInstance.
-  const node: Node = (instance as any)._translation || instance;
+  const node: Node =
+    (didKeepTranslation && (instance as any)._translation) || instance;
   return getNextHydratable(node.nextSibling);
 }
 

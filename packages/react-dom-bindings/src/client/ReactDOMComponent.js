@@ -2485,9 +2485,8 @@ export function hydrateProperties(
   }
   for (const propKey in props) {
     if (
-      propKey[0] === 'o' &&
-      propKey[1] === 'n' &&
-      registrationNames[propKey] !== true &&
+      // It has the name of an event that nothing listens to yet.
+      typeof registrationNames[propKey] === 'string' &&
       props[propKey] != null
     ) {
       listenToLateEvent(propKey, domElement);

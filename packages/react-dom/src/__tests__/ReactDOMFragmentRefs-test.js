@@ -4003,6 +4003,7 @@ describe('FragmentRefs', () => {
               <p id="outer">
                 <input id="inner" />
               </p>
+              <input id="field" />
               text
               <Boundary>
                 <p id="nested" />
@@ -4024,7 +4025,8 @@ describe('FragmentRefs', () => {
         target.dispatchEvent(new Event('ping', {bubbles: true}));
       });
       expect(logs).toEqual(['inner', 'text', 'nested']);
-      expect(observed).toEqual(['outer', 'nested']);
+      // Each only once, also if something is left to do for it after it hydrated.
+      expect(observed).toEqual(['outer', 'field', 'nested']);
     },
   );
 

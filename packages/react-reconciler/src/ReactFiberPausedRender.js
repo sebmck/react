@@ -417,11 +417,8 @@ function didChange(previous: Fiber, finished: Fiber): boolean {
 export function trackChangesOfCommit(
   root: FiberRoot,
   finishedWork: Fiber,
+  pausedRenders: Array<PausedRender>,
 ): void {
-  const pausedRenders = root.pausedRenders;
-  if (pausedRenders === null) {
-    return;
-  }
   const change = (changeOfInstances = ++lastChange);
   const nodes = [finishedWork];
   while (nodes.length > 0) {
@@ -878,9 +875,18 @@ export function startRender(
   forgetAttempt();
 
   const pausedRenders = root.pausedRenders;
-  if (pausedRenders === null) {
-    return null;
-  }
+  return pausedRenders === null
+    ? null
+    : resumePausedRender(root, pausedRenders, lanes, entangledLanes);
+}
+
+/** @noinline */
+function resumePausedRender(
+  root: FiberRoot,
+  pausedRenders: Array<PausedRender>,
+  lanes: Lanes,
+  entangledLanes: Lanes,
+): PausedRender | null {
   const remaining = [];
   let resumed: PausedRender | null = null;
   for (let i = 0; i < pausedRenders.length; i++) {
@@ -936,20 +942,27 @@ export function releasePausedRendersOnCommit(root: FiberRoot): void {
     currentRoot = null;
     forgetAttempt();
   }
-  const pausedRenders = root.pausedRenders;
-  if (pausedRenders !== null) {
-    const remaining = pausedRenders.filter(
-      paused =>
-        isSubsetOfLanes(root.pendingLanes, paused.lanes) ||
-        // A newer value gets another lane. The render for that can continue it.
-        (includesSomeLane(paused.entangledLanes, DeferredLane) &&
-          includesDeferredWork(root.pendingLanes)),
-    );
-    root.pausedRenders = remaining.length > 0 ? remaining : null;
+  if (root.pausedRenders !== null) {
+    releaseFinishedRenders(root, root.pausedRenders);
   }
   if (root.pausedRenders === null) {
     root.changedNodes = null;
   }
+}
+
+/** @noinline */
+function releaseFinishedRenders(
+  root: FiberRoot,
+  pausedRenders: Array<PausedRender>,
+): void {
+  const remaining = pausedRenders.filter(
+    paused =>
+      isSubsetOfLanes(root.pendingLanes, paused.lanes) ||
+      // A newer value gets another lane. The render for that can continue it.
+      (includesSomeLane(paused.entangledLanes, DeferredLane) &&
+        includesDeferredWork(root.pendingLanes)),
+  );
+  root.pausedRenders = remaining.length > 0 ? remaining : null;
 }
 
 // Called when a boundary that isn't hydrated yet begins.
@@ -1466,6 +1479,15 @@ function continueWithMounts(parent: Fiber, mounted: Array<Fiber>): void {
 
 // Called when a node has new children. Replaces the ones that were just created
 // with those that had already been mounting. Returns the first one.
+export function mayReuseMountedChildren(returnFiber: Fiber): boolean {
+  return (
+    mountsToReuse.size !== 0 ||
+    mountsBehindFallback.size !== 0 ||
+    // The content of a boundary can come from behind its last fallback.
+    returnFiber.tag === OffscreenComponent
+  );
+}
+
 export function reuseMountedChildren(
   returnFiber: Fiber,
   firstChild: Fiber | null,

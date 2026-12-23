@@ -65,7 +65,9 @@ import {
   OffscreenLane,
   GestureLane,
   isGestureRender,
+  includesSomeLane,
   isSubsetOfLanes,
+  lanesOfRunningActions,
   mergeLanes,
   removeLanes,
   peekRunningActionThenable,
@@ -312,7 +314,10 @@ export function applyUpdates<S, A>(
     // Check if this update is part of a pending async action. If so,
     // we'll need to suspend until the action has finished, so that it's
     // batched together with future updates in the same action.
-    if (revertLane === NoLane) {
+    if (
+      revertLane === NoLane &&
+      includesSomeLane(updateLane, lanesOfRunningActions)
+    ) {
       const actionThenable = peekRunningActionThenable(updateLane);
       if (actionThenable !== null) {
         pendingActionThenable = actionThenable;

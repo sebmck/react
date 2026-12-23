@@ -23,6 +23,7 @@
     "start-functions": "node start-functions.js",
     "memory": "node memory.js",
     "interruptions": "node interruptions.js",
+    "first-mount": "node first-mount.js",
     "hydration": "node hydration.js",
     "responsiveness": "node responsiveness.js",
     "development": "node development.js",

@@ -56,6 +56,7 @@ import {
   includesOnlyNonUrgentLanes,
   mergeLanes,
   includesSomeLane,
+  isTransitionLane,
   GestureLane,
   UpdateLanes,
   peekRunningActionThenable,
@@ -2899,7 +2900,9 @@ function scheduleHookUpdate<S, A>(
   const root = enqueueConcurrentUpdate(fiber, queue, update, lane);
   if (root !== null) {
     scheduleUpdateOnFiber(root, fiber, lane);
-    entangleTransitionsOfQueue(root, queue, lane);
+    if (isTransitionLane(lane)) {
+      entangleTransitionsOfQueue(root, queue, lane);
+    }
   }
   return root;
 }
