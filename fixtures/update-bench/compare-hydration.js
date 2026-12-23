@@ -501,11 +501,23 @@ function isHydrated({app}, element) {
 }
 
 // Mostly picks elements that aren't hydrated yet, if there are any.
+// Nobody can click or point at what isn't shown. The server sends content in a hidden
+// element first, and React hides what's in an Activity or behind a fallback.
+function isVisible(element) {
+  if (element.matches('script, style, link, meta, title, template, wbr')) {
+    return false;
+  }
+  for (let node = element; node !== null; node = node.parentElement) {
+    if (node.hidden || node.style?.display === 'none') {
+      return false;
+    }
+  }
+  return true;
+}
+
 function pickElement(session, selector) {
   const {random, root} = session;
-  const all = [...root.querySelectorAll(selector)].filter(
-    element => element.localName !== 'wbr'
-  );
+  const all = [...root.querySelectorAll(selector)].filter(isVisible);
   const waiting = all.filter(element => !isHydrated(session, element));
   const elements = waiting.length > 0 && random(4) > 0 ? waiting : all;
   const element = elements[random(elements.length)];
