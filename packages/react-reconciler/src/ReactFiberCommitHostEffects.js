@@ -73,13 +73,19 @@ import {
 import type {ListedUpdate} from './ReactFiberDirectUpdates';
 import {
   Added,
+  Moved,
   Reindexed,
   Removed,
   getAddedStaticFlags,
   getFirstUpdate,
   needsHostUpdate,
 } from './ReactFiberDirectUpdates';
-import {commitAdded, commitRemoved} from './ReactFiberDirectChildren';
+import {
+  commitAdded,
+  commitIndexes,
+  commitMoved,
+  commitRemoved,
+} from './ReactFiberDirectChildren';
 import {
   commitClassSnapshot,
   commitHookEffectListMount,
@@ -401,9 +407,10 @@ export function commitDirectUpdates(
         commitRemoved(fiber, props, permanentParent);
         break;
       case Reindexed:
-        for (let i = 0; i < props.length; i += 2) {
-          props[i].index = props[i + 1];
-        }
+        commitIndexes(props);
+        break;
+      case Moved:
+        commitMoved(fiber);
         break;
       default:
         // Its next props are in the fiber then. DevTools compares them with these.
@@ -782,7 +789,7 @@ function insertOrAppendPlacementNode(
   }
 }
 
-function commitPlacement(finishedWork: Fiber): void {
+function commitPlacement(finishedWork: Fiber, hasMoved: boolean): void {
   if (!supportsMutation) {
     commitUninsertedPlacement(finishedWork);
     return;
@@ -804,7 +811,7 @@ function commitPlacement(finishedWork: Fiber): void {
     // Clear ContentReset from the effect tag
     hostParent.flags &= ~ContentReset;
   }
-  isMoving = finishedWork.alternate !== null;
+  isMoving = hasMoved || finishedWork.alternate !== null;
   // We only have the top Fiber that was inserted but we need to recurse down its
   // children to find all the terminal nodes.
   insertOrAppendPlacementNode(
@@ -847,12 +854,16 @@ export function commitUninsertedPlacement(finishedWork: Fiber): void {
   }
 }
 
-export function commitHostPlacement(finishedWork: Fiber) {
+export function commitHostPlacement(
+  finishedWork: Fiber,
+  // Whether it moved without a fiber.
+  hasMoved: boolean,
+) {
   try {
     if (__DEV__) {
-      runWithFiberInDEV(finishedWork, commitPlacement, finishedWork);
+      runWithFiberInDEV(finishedWork, commitPlacement, finishedWork, hasMoved);
     } else {
-      commitPlacement(finishedWork);
+      commitPlacement(finishedWork, hasMoved);
     }
   } catch (error) {
     captureCommitPhaseError(finishedWork, finishedWork.return, error);

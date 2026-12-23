@@ -63,7 +63,7 @@ import {
   ActivityComponent,
 } from './ReactWorkTags';
 import {getPlainNodes, mountPlainChildren} from './ReactFiberPlainElements';
-import {Added, forEachDirectUpdate} from './ReactFiberDirectUpdates';
+import {Added, Removed, forEachDirectUpdate} from './ReactFiberDirectUpdates';
 import {continueWithRows} from './ReactFiberPausedRender';
 import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
 import {
@@ -837,7 +837,7 @@ function bubbleDurationsOfPartialChildren(
       if (change === Added) {
         actualDuration += permanent.actualDuration as any;
         treeBaseDuration += duration;
-      } else {
+      } else if (change === Removed) {
         treeBaseDuration -= duration;
       }
     }

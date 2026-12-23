@@ -478,8 +478,301 @@ describe('ReactDOMOnlyUpdate', () => {
     });
   });
 
-  it('only commits the root if children move, not if they come and go', async () => {
-    const orders = [[1, 2, 3], [2], [4, 2, 5], [], [1, 2], [2, 1]];
+  it('calls getSnapshotBeforeUpdate in order if rows move', async () => {
+    class Row extends React.Component {
+      getSnapshotBeforeUpdate() {
+        const row = document.getElementById(this.props.id);
+        log.push(this.props.id + ' after ' + (row.previousSibling || {}).id);
+        return null;
+      }
+      componentDidUpdate() {
+        log.push('update ' + this.props.id);
+      }
+      render() {
+        return <li id={this.props.id}>{this.props.value}</li>;
+      }
+    }
+    const orders = ['abc', 'cab', 'xbca', 'ab'];
+    await mount(
+      <Updated
+        render={state => (
+          <ul>
+            {orders[state].split('').map(id => (
+              <Row key={id} id={id} value={state} />
+            ))}
+          </ul>
+        )}
+      />,
+    );
+    // They run in the next order, but the page is still what it was before.
+    ReactDOM.flushSync(() => setState(1));
+    expect(log).toEqual([
+      'render 1',
+      'c after b',
+      'a after undefined',
+      'b after a',
+      'update c',
+      'update a',
+      'update b',
+    ]);
+    log = [];
+    ReactDOM.flushSync(() => setState(2));
+    expect(log).toEqual([
+      'render 2',
+      'b after a',
+      'c after undefined',
+      'a after c',
+      'update b',
+      'update c',
+      'update a',
+    ]);
+    log = [];
+    ReactDOM.flushSync(() => setState(3));
+    expect(log).toEqual([
+      'render 3',
+      'a after c',
+      'b after x',
+      'update a',
+      'update b',
+    ]);
+    expect(getHTML()).toBe('<ul><li id="a">3</li><li id="b">3</li></ul>');
+  });
+
+  it('keeps the focus and the selection of a field that changes and moves', async () => {
+    const orders = ['abc', 'bca', 'abc', 'cba'];
+    await mount(
+      <Updated
+        render={state => (
+          <ul>
+            {orders[state].split('').map(id => (
+              <li key={id}>
+                <input id={id} value={'value ' + state} onChange={() => {}} />
+              </li>
+            ))}
+          </ul>
+        )}
+      />,
+    );
+    const field = document.getElementById('a');
+    field.focus();
+    for (let i = 1; i < orders.length; i++) {
+      field.setSelectionRange(1, 3);
+      ReactDOM.flushSync(() => setState(i));
+      expect(
+        Array.from(container.querySelectorAll('input'), it => it.id).join(''),
+      ).toBe(orders[i]);
+      expect(field.value).toBe('value ' + i);
+      expect(document.activeElement).toBe(field);
+      if (i !== 2) {
+        // In that one, the others move past it.
+        expect([field.selectionStart, field.selectionEnd]).toEqual([1, 3]);
+      }
+    }
+    expectNoCommitOfRoot();
+  });
+
+  // Moving an iframe loads it again.
+  it('only moves the rows that have to', async () => {
+    const orders = ['abcd', 'bcda', 'dbca', 'dxbac', 'cabxd'];
+    await mount(
+      <Updated
+        render={state => (
+          <ul>
+            {orders[state].split('').map(id => (
+              <li key={id} id={id}>
+                <iframe title={state} />
+              </li>
+            ))}
+          </ul>
+        )}
+      />,
+    );
+    const list = container.querySelector('ul');
+    const observer = new MutationObserver(() => {});
+    observer.observe(list, {childList: true});
+    const moved = [];
+    for (let i = 1; i < orders.length; i++) {
+      ReactDOM.flushSync(() => setState(i));
+      expect(Array.from(list.children, row => row.id).join('')).toBe(orders[i]);
+      moved.push(
+        observer
+          .takeRecords()
+          .filter(record => record.removedNodes.length > 0)
+          .map(record => record.removedNodes[0].id)
+          .join(''),
+      );
+    }
+    observer.disconnect();
+    // The same ones as with a commit of the root.
+    expect(moved).toEqual(['a', 'bc', 'c', 'abxd']);
+    expectNoCommitOfRoot();
+  });
+
+  it('changes what is in a row before the row moves', async () => {
+    const Row = ({id, hasMore}) => (
+      <>
+        <i id={id} />
+        {hasMore && <b id={id + '+'} />}
+      </>
+    );
+    await mount(
+      <Updated
+        render={state => (
+          <p>
+            {(state % 2 ? ['b', 'a'] : ['a', 'b']).map(id => (
+              <Row key={id} id={id} hasMore={state > 1} />
+            ))}
+          </p>
+        )}
+      />,
+    );
+    const parent = container.querySelector('p');
+    const observer = new MutationObserver(() => {});
+    observer.observe(parent, {childList: true});
+    const update = state => {
+      ReactDOM.flushSync(() => setState(state));
+      return observer
+        .takeRecords()
+        .map(({addedNodes, removedNodes}) =>
+          addedNodes.length > 0
+            ? 'add ' + addedNodes[0].id
+            : 'remove ' + removedNodes[0].id,
+        );
+    };
+    const getIds = () => Array.from(parent.children, node => node.id).join(' ');
+    // Each move is both.
+    expect(update(1)).toEqual(['remove a', 'add a']);
+    expect(getIds()).toBe('b a');
+    expect(update(2)).toEqual([
+      'add a+',
+      'add b+',
+      'remove b',
+      'add b',
+      'remove b+',
+      'add b+',
+    ]);
+    expect(getIds()).toBe('a a+ b b+');
+    // What's removed doesn't move first.
+    expect(update(1)).toEqual(['remove b+', 'remove a+', 'remove a', 'add a']);
+    expect(getIds()).toBe('b a');
+    observer.disconnect();
+    expectNoCommitOfRoot();
+  });
+
+  it('cleans up what a row itself has after the row moved', async () => {
+    const getOrder = () =>
+      Array.from(container.querySelectorAll('li'), row => row.id).join('');
+    const Row = ({id, value}) => {
+      React.useLayoutEffect(() => {
+        log.push(`effect ${id} in ${getOrder()}`);
+        return () => log.push(`cleanup ${id} in ${getOrder()}`);
+      }, [id, value]);
+      return <li id={id}>{value}</li>;
+    };
+    await mount(
+      <Updated
+        render={state => (
+          <ul>
+            {(state % 2 ? ['b', 'c', 'a'] : ['a', 'b', 'c']).map(id =>
+              id === 'c' ? (
+                <Row key={id} id={id} value={state} />
+              ) : (
+                <li
+                  key={id}
+                  id={id}
+                  ref={element => {
+                    log.push(`ref ${id} ${element !== null} in ${getOrder()}`);
+                  }}>
+                  {state}
+                </li>
+              ),
+            )}
+          </ul>
+        )}
+      />,
+    );
+    ReactDOM.flushSync(() => setState(1));
+    expect(log).toEqual([
+      'render 1',
+      'ref b false in abc',
+      'cleanup c in abc',
+      // It has moved.
+      'ref a false in bca',
+      'ref b true in bca',
+      'effect c in bca',
+      'ref a true in bca',
+    ]);
+    log = [];
+    ReactDOM.flushSync(() => setState(2));
+    expect(log).toEqual([
+      'render 2',
+      'ref a false in bca',
+      'ref b false in cab',
+      'cleanup c in abc',
+      'ref a true in abc',
+      'ref b true in abc',
+      'effect c in abc',
+    ]);
+    expectNoCommitOfRoot();
+  });
+
+  it('moves rows of a long list to where they belong', async () => {
+    let seed = 1;
+    const random = max => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % max;
+    };
+    let nextId = 60;
+    const lists = [Array.from({length: nextId}, (_, i) => i)];
+    for (let i = 0; i < 60; i++) {
+      const list = lists[i].slice();
+      for (let n = random(4); n >= 0; n--) {
+        const [id] = list.splice(random(list.length), 1);
+        const kind = random(4);
+        if (kind > 0) {
+          list.splice(random(list.length), 0, kind > 1 ? id : nextId++);
+        }
+      }
+      lists.push(list);
+    }
+    await mount(
+      <Updated
+        render={state => (
+          <ul>
+            {lists[state].map(id => (
+              <li key={id}>
+                <Other value={id} />
+              </li>
+            ))}
+          </ul>
+        )}
+      />,
+    );
+    const items = new Map();
+    for (let i = 0; i < lists.length; i++) {
+      ReactDOM.flushSync(() => setState(i));
+      const rows = Array.from(container.querySelectorAll('li'));
+      expect(rows.map(row => +row.textContent)).toEqual(lists[i]);
+      rows.forEach(row => {
+        // They keep their elements.
+        const before = items.get(row.textContent);
+        expect(before === undefined || before === row).toBe(true);
+        items.set(row.textContent, row);
+      });
+    }
+    expectNoCommitOfRoot();
+  });
+
+  it('does not commit the root if children come, go and move', async () => {
+    const orders = [
+      [1, 2, 3],
+      [3, 1, 2],
+      [2],
+      [4, 2, 5],
+      [],
+      [1, 2],
+      [2, 3, 1],
+    ];
     await mount(
       <Updated
         render={state => (
@@ -516,9 +809,7 @@ describe('ReactDOMOnlyUpdate', () => {
       expect(log.filter(entry => entry.startsWith('cleanup'))).toEqual(
         removed.map(id => 'cleanup ' + id),
       );
-      if (i < orders.length - 1) {
-        expectNoCommitOfRoot();
-      }
+      expectNoCommitOfRoot();
     }
   });
 
