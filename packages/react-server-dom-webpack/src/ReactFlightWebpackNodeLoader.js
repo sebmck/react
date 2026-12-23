@@ -252,7 +252,9 @@ function transformServerModule(
             );
           }
         }
-        if (node.specifiers) {
+        // What comes from another file isn't a variable of this one. That file needs its own
+        // "use server".
+        if (node.specifiers && !node.source) {
           const specifiers = node.specifiers;
           for (let j = 0; j < specifiers.length; j++) {
             const specifier = specifiers[j];
@@ -260,7 +262,7 @@ function transformServerModule(
               exportedEntries,
               localNames,
               specifier.local.name,
-              specifier.exported.name,
+              getExportedName(specifier.exported),
               null,
               specifier.local.loc,
             );
@@ -458,10 +460,16 @@ function transformServerModule(
   return newSrc;
 }
 
-function addExportNames(names: Array<string>, node: any) {
+// An export can have any text as its name, like `export {a as 'b-c'}`.
+function getExportedName(node: any): string {
+  return node.type === 'Literal' ? node.value : node.name;
+}
+
+function addExportNames(names: Set<string>, node: any) {
   switch (node.type) {
     case 'Identifier':
-      names.push(node.name);
+    case 'Literal':
+      names.add(getExportedName(node));
       return;
     case 'ObjectPattern':
       for (let i = 0; i < node.properties.length; i++)
@@ -507,31 +515,50 @@ function resolveClientImport(
 }
 
 async function parseExportNamesInto(
+  source: string,
   body: any,
-  names: Array<string>,
+  names: Set<string>,
   parentURL: string,
   loader: LoadFunction,
+  // Files can export everything of each other.
+  visitedURLs: Set<string>,
 ): Promise<void> {
+  visitedURLs.add(parentURL);
   for (let i = 0; i < body.length; i++) {
     const node = body[i];
     switch (node.type) {
       case 'ExportAllDeclaration':
         if (node.exported) {
-          addExportNames(names, node.exported);
+          const {type} = node.exported;
+          if (
+            acorn.isDummy(node.exported) ||
+            (type !== 'Identifier' && type !== 'Literal')
+          ) {
+            // The parser doesn't know `export * as default` and other reserved words.
+            const word = /[\w$]+/.exec(source.slice(node.exported.start));
+            if (word !== null) {
+              names.add(word[0]);
+            }
+          } else {
+            addExportNames(names, node.exported);
+          }
           continue;
         } else {
           const {url} = await resolveClientImport(node.source.value, parentURL);
-          const {source} = await loader(
+          if (visitedURLs.has(url)) {
+            continue;
+          }
+          const {source: childSource} = await loader(
             url,
             {format: 'module', conditions: [], importAssertions: {}},
             loader,
           );
-          if (typeof source !== 'string') {
+          if (typeof childSource !== 'string') {
             throw new Error('Expected the transformed source to be a string.');
           }
           let childBody;
           try {
-            childBody = acorn.parse(source, {
+            childBody = acorn.parse(childSource, {
               ecmaVersion: '2024',
               sourceType: 'module',
             }).body;
@@ -540,11 +567,22 @@ async function parseExportNamesInto(
             console.error('Error parsing %s %s', url, x.message);
             continue;
           }
-          await parseExportNamesInto(childBody, names, url, loader);
+          const childNames: Set<string> = new Set();
+          await parseExportNamesInto(
+            childSource,
+            childBody,
+            childNames,
+            url,
+            loader,
+            visitedURLs,
+          );
+          // This leaves out the default export.
+          childNames.delete('default');
+          childNames.forEach(name => names.add(name));
           continue;
         }
       case 'ExportDefaultDeclaration':
-        names.push('default');
+        names.add('default');
         continue;
       case 'ExportNamedDeclaration':
         if (node.declaration) {
@@ -569,6 +607,7 @@ async function parseExportNamesInto(
 }
 
 async function transformClientModule(
+  source: string,
   program: any,
   url: string,
   sourceMap: any,
@@ -576,10 +615,11 @@ async function transformClientModule(
 ): Promise<string> {
   const body = program.body;
 
-  const names: Array<string> = [];
+  const nameSet: Set<string> = new Set();
 
-  await parseExportNamesInto(body, names, url, loader);
+  await parseExportNamesInto(source, body, nameSet, url, loader, new Set());
 
+  const names = Array.from(nameSet);
   if (names.length === 0) {
     return '';
   }
@@ -601,7 +641,8 @@ async function transformClientModule(
         ) +
         ');';
     } else {
-      newSrc += 'export const ' + name + ' = ';
+      // The name can also be a word that a variable can't have.
+      newSrc += 'const reference' + i + ' = ';
       newSrc += 'registerClientReference(function() {';
       newSrc +=
         'throw new Error(' +
@@ -615,6 +656,10 @@ async function transformClientModule(
     newSrc += '},';
     newSrc += JSON.stringify(url) + ',';
     newSrc += JSON.stringify(name) + ');\n';
+    if (name !== 'default') {
+      newSrc +=
+        'export {reference' + i + ' as ' + JSON.stringify(name) + '};\n';
+    }
   }
 
   // TODO: Generate source maps for Client Reference functions so they can point to their
@@ -750,7 +795,7 @@ async function transformModuleIfNeeded(
   }
 
   if (useClient) {
-    return transformClientModule(program, url, sourceMap, loader);
+    return transformClientModule(source, program, url, sourceMap, loader);
   }
 
   return transformServerModule(source, program, url, sourceMap, loader);
