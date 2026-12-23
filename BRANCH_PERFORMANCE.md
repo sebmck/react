@@ -81,6 +81,7 @@ This is which checks reach the 1,868 functions and 9,109 branches of `react-dom/
 
 - **What nothing reaches:** 38 functions and 625 branches. The largest groups are `root.unstable_scheduleHydration`, stylesheets that change or are hidden, images that a view transition waits for, `xlink` attributes in SVG, and errors that shouldn't happen.
 - **How it's counted:** we change a build so that each function and each branch writes down that it ran, and run the checks with it. Branches are each `if`, `else`, `?:`, `&&`, `||`, `??`, `case` and `catch`, and an `if` without `else` counts both ways. It's the production build before Closure makes it smaller, so that functions still have their names. What isn't in the shipped file doesn't count.
+- **A page that's used for long:** we clicked, typed and moved around at random in an app for 17 minutes, four times, with release a225940c1c next to React today. After each of the 44,500 steps, both pages were the same. Nothing leaked: memory settles after the first quarter in both, and event listeners don't add up. Ours needs about 0.5 MB more all along, 5.7 MB instead of 5.2. That was in Chrome.
 - **What isn't in here:** the experimental channel, code that only development has, React Native, and real Safari. The benchmarks and Chromium reach a bit more than this, because Chrome kept some pages from telling us what ran.
 - **Which version:** [release 3e6c119b69](https://github.com/sebmck/react/releases/tag/one-update-path-3e6c119b69), in the stable channel.
 
