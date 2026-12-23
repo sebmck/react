@@ -376,6 +376,8 @@ These are the surest numbers that we have, for the three things that happen when
 | Open a page from a server | 🔴 6% (5 to 7) | 🔴 7% (5 to 9) | 🔴 5% (3 to 7) |
 | First click while a page opens | 🔴 12% (11 to 13) | 🔴 8% (6 to 10) | 🔴 10% (8 to 12) |
 
+**Later visits don’t help in Safari’s engine,** because it reads React’s whole file again each time, although it’s cached. In four visits to the same page with [release 26](https://github.com/sebmck/react/releases/tag/one-update-path-978b3e0fff), our script started about 5 ms later in each of them, after 25 instead of 20 ms. In Chrome’s engine, a page opens 8 to 9 ms sooner from the third visit on, with both versions, because the browser keeps the compiled code then. If our loss gets smaller with that, 25 rounds couldn’t show it.
+
 We said other percentages here before. Some were from release 23, in which Firefox took 12 to 14% longer, and some from 9 rounds on a Mac that wasn’t quiet, which isn’t enough to be sure of less than about 10%. The table below is from that Mac. Only its red and green marks are sure:
 
 | From React today to this branch | Slowed down 6 times | Full speed |
