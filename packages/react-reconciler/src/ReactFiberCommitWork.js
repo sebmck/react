@@ -2388,7 +2388,7 @@ function commitReconciliationEffects(
   // before the effects on this fiber have fired.
   const flags = finishedWork.flags;
   if (flags & Placement) {
-    commitHostPlacement(finishedWork);
+    commitHostPlacement(finishedWork, false);
     // Clear the "placement" from effect tag so that we know that this is
     // inserted, before any life-cycles like componentDidMount gets called.
     // TODO: findDOMNode doesn't rely on this any more but isMounted does
