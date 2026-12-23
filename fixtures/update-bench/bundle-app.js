@@ -23,7 +23,17 @@ const BUNDLERS = {
       input,
       platform: 'browser',
       transform: {define: DEFINE},
-      resolve: {symlinks: false},
+      resolve: {
+        symlinks: false,
+        // Vite sets these. Without `production`, Rolldown gets another file of React.
+        conditionNames: [
+          'import',
+          'module',
+          'browser',
+          'production',
+          'default',
+        ],
+      },
     });
     const {output} = await bundle.generate({format: 'esm', minify});
     await bundle.close();
