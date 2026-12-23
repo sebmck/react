@@ -643,6 +643,87 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
+    it('keeps the ref of a ViewTransition as long as it has the same name', async () => {
+      const refs = [];
+      const ref = instance => {
+        refs.push(instance);
+      };
+      const root = ReactDOMClient.createRoot(container);
+      const show = (name, key) =>
+        act(() =>
+          startTransition(() =>
+            root.render(
+              <Activity mode={key}>
+                <ViewTransition name={name} ref={ref}>
+                  <p>{name}</p>
+                </ViewTransition>
+              </Activity>,
+            ),
+          ),
+        );
+      await show('a', 'visible');
+      expect(refs.map(instance => instance.name)).toEqual(['a']);
+      const [first] = refs;
+      // Its ref is attached again when it shows again.
+      await show('a', 'hidden');
+      await show('a', 'visible');
+      expect(refs).toEqual([first, null, first]);
+      expect(refs[2]).toBe(first);
+      await show('a', 'hidden');
+      await show('b', 'visible');
+      expect(refs.length).toBe(5);
+      expect(refs[4].name).toBe('b');
+    });
+
+    it('uses the classes of all types of a transition', async () => {
+      const classNames = [];
+      const measure = Element.prototype.getBoundingClientRect;
+      const start = document.startViewTransition;
+      const root = ReactDOMClient.createRoot(container);
+      const show = (text, types) =>
+        act(() =>
+          startTransition(() => {
+            types.forEach(React.addTransitionType);
+            root.render(
+              <ViewTransition
+                update={{default: 'other', a: 'one', b: 'two', c: 'none'}}>
+                <p>{text}</p>
+              </ViewTransition>,
+            );
+          }),
+        );
+      document.startViewTransition = function (options) {
+        classNames.push(container.firstChild?.style.viewTransitionClass);
+        return start.call(this, options);
+      };
+      Element.prototype.getBoundingClientRect = measure;
+      await show('first', []);
+      classNames.length = 0;
+      await show('second', []);
+      await show('third text', ['a']);
+      await show('fourth', ['a', 'b']);
+      expect(classNames).toEqual(['other', 'one', 'one two']);
+    });
+
+    it('does not change the name of an element around the root', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      // JSDOM doesn't know this property.
+      container.style.viewTransitionName = 'mine';
+      const texts = ['first', 'second one'];
+      for (let i = 0; i < texts.length; i++) {
+        await act(() =>
+          startTransition(() =>
+            root.render(
+              <ViewTransition>
+                <p>{texts[i]}</p>
+              </ViewTransition>,
+            ),
+          ),
+        );
+        expect(container.style.viewTransitionName).toBe('mine');
+      }
+    });
+
     it('fires onUpdate when an Activity inside a ViewTransition is revealed or hidden', async () => {
       const onUpdate = jest.fn();
 
