@@ -147,6 +147,45 @@ describe('ReactDOMEarlyRender', () => {
     expect(await addRows(100)).toBeLessThan(entries * 2.5 + 1);
   });
 
+  it.each(['a component', 'an element'])(
+    'renders the deferred value of a component that suspended before its boundary began, in %s',
+    async parent => {
+      const never = new Promise(() => {});
+      function Preview({value}) {
+        const shown = React.useDeferredValue(value, 'preview');
+        return <b>{shown === 'preview' ? React.use(never) : shown}</b>;
+      }
+      let setValue;
+      function Page() {
+        const [value, _setValue] = React.useState(0);
+        setValue = _setValue;
+        const content = (
+          <React.Suspense fallback={<i>Loading</i>}>
+            <Preview key={value} value={value} />
+          </React.Suspense>
+        );
+        // The component in there renders early if the boundary is in an element.
+        return parent === 'an element' ? <div>{content}</div> : content;
+      }
+      await mount(
+        mode => (
+          <React.Activity mode={mode}>
+            <Page />
+          </React.Activity>
+        ),
+        'visible',
+      );
+      expect(container.textContent).toBe('0');
+
+      // Nothing renders again behind a fallback that's hidden, so only the deferred
+      // render can bring the content.
+      await act(() => setApp('hidden'));
+      await act(() => setValue(1));
+      expect(container.querySelector('b').textContent).toBe('1');
+      expect(container.textContent).toBe('1');
+    },
+  );
+
   it('renders a memo component once if something in it needs a fiber', async () => {
     // Every other update is ignored.
     const compare = (prev, next) => next.value % 2 === 1;

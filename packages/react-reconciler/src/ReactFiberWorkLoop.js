@@ -821,7 +821,17 @@ export function requestDeferredLane(): Lane {
     }
   }
 
-  // Mark the parent Suspense boundary so it knows to spawn the deferred lane.
+  markDeferredWorkInBoundary(workInProgressDeferredLane);
+  return workInProgressDeferredLane;
+}
+
+// Marks the parent Suspense boundary so it knows to spawn the deferred lane. If something in it
+// suspends, nothing else remembers that lane. A component that rendered before its boundary
+// began does this once it's in there.
+export function markDeferredWorkInBoundary(lanes: Lanes): void {
+  if (!includesSomeLane(lanes, workInProgressDeferredLane)) {
+    return;
+  }
   const suspenseHandler = getSuspenseHandler();
   if (suspenseHandler !== null) {
     // TODO: As an optimization, we shouldn't entangle the lanes at the root; we
@@ -829,8 +839,6 @@ export function requestDeferredLane(): Lane {
     // We only need to do something special if there's no Suspense boundary.
     suspenseHandler.flags |= DidDefer;
   }
-
-  return workInProgressDeferredLane;
 }
 
 export function scheduleViewTransitionEvent(

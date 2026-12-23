@@ -68,7 +68,10 @@ import {
   SuspenseException,
   getSuspendedThenable,
 } from './ReactFiberThenable';
-import {shouldPauseRender} from './ReactFiberWorkLoop';
+import {
+  shouldPauseRender,
+  markDeferredWorkInBoundary,
+} from './ReactFiberWorkLoop';
 import {excludeFromProfilerTimer, getProfilerTime} from './ReactProfilerTimer';
 import {NoMode, ProfileMode, StrictEffectsMode} from './ReactTypeOfMode';
 import {
@@ -299,7 +302,7 @@ function createEarlyRender(
   const render: EarlyRender = {
     children,
     failure: failureOfComponent,
-    lanes: failureOfComponent === null ? work.lanes : NoLanes,
+    lanes: work.lanes,
     renderedLanes,
     change,
     order,
@@ -766,6 +769,7 @@ export function takeEarlyRender(workInProgress: Fiber): EarlyRender | null {
   const render = getEarlyRender(workInProgress);
   if (render !== null) {
     setEarlyRender(workInProgress, null);
+    markDeferredWorkInBoundary(render.lanes);
     if (enableProfilerTimer && (workInProgress.mode & ProfileMode) !== NoMode) {
       // The timer that's running now is for the same component. So it's as if that had
       // started earlier.
