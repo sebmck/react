@@ -10,7 +10,8 @@
 // The other folder can have `rollup-plugin-polyfill-node` and `vite-plugin-node-polyfills`.
 //
 // The build needs the development and the production files. Bundlers that aren't
-// installed are skipped, and listed at the end.
+// installed are skipped, and listed at the end. So is Bun, which runs the same files
+// as Node.
 
 const fs = require('fs');
 const os = require('os');
@@ -348,7 +349,14 @@ function serveFolder(folder) {
     });
 }
 
-function checkNode(folder) {
+// Bun reads the exports in package.json like Node, so it has to get one copy too. Its
+// bundler isn't checked here: it makes require('react') read-only, so a library that
+// replaces createElement doesn't build, also with React today.
+function checkNode(
+  folder,
+  command = process.execPath,
+  version = process.version
+) {
   const test =
     'const same = [imported.useState, required.useState, library.React.useState];' +
     'console.log(JSON.stringify({loaded: loadedReactFiles, different: new Set(same).size - 1}));';
@@ -366,17 +374,26 @@ function checkNode(folder) {
   };
   for (const [file, code] of Object.entries(files)) {
     fs.writeFileSync(path.join(folder, file), code);
-    const output = execFileSync(process.execPath, ['--no-warnings', file], {
+    const output = execFileSync(command, ['--no-warnings', file], {
       cwd: folder,
       encoding: 'utf8',
       env: {...process.env, NODE_ENV: 'production'},
     });
     const {loaded, different} = JSON.parse(output);
-    report(`${file} ${process.version}`, {
+    report(`${file} ${version}`, {
       loaded,
       problems:
         different > 0 || loaded.length !== 2 ? ['More than one copy.'] : [],
     });
+  }
+}
+
+// Returns the version of Bun, or null if it isn't installed.
+function findBun() {
+  try {
+    return execFileSync('bun', ['--version'], {encoding: 'utf8'}).trim();
+  } catch {
+    return null;
   }
 }
 
@@ -482,6 +499,12 @@ async function main() {
   try {
     await prepareApp(folder);
     checkNode(folder);
+    const bun = findBun();
+    if (bun === null) {
+      skipped.push('bun');
+    } else {
+      checkNode(folder, 'bun', `bun ${bun}`);
+    }
     if (!checkVitest(folder)) {
       skipped.push('vitest');
     }
