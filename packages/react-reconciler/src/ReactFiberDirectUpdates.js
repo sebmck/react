@@ -1191,6 +1191,27 @@ function matchChildren(
   ) {
     return null;
   }
+  if (firstIndex === nextChildren.length) {
+    // Everything from here on was removed, so there's nothing to find.
+    for (
+      let removed = firstChild;
+      removed !== null;
+      removed = removed.sibling
+    ) {
+      if ((removed.lanes | removed.childLanes) !== NoLanes) {
+        // Its parents have to forget these updates.
+        return null;
+      }
+    }
+    for (
+      let removed = firstChild;
+      removed !== null;
+      removed = removed.sibling
+    ) {
+      pushChange(removed, parent, HostUpdate | ChildDeletion);
+    }
+    return [];
+  }
   const existing: Map<string | number, Fiber> = new Map();
   let child = firstChild;
   while (child !== null) {
