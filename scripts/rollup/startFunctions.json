@@ -43,7 +43,6 @@
     "compareOnlyComponent": [
       "canGoInside",
       "compareUnchanged",
-      "getPermanentFiber",
       "leaveContainer",
       "markSkippedUpdateLanes",
       "startDirectUpdates"
@@ -335,13 +334,13 @@
       "shouldPauseComparing",
       "shouldSetTextContent"
     ],
-    "updateChild": [
+    "updateChild$2": [
       "getNextProps",
       "updateNode"
     ],
-    "updateChildren": [
+    "updateChildren$1": [
       "isOptimisticKey",
-      "updateChild"
+      "updateChild$2"
     ],
     "updateComponent": [
       "canRenderEarly",
@@ -351,7 +350,7 @@
       "needsFiberAfterRender",
       "pushUpdate",
       "renderEarly",
-      "updateChildren"
+      "updateChildren$1"
     ],
     "updateElement": [
       "compareNode"
@@ -534,7 +533,7 @@
       "insertOrAppendPlacementNode"
     ],
     "commitPlainChildren": [
-      "updateChildren$1"
+      "updateChildren"
     ],
     "commitReconciliationEffects": [
       "commitHostPlacement"
@@ -552,7 +551,7 @@
       "createFibers",
       "getPlainNodes",
       "isText",
-      "updateChildren$1"
+      "updateChildren"
     ],
     "compareUnchanged": [
       "canGoInside",
@@ -957,10 +956,10 @@
     ],
     "updateChangedElement": [
       "comparePlainChildren",
-      "updateChildren",
+      "updateChildren$1",
       "updateInsideChanged"
     ],
-    "updateChild$1": [
+    "updateChild": [
       "commitTextUpdate",
       "hasSameAttributes",
       "isPlainElement",
@@ -969,12 +968,6 @@
       "trackHostMutation"
     ],
     "updateChildren$1": [
-      "hasNoNode",
-      "isArray",
-      "isSameChild",
-      "updateChild$1"
-    ],
-    "updateChildren": [
       "addChangesOfList",
       "addChild",
       "canRemoveDirectly",
@@ -983,6 +976,12 @@
       "rendersNothing",
       "unwrapTopLevelFragment",
       "updateChildrenByPlace"
+    ],
+    "updateChildren": [
+      "hasNoNode",
+      "isArray",
+      "isSameChild",
+      "updateChild"
     ],
     "updateChildrenByPlace": [
       "canPauseRender",
@@ -1016,7 +1015,7 @@
       "isReplaced",
       "pushMoved",
       "rendersNothing",
-      "updateChild"
+      "updateChild$2"
     ],
     "useContext": [
       "resolveDispatcher"
@@ -1181,7 +1180,7 @@
     "takeOnlyUpdates",
     "throwIfInfiniteUpdateLoopDetected",
     "unsuspendLanes",
-    "updateChild$1",
+    "updateChild",
     "updateFiberProps",
     "updateProperties",
     "waitForFocusChange"
