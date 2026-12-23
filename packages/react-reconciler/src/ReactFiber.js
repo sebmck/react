@@ -161,7 +161,10 @@ function createFiber(
     alternate: null,
     renderId: currentRenderId,
   };
+  return addDevelopmentFields(fiber);
+}
 
+function addDevelopmentFields(fiber: Fiber): Fiber {
   if (enableProfilerTimer) {
     // Note: The following is done to avoid a v8 performance cliff.
     //
@@ -248,40 +251,56 @@ export function createUnconnectedWork(
   current: Fiber,
   pendingProps: any,
 ): Fiber {
-  const workInProgress = createFiber(
-    current.tag,
+  // The same fields in the same order as in createFiber. A render creates one for each
+  // component, so this sets each of them only once.
+  const workInProgress: Fiber = {
+    tag: current.tag,
+    key: current.key,
+    elementType: current.elementType,
+    type: current.type,
+    stateNode: current.stateNode,
+
+    return: null,
+    child: current.child,
+    // These two and the ref will be overridden during the parent's reconciliation.
+    sibling: current.sibling,
+    index: current.index,
+
+    ref: current.ref,
+
     pendingProps,
-    current.key,
-    current.mode,
-  );
-  workInProgress.elementType = current.elementType;
+    memoizedProps: current.memoizedProps,
+    updateQueue: current.updateQueue,
+    memoizedState: current.memoizedState,
+    dependencies: current.dependencies,
+
+    // A new fiber only has the modes that are for everything below it.
+    mode: current.mode & ~(IncompleteMode | NotStartedMode),
+
+    // Static effects are not specific to a render.
+    flags: current.flags & StaticMask,
+    subtreeFlags: NoFlags,
+    deletions: null,
+
+    lanes: current.lanes,
+    childLanes: current.childLanes,
+
+    alternate: current,
+    renderId: currentRenderId,
+  };
+  addDevelopmentFields(workInProgress);
+  markFiberOwner(current, workInProgress);
+  if (enableProfilerTimer) {
+    // The actual times aren't reset. They add up over several passes.
+    workInProgress.selfBaseDuration = current.selfBaseDuration;
+    workInProgress.treeBaseDuration = current.treeBaseDuration;
+  }
 
   if (__DEV__) {
-    // DEV-only fields
-
     workInProgress._debugOwner = current._debugOwner;
     workInProgress._debugStack = current._debugStack;
     workInProgress._debugTask = current._debugTask;
     workInProgress._debugHookTypes = current._debugHookTypes;
-  }
-
-  workInProgress.alternate = current;
-  markFiberOwner(current, workInProgress);
-
-  // A new fiber only has the modes that are for everything below it.
-  workInProgress.mode = current.mode & ~(IncompleteMode | NotStartedMode);
-
-  // Reset all effects except static ones.
-  // Static effects are not specific to a render.
-  workInProgress.flags = current.flags & StaticMask;
-  copyCurrent(workInProgress, current);
-
-  // These will be overridden during the parent's reconciliation
-  workInProgress.sibling = current.sibling;
-  workInProgress.index = current.index;
-  workInProgress.ref = current.ref;
-
-  if (__DEV__) {
     workInProgress._debugInfo = current._debugInfo;
     workInProgress._debugNeedsRemount = current._debugNeedsRemount;
     switch (workInProgress.tag) {

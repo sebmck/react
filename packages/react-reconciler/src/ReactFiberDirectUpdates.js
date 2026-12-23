@@ -194,18 +194,17 @@ export function hasSameAttributes(prevProps: any, nextProps: any): boolean {
   }
   let count = 0;
   for (const name in nextProps) {
-    if (
-      name !== 'children' &&
-      name !== 'ref' &&
-      hasOwnProperty.call(nextProps, name)
-    ) {
-      if (
-        !is(prevProps[name], nextProps[name]) ||
-        !hasOwnProperty.call(prevProps, name)
-      ) {
+    if (name !== 'children' && name !== 'ref') {
+      // Whether it's its own only matters if it's the same, so this comes first.
+      if (!is(prevProps[name], nextProps[name])) {
         return false;
       }
-      count++;
+      if (hasOwnProperty.call(nextProps, name)) {
+        if (!hasOwnProperty.call(prevProps, name)) {
+          return false;
+        }
+        count++;
+      }
     }
   }
   for (const name in prevProps) {
@@ -270,7 +269,10 @@ let permanentOwner: Fiber = null as any;
 let childOfOwner: Fiber = null as any;
 // The list that's being made.
 let firstUpdate: ListedUpdate | null = null;
-let lastUpdate: ListedUpdate | null = null;
+// Its end is in an object that's as new as the list. V8 has to remember each pointer from
+// something old to something new, and a variable of this file is old. There's one of these for
+// each component that updates.
+let listEnd: {update: ListedUpdate | null} = {update: null};
 let newWork: Fiber = null as any;
 // Whether something between the owner and an update has a fiber too.
 let hasOtherOwners = false;
@@ -670,12 +672,13 @@ function pushUpdate(
     work,
     next: null,
   };
-  if (lastUpdate === null) {
+  const last = listEnd.update;
+  if (last === null) {
     firstUpdate = update;
   } else {
-    lastUpdate.next = update;
+    last.next = update;
   }
-  lastUpdate = update;
+  listEnd.update = update;
   return UpdatedDirectly;
 }
 
@@ -696,6 +699,7 @@ function shouldPauseComparing(): boolean {
   return false;
 }
 
+/** @noinline */
 function updateElement(
   fiber: Fiber,
   prevProps: any,
@@ -773,7 +777,7 @@ function updateElement(
         ? NoFlags
         : HostUpdate,
     );
-    (lastUpdate as any).plainNodes = plainNodes;
+    (listEnd.update as any).plainNodes = plainNodes;
     return UpdatedDirectly;
   }
   if (hasViewTransitions) {
@@ -897,6 +901,7 @@ function updateMemo(
 }
 
 // The components inside of it read the value while they render here.
+/** @noinline */
 function updateProvider(
   fiber: Fiber,
   prevProps: any,
@@ -932,6 +937,7 @@ function showsContent(boundary: Fiber): boolean {
 
 // If nothing in it suspends, a boundary that shows its content has nothing to do. If
 // something may, it has a fiber to show its fallback.
+/** @noinline */
 function updateBoundary(
   fiber: Fiber,
   prevProps: any,
@@ -1183,6 +1189,7 @@ const MAX_ADDED_AT_ONCE = 20;
 // that are new. What's removed goes in the list before anything in the others
 // does, and after that, what has another index now. Returns null if something can only
 // be added, removed or moved with a fiber.
+/** @noinline */
 function matchChildren(
   parent: Fiber,
   nextChildren: Array<any>,
@@ -1217,9 +1224,11 @@ function matchChildren(
     }
     return [];
   }
-  const existing: Map<string | number, Fiber> = new Map();
+  // Before the first children, there's nothing to find either.
+  const existing: Map<string | number, Fiber> | null =
+    firstChild !== null ? new Map() : null;
   let child = firstChild;
-  while (child !== null) {
+  while (existing !== null && child !== null) {
     if (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) {
       return null;
     }
@@ -1248,8 +1257,9 @@ function matchChildren(
     if (!hasNoNode(nextChild)) {
       const key = isText(nextChild) ? null : nextChild.key;
       const place = getPlace(key, i);
-      const previous = existing.get(place);
+      const previous = existing !== null ? existing.get(place) : undefined;
       if (
+        existing !== null &&
         previous !== undefined &&
         isSameNode(previous, nextChild) &&
         // Unlike an element, a text is only the same if nothing was before it.
@@ -1290,7 +1300,8 @@ function matchChildren(
     matches.push(match);
   }
   // It has the order of the previous children.
-  const removed = Array.from(existing.values());
+  const removed: Array<Fiber> =
+    existing !== null ? Array.from(existing.values()) : [];
   for (let i = 0; i < removed.length; i++) {
     const {lanes, childLanes} = removed[i];
     if ((lanes | childLanes) !== NoLanes) {
@@ -1405,6 +1416,7 @@ function getContextToAdd(parent: Fiber): HostContext | null {
 
 // Creates a new child, and adds it to the page when this commits. Returns false if that
 // failed, or has to wait. Then it's created again with a fiber around it.
+/** @noinline */
 function addChild(parent: Fiber, nextChild: any, index: number): boolean {
   // It waits if one of the children before it needs a fiber.
   if (!canRenderNow || shouldPauseRender()) {
@@ -1445,7 +1457,7 @@ function compareWithFiber(
   before: ListedUpdate | null,
 ): DirectUpdateStatus {
   connectUpdates(before === null ? firstUpdate : before.next);
-  lastUpdate = before;
+  listEnd.update = before;
   if (before === null) {
     firstUpdate = null;
   } else {
@@ -1471,6 +1483,46 @@ export function beginChildrenAgain(work: Fiber, permanent: Fiber): void {
   work.child = permanent.child;
 }
 
+// Compares a child with its next element. The caller has made sure that it's the same one.
+function updateChild(
+  parent: Fiber,
+  child: Fiber,
+  nextChild: any,
+): DirectUpdateStatus {
+  let props: any;
+  let ref = null;
+  if (child.elementType !== null && child.tag !== Fragment) {
+    props = nextChild.props;
+    if (props.ref !== undefined) {
+      ref = props.ref;
+    }
+  } else {
+    props = getNextProps(child, nextChild);
+    ref = refOfNextProps;
+  }
+  if (parent === permanentOwner) {
+    childOfOwner = child;
+  }
+  if (child.alternate !== null) {
+    releaseUnusedWork(child, false);
+  }
+  const status =
+    __DEV__ && nextChild._debugInfo != null
+      ? needFiber(child, props, ref)
+      : updateNode(child, props, ref);
+  if (status !== HasFiber) {
+    if (child.alternate !== null) {
+      releaseUnusedWork(child, true);
+    }
+  } else if (__DEV__) {
+    newWork._debugInfo = nextChild._debugInfo;
+    if (nextChild.$$typeof === REACT_ELEMENT_TYPE) {
+      newWork._debugOwner = nextChild._owner;
+    }
+  }
+  return status;
+}
+
 // Compares all children. If one of them needs a fiber, the parent has one after this.
 function updateChildren(
   parent: Fiber,
@@ -1480,10 +1532,29 @@ function updateChildren(
   nextRef: any,
   earlyWork: Fiber | null,
 ): DirectUpdateStatus {
+  const onlyChild = parent.child;
+  if (
+    onlyChild !== null &&
+    onlyChild.sibling === null &&
+    onlyChild.index === 0 &&
+    typeof children === 'object' &&
+    children !== null &&
+    isSameElement(onlyChild, children) &&
+    !(__DEV__ && needsToRemountChild(parent))
+  ) {
+    // Most components return one element, also each row of a list. So this leaves out what's
+    // only needed for several children.
+    const onlyStatus = updateChild(parent, onlyChild, children);
+    if (onlyStatus === HasFiber) {
+      newWork.index = 0;
+      newWork = addWork(parent, nextProps, nextRef, earlyWork, newWork);
+    }
+    return onlyStatus;
+  }
   const nextChildren = unwrapTopLevelFragment(children);
   const isList = isArray(nextChildren);
   const count = isList ? nextChildren.length : 1;
-  const before = lastUpdate;
+  const before = listEnd.update;
   let status: DirectUpdateStatus = Unchanged;
   let matches: Array<Fiber | null> | null = null;
   // Up to here, they're the same nodes in the same places.
@@ -1542,28 +1613,7 @@ function updateChildren(
       popParents(parent);
       hasPushedParents = false;
     }
-    let props: any;
-    let ref = null;
-    if (child.elementType !== null && child.tag !== Fragment) {
-      // It's the same element, or it wouldn't be here.
-      props = nextChild.props;
-      if (props.ref !== undefined) {
-        ref = props.ref;
-      }
-    } else {
-      props = getNextProps(child, nextChild);
-      ref = refOfNextProps;
-    }
-    if (parent === permanentOwner) {
-      childOfOwner = child;
-    }
-    if (child.alternate !== null) {
-      releaseUnusedWork(child, false);
-    }
-    const childStatus =
-      __DEV__ && nextChild._debugInfo != null
-        ? needFiber(child, props, ref)
-        : updateNode(child, props, ref);
+    const childStatus = updateChild(parent, child, nextChild);
     const hasMoved = matches !== null && child.index < lastIndex;
     if (!hasMoved) {
       lastIndex = child.index;
@@ -1571,18 +1621,9 @@ function updateChildren(
       return compareWithFiber(parent, nextProps, nextRef, earlyWork, before);
     }
     if (childStatus === HasFiber) {
-      if (__DEV__) {
-        newWork._debugInfo = nextChild._debugInfo;
-        if (nextChild.$$typeof === REACT_ELEMENT_TYPE) {
-          newWork._debugOwner = nextChild._owner;
-        }
-      }
       newWork.index = i;
       parentWork = addWork(parent, nextProps, nextRef, earlyWork, newWork);
     } else {
-      if (child.alternate !== null) {
-        releaseUnusedWork(child, true);
-      }
       if (childStatus === UpdatedDirectly) {
         status = UpdatedDirectly;
       }
@@ -1655,7 +1696,8 @@ export function updateChildrenDirectly(
     current.tag === HostRoot || current.tag === ClassComponent
       ? MAX_COMPARED_DEPTH
       : 0;
-  firstUpdate = lastUpdate = null;
+  firstUpdate = null;
+  listEnd = {update: null};
   const {sibling} = workInProgress;
   const status =
     children === undefined
@@ -1677,7 +1719,7 @@ export function updateChildrenDirectly(
       listUpdate(workInProgress, update);
     }
   }
-  firstUpdate = lastUpdate = null;
+  firstUpdate = listEnd.update = null;
   return true;
 }
 
