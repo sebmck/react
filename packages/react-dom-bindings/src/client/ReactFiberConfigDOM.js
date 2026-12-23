@@ -433,9 +433,7 @@ function rememberFocus(): void {
 
 export function resetAfterCommit(containerInfo: Container): void {
   containerOfFocus = null;
-  if (selectionInformation !== null) {
-    restoreSelection(selectionInformation, containerInfo);
-  }
+  restoreSelection(selectionInformation, containerInfo);
   ReactBrowserEventEmitterSetEnabled(eventsEnabled);
   eventsEnabled = null;
   selectionInformation = null;
