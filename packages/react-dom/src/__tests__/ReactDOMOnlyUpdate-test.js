@@ -14,6 +14,7 @@ let React;
 let ReactDOM;
 let ReactDOMClient;
 let act;
+let getFieldName;
 let container;
 let root;
 let log;
@@ -26,7 +27,7 @@ describe('ReactDOMOnlyUpdate', () => {
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
-    act = require('internal-test-utils').act;
+    ({act, getFieldName} = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
     root = ReactDOMClient.createRoot(container);
@@ -58,6 +59,11 @@ describe('ReactDOMOnlyUpdate', () => {
 
   function getHTML() {
     return container.firstChild.innerHTML;
+  }
+
+  function expectNothingPending() {
+    const internalRoot = root._internalRoot;
+    expect(internalRoot[getFieldName(internalRoot, 'pendingLanes')]).toBe(0);
   }
 
   function expectNoCommitOfRoot() {
@@ -1456,7 +1462,7 @@ describe('ReactDOMOnlyUpdate', () => {
       });
       expect(log).toEqual(['render 2']);
       expect(getText()).toBe('2');
-      expect(root._internalRoot.pendingLanes).toBe(0);
+      expectNothingPending();
     });
 
     it('puts off updates of two priorities together', async () => {
@@ -1469,7 +1475,7 @@ describe('ReactDOMOnlyUpdate', () => {
         expect(getText()).toBe('10');
       });
       expect(getText()).toBe('10');
-      expect(root._internalRoot.pendingLanes).toBe(0);
+      expectNothingPending();
     });
 
     it('has the update if it is shown before that rendered', async () => {
@@ -1484,7 +1490,7 @@ describe('ReactDOMOnlyUpdate', () => {
         expect(container.querySelector('section').style.display).toBe('');
       });
       expect(getText()).toBe('1');
-      expect(root._internalRoot.pendingLanes).toBe(0);
+      expectNothingPending();
     });
 
     it('puts off an update in an Activity inside of another one', async () => {
@@ -1503,7 +1509,7 @@ describe('ReactDOMOnlyUpdate', () => {
         ReactDOM.flushSync(() => setMode('visible'));
       });
       expect(getText()).toBe('2');
-      expect(root._internalRoot.pendingLanes).toBe(0);
+      expectNothingPending();
     });
 
     it('still renders what is behind a fallback right away', async () => {
@@ -1522,7 +1528,7 @@ describe('ReactDOMOnlyUpdate', () => {
         expect(getText()).toBe('2');
         expect(getHTML()).not.toContain('Loading');
       });
-      expect(root._internalRoot.pendingLanes).toBe(0);
+      expectNothingPending();
     });
 
     it('renders a visible component that updates together with a hidden one', async () => {
@@ -1536,7 +1542,7 @@ describe('ReactDOMOnlyUpdate', () => {
         expect(getText()).toBe('0');
       });
       expect(getText()).toBe('1');
-      expect(root._internalRoot.pendingLanes).toBe(0);
+      expectNothingPending();
     });
 
     it('keeps a transition that waits in the same Activity', async () => {
@@ -1565,7 +1571,7 @@ describe('ReactDOMOnlyUpdate', () => {
       });
       expect(getText()).toBe('11');
       expect(container.querySelector('u').textContent).toBe('1');
-      expect(root._internalRoot.pendingLanes).toBe(0);
+      expectNothingPending();
     });
 
     it('has the update if an Activity in a hidden one is shown first', async () => {
@@ -1588,7 +1594,7 @@ describe('ReactDOMOnlyUpdate', () => {
         expect(getText()).toBe('1');
       });
       expect(getText()).toBe('1');
-      expect(root._internalRoot.pendingLanes).toBe(0);
+      expectNothingPending();
     });
   });
 });
