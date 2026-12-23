@@ -216,6 +216,9 @@ export function getEarlyRenderedProps(current: Fiber): any {
 }
 
 let mountCount = 0;
+// Whether a component ever did. Nothing does while a page opens, and then a component that
+// begins does not have to look for it.
+let didRenderEarly = false;
 
 // If a component didn't return, this says why, until createEarlyRender takes it.
 let failureOfComponent: EarlyFailure | null = null;
@@ -311,6 +314,7 @@ function createEarlyRender(
   };
   // It would keep the error or the promise in memory.
   failureOfComponent = null;
+  didRenderEarly = true;
   setEarlyRender(work, render);
   return render;
 }
@@ -766,6 +770,9 @@ export function commitEarlyRender(
 
 // Called when the fiber begins after all.
 export function takeEarlyRender(workInProgress: Fiber): EarlyRender | null {
+  if (!didRenderEarly) {
+    return null;
+  }
   const render = getEarlyRender(workInProgress);
   if (render !== null) {
     setEarlyRender(workInProgress, null);
