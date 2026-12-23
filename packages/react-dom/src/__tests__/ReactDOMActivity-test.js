@@ -751,4 +751,47 @@ describe('ReactDOMActivity', () => {
     await act(() => root.render(<App mode="hidden" isBroken={true} />));
     assertLog(['unmount']);
   });
+
+  it('stops effects of removed content that is hidden and waits for something', async () => {
+    function Effect({id}) {
+      React.useEffect(() => {
+        Scheduler.log('mount ' + id);
+        return () => Scheduler.log('unmount ' + id);
+      }, [id]);
+      return <i />;
+    }
+    const never = new Promise(() => {});
+    const Waits = ({isPending}) => (isPending ? React.use(never) : null);
+    const App = ({ids, isPending, mode}) => (
+      <ul>
+        {ids.map(id => (
+          <li key={id}>
+            <Suspense fallback="Loading">
+              <section>
+                <Effect id={id} />
+              </section>
+              <Waits isPending={isPending} />
+            </Suspense>
+            <Activity mode={mode}>
+              <section>
+                <Effect id={'activity ' + id} />
+              </section>
+            </Activity>
+          </li>
+        ))}
+      </ul>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    const render = props => act(() => root.render(<App {...props} />));
+    await render({ids: [1, 2], isPending: false, mode: 'visible'});
+    assertLog(['mount 1', 'mount activity 1', 'mount 2', 'mount activity 2']);
+    await render({ids: [1, 2], isPending: true, mode: 'hidden'});
+    assertLog(['unmount activity 1', 'unmount activity 2']);
+    await render({ids: [1, 2], isPending: true, mode: 'hidden'});
+    assertLog([]);
+    await render({ids: [2], isPending: true, mode: 'hidden'});
+    assertLog(['unmount 1']);
+    await render({ids: [], isPending: true, mode: 'hidden'});
+    assertLog(['unmount 2']);
+  });
 });
