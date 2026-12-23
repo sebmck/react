@@ -135,6 +135,51 @@ describe('ReactDOMSelection', () => {
     },
   );
 
+  // Asking the browser for it is slow, and a form can have many fields.
+  it('looks for the focus as often for many fields as for a few', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    let setText;
+    function Form({count}) {
+      const [text, set] = React.useState('a');
+      setText = set;
+      return Array.from({length: count}, (_, i) => (
+        <input
+          key={i}
+          value={i === count - 1 ? text : 'same'}
+          onChange={() => {}}
+        />
+      ));
+    }
+    const root = ReactDOMClient.createRoot(container);
+    const {get} = Object.getOwnPropertyDescriptor(
+      Document.prototype,
+      'activeElement',
+    );
+    const countReads = async count => {
+      await act(() => root.render(<Form key={count} count={count} />));
+      container.lastChild.focus();
+      let reads = 0;
+      Object.defineProperty(document, 'activeElement', {
+        configurable: true,
+        get() {
+          reads++;
+          return get.call(this);
+        },
+      });
+      try {
+        await act(() => setText('b'));
+      } finally {
+        delete document.activeElement;
+      }
+      expect(container.lastChild.value).toBe('b');
+      return reads;
+    };
+    expect(await countReads(100)).toBe(await countReads(3));
+    await act(() => root.unmount());
+    container.remove();
+  });
+
   it('does not restore a selection in an iframe that was removed', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);

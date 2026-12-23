@@ -204,12 +204,13 @@ function limitOffset(node, offset) {
 
 // The container of the current commit, until something in it could have moved the focus.
 let containerOfFocus = null;
-let didLookForEditor = false;
+// Undefined until a commit asks for it. That's slow, and there can be many fields.
+let focusedElement = undefined;
 let selectionInformation = null;
 
 export function waitForFocusChange(containerInfo) {
   containerOfFocus = containerInfo;
-  didLookForEditor = false;
+  focusedElement = undefined;
 }
 
 export function rememberFocus() {
@@ -223,6 +224,7 @@ export function rememberFocus() {
 
 export function restoreFocus(containerInfo) {
   containerOfFocus = null;
+  focusedElement = null;
   if (selectionInformation !== null) {
     const information = selectionInformation;
     selectionInformation = null;
@@ -234,12 +236,14 @@ export function restoreFocus(containerInfo) {
 // that changes. If one of them moves after that, it's too late to remember it. Without a
 // field, this is for a text.
 export function rememberFocusOfEditor(field) {
-  if (containerOfFocus === null || (!field && didLookForEditor)) {
+  if (
+    containerOfFocus === null ||
+    (focusedElement !== undefined && focusedElement !== field)
+  ) {
     return;
   }
-  didLookForEditor = true;
   const ownerDocument = containerOfFocus.ownerDocument || containerOfFocus;
-  const element = ownerDocument.activeElement;
+  const element = (focusedElement = ownerDocument.activeElement);
   if (
     element === null ||
     (element === ownerDocument.body && element.contentEditable !== 'true')
