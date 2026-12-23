@@ -269,6 +269,10 @@ async function compareWithToday(names, folders) {
         `${withKind('unknown').length} unknown, ${different.length} different. ` +
         `Components rendered: ${sum('today')} today, ${sum('version')} now.`
     );
+    const unknown = withKind('unknown').map(({seed}) => seed);
+    if (unknown.length > 0) {
+      console.log(`  Unknown: ${unknown.join(', ')}`);
+    }
     if (different.length > 0) {
       console.log(`  Seeds: ${different.map(({seed}) => seed).join(', ')}`);
     }

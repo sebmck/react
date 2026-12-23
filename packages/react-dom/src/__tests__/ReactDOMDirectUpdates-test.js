@@ -4037,6 +4037,13 @@ describe('ReactDOMDirectUpdates', () => {
 
   // A transition removed it and paused. What it had to clean up was decided then.
   it('cleans up an effect that mounts in something while its removal is paused', async () => {
+    let setOther;
+    // If only one component updates, that goes another way.
+    const Other = () => {
+      const [value, setValue] = React.useState(0);
+      setOther = setValue;
+      return value;
+    };
     const log = [];
     let setIsShown;
     let addRow;
@@ -4078,14 +4085,22 @@ describe('ReactDOMDirectUpdates', () => {
         </>
       );
     };
-    await render(<App />);
+    await render(
+      <>
+        <Other />
+        <App />
+      </>,
+    );
     Scheduler.unstable_clearLog();
-    React.startTransition(() => setIsShown(false));
+    React.startTransition(() => {
+      setIsShown(false);
+      setOther(1);
+    });
     await waitFor(['slow']);
     ReactDOM.flushSync(addRow);
     expect(container.querySelector('li')).not.toBe(null);
     await waitForAll(['slow']);
-    expect(container.innerHTML).toBe('<main><div></div></main>falsefalse');
+    expect(container.innerHTML).toBe('1<main><div></div></main>falsefalse');
     expect(log).toEqual(['mount', 'cleanup']);
   });
 
