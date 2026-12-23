@@ -1085,6 +1085,106 @@ describe('ReactDOMActivity', () => {
     expect(container.innerHTML).toBe('<p style="">page 2</p>.');
   });
 
+  it('shows a page that waited for older data if what is around it keeps its elements', async () => {
+    const never = new Promise(() => {});
+    let resolve;
+    const data = new Promise(_resolve => (resolve = _resolve));
+    const set = {};
+    const elements = {};
+    const Data = ({number}) => {
+      const text = number === 1 ? React.use(never) : `page ${number}`;
+      Scheduler.log('data');
+      return text;
+    };
+    function Page() {
+      const [number, setNumber] = React.useState(0);
+      set.setNumber = setNumber;
+      return (
+        <p>
+          <Data number={number} />
+        </p>
+      );
+    }
+    const page = <Page />;
+    function Deferred() {
+      const [value, setValue] = React.useState(0);
+      set.setValue = setValue;
+      Scheduler.log('deferred');
+      return React.useDeferredValue(value);
+    }
+    const deferred = <Deferred />;
+    function Waits() {
+      const [waits, setWaits] = React.useState(false);
+      set.setWaits = setWaits;
+      return waits ? React.use(data) : null;
+    }
+    function App() {
+      const [mode, setMode] = React.useState('visible');
+      const [count, setCount] = React.useState(0);
+      Object.assign(set, {setMode, setCount});
+      elements[mode] = elements[mode] || (
+        <div>
+          {deferred}
+          <Activity mode={mode}>
+            <section>{page}</section>
+          </Activity>
+        </div>
+      );
+      return (
+        <main title={count}>
+          <Activity mode="visible">{elements[mode]}</Activity>
+          <Waits />
+        </main>
+      );
+    }
+    const previousEnvironment = global.IS_REACT_ACT_ENVIRONMENT;
+    global.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      // Pauses after this many components.
+      const render = async count => {
+        for (let i = 0; i < 4; i++) {
+          await null;
+        }
+        Scheduler.unstable_clearLog();
+        Scheduler.unstable_flushNumberOfYields(count);
+        Scheduler.unstable_clearLog();
+      };
+      const finish = async () => {
+        for (let i = 0; i < 8; i++) {
+          await render(Infinity);
+          jest.advanceTimersByTime(1000);
+        }
+      };
+      const root = ReactDOMClient.createRoot(container);
+      root.render(<App />);
+      await finish();
+      React.startTransition(() => set.setMode('hidden'));
+      await render(2);
+      React.startTransition(() => {
+        set.setMode('visible');
+        set.setNumber(1);
+      });
+      await render(3);
+      await finish();
+      // The page doesn't need its data anymore, but this can't commit yet.
+      set.setWaits(true);
+      set.setNumber(2);
+      await render(6);
+      ReactDOM.flushSync(() => set.setValue(1));
+      await render(2);
+      await render(2);
+      await render(8);
+      React.startTransition(() => set.setCount(1));
+      await render(1);
+      resolve('.');
+      await finish();
+      expect(container.querySelector('section').style.display).toBe('');
+      expect(container.textContent).toBe('1page 2.');
+    } finally {
+      global.IS_REACT_ACT_ENVIRONMENT = previousEnvironment;
+    }
+  });
+
   it('shows the newest state of a page that waited for older data while it was hidden', async () => {
     const never = new Promise(() => {});
     const setters = {};
