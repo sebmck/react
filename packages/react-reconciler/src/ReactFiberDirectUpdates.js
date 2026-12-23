@@ -1626,10 +1626,14 @@ export function releaseComparedFibers(): void {
 function listUpdate(workInProgress: Fiber, update: ListedUpdate): void {
   const {flags} = update;
   workInProgress.flags |=
-    DirectUpdate |
-    (flags &
-      (HostUpdate | Callback | Passive | StoreConsistency | ChildDeletion));
+    DirectUpdate | (flags & (HostUpdate | Callback | Passive | ChildDeletion));
   workInProgress.subtreeFlags |= flags & (StaticMask | Snapshot);
+  if (workInProgress.tag === OffscreenComponent) {
+    // Its own flag would mean ScheduleRetry, which is the same one.
+    workInProgress.subtreeFlags |= flags & StoreConsistency;
+  } else {
+    workInProgress.flags |= flags & StoreConsistency;
+  }
 }
 
 // Works on the children that changed or that have an update, and leaves out the others.

@@ -1903,6 +1903,66 @@ describe('ReactDOMEarlyRender', () => {
     expect(container.textContent).toBe('b0b1b2');
   });
 
+  // The flag that says that a component read a store is the same as the one that says that a
+  // boundary has to try again.
+  it.each(['Suspense', 'Activity'])(
+    'does not try %s again because a component in it read a store',
+    async kind => {
+      const Boundary = React[kind];
+      let value = 'store';
+      const listeners = new Set();
+      const subscribe = listener => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      };
+      const Reader = ({text}) => (
+        <b>{text + React.useSyncExternalStore(subscribe, () => value)}</b>
+      );
+      // Everything around it gets one as well.
+      class NeedsFiber extends React.Component {
+        UNSAFE_componentWillUpdate() {}
+        render() {
+          return this.props.text;
+        }
+      }
+      const App = ({text, after}) => (
+        <main>
+          <Boundary>
+            <Reader text={text} />
+            <NeedsFiber text={text} />
+          </Boundary>
+          {after}
+        </main>
+      );
+      await act(() => root.render(<App text="a" />));
+      expect(container.textContent).toBe('astorea');
+      const key = Object.keys(container).find(name =>
+        name.startsWith('__reactContainer$'),
+      );
+      const fiberRoot = container[key].stateNode;
+      React.startTransition(() => root.render(<App text="b" />));
+      await null;
+      await null;
+      Scheduler.unstable_flushUntilNextPaint();
+      expect(container.textContent).toBe('bstoreb');
+      // Everything is done, so there's nothing left to try.
+      expect(fiberRoot.pendingLanes).toBe(0);
+      // And it still finds out if the store changes before this commits, also silently.
+      const Late = ({text}) => {
+        if (text === 'c') {
+          value = 'changed';
+        }
+        return null;
+      };
+      await act(() =>
+        React.startTransition(() =>
+          root.render(<App text="c" after={<Late text="c" />} />),
+        ),
+      );
+      expect(container.textContent).toBe('cchangedc');
+    },
+  );
+
   it('can pause between components', async () => {
     const Row = ({value, index}) => {
       Scheduler.log(value + index);
