@@ -410,19 +410,15 @@ export function getPublicInstance(instance: Instance): Instance {
 
 // Most updates only change attributes and texts. Looking for the focused element takes
 // longer than that, so it waits until the first thing that could move the focus.
-export function prepareForCommit(
-  containerInfo: Container,
-  mayRunCallbacks?: boolean,
-): Object | null {
+export function prepareForCommit(containerInfo: Container): Object | null {
   eventsEnabled = ReactBrowserEventEmitterIsEnabled();
   ReactBrowserEventEmitterSetEnabled(false);
   startCheckingTexts(containerInfo);
   containerOfFocus = containerInfo;
-  if (mayRunCallbacks !== false) {
-    rememberFocus();
-  }
   return null;
 }
+
+export const prepareForCallback = rememberFocus;
 
 function rememberFocus(): void {
   if (containerOfFocus !== null) {
@@ -1000,6 +996,7 @@ export function commitHydratedInstance(
       break;
     default:
       if (isCustomElement(type, props)) {
+        rememberFocus();
         hydrateCustomElement(domElement, type, props);
       }
   }
@@ -1015,6 +1012,7 @@ export function commitUpdate(
   if (
     newProps.is != null ||
     newProps.dangerouslySetInnerHTML != null ||
+    oldProps.dangerouslySetInnerHTML != null ||
     isCustomElement(type, newProps)
   ) {
     // A custom element can run its own code when it changes.
@@ -1262,6 +1260,7 @@ function clearHydrationBoundary(
   parentInstance: Instance,
   hydrationInstance: SuspenseInstance | ActivityInstance,
 ): void {
+  rememberFocus();
   // Delete all nodes within this suspense boundary.
   const nodes = getNodesOfHydrationBoundary(hydrationInstance);
   for (let i = 0; i < nodes.length; i++) {
@@ -3552,6 +3551,7 @@ export function deleteChildFromFragmentInstance(
 }
 
 export function clearContainer(container: Container): void {
+  rememberFocus();
   const nodeType = container.nodeType;
   if (nodeType === DOCUMENT_NODE) {
     clearContainerSparingly(container);
@@ -6478,6 +6478,8 @@ export const HostTransitionContext: ReactContext<TransitionStatus> = {
 
 export type FormInstance = HTMLFormElement;
 export function resetFormInstance(form: FormInstance): void {
+  // This calls its listeners.
+  rememberFocus();
   ReactBrowserEventEmitterSetEnabled(true);
   // A field can have the name "reset", and form.reset would be that field. Otherwise,
   // libraries like React Aria put their own function there, to know who resets it.

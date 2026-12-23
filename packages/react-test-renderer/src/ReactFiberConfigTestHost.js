@@ -146,13 +146,12 @@ export function getChildHostContext(
   return NO_CONTEXT;
 }
 
-export function prepareForCommit(
-  containerInfo: Container,
-  mayRunCallbacks?: boolean,
-): null | Object {
+export function prepareForCommit(containerInfo: Container): null | Object {
   // noop
   return null;
 }
+
+export const prepareForCallback = null;
 
 export function resetAfterCommit(containerInfo: Container): void {
   // noop

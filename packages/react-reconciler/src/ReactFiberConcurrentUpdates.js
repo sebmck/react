@@ -91,7 +91,10 @@ function forgetMarkedParents(): void {
   didFindHiddenTree = false;
 }
 
-export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
+// If only one node was updated, this returns it.
+export function finishQueueingConcurrentUpdates(root: FiberRoot): Fiber | null {
+  let updatedFiber: Fiber | null = null;
+  let isOnlyOne = true;
   if (queuedFibers.size !== 0) {
     queuedFibers.clear();
   }
@@ -116,6 +119,8 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
     if (queue !== null && update !== null) {
       addPendingUpdate(queue, update);
     }
+    isOnlyOne = isOnlyOne && (updatedFiber === null || updatedFiber === fiber);
+    updatedFiber = fiber;
     if (lane !== NoLane) {
       if (lane !== previousLane) {
         previousLane = lane;
@@ -143,6 +148,7 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   if (markedParents.length !== 0) {
     forgetMarkedParents();
   }
+  return isOnlyOne ? updatedFiber : null;
 }
 
 // The fibers of the updates up to the last one that was looked at, so that looking for one
