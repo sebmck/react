@@ -753,7 +753,7 @@ Nothing should be slower than in React today, so this comes before everything el
   | The first 500 | 🟢 4.8 µs instead of 5.0 | 🔴 6.0 µs instead of 5.6 | 🟢 8.0 µs instead of 8.2 |
   | After a warm-up | 🟢 0.75 µs instead of 1.10 | 🟢 0.90 µs instead of 1.35 | 🟢 2.9 µs instead of 3.5 |
 
-- **In Firefox, many updates take longer than with React today, some up to 1.5x as long.** These were timed on a Mac with the newest release, after a warm-up. React today differed from itself by 1% between the runs, and by 6% for the key. The reason for the first two is that we do more small steps for each component and create more objects, which costs more in Firefox than in Chrome. With that taken out of the built files, they need about as many instructions as with React today, so we're writing it as source now:
+- **In Firefox, many updates take longer than with React today, some up to 1.5x as long.** These were timed on a Mac with the newest release, after a warm-up. React today differed from itself by 1% between the runs, and by 6% for the key. The reason for the first two is that we do more small steps for each component and create more objects, which costs more in Firefox than in Chrome. We're taking that out now. A first try got both close to React today in instructions, but it had a mistake, so we don't know yet how much of it stays:
 
   | In Firefox | React today | This branch | |
   | --- | --- | --- | --- |
