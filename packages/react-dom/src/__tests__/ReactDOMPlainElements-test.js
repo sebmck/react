@@ -959,30 +959,76 @@ describe('ReactDOMPlainElements', () => {
       );
     }
 
-    it('hydrates without fibers, updates and gets events', async () => {
+    // Hydrating only looks for elements without fibers after the first 2,000, so this has a row
+    // at the end of a long list.
+    const createPage = (n, onClick) => (
+      <main>
+        <ul>
+          {Array.from({length: 1200}, (_, i) => (
+            <li key={i}>
+              <p>
+                <b>Item</b>
+              </p>
+            </li>
+          ))}
+        </ul>
+        <Row n={n} onClick={onClick} />
+      </main>
+    );
+
+    function getFiber(node) {
+      return node[
+        Object.keys(node).find(name => name.startsWith('__reactFiber'))
+      ];
+    }
+
+    async function hydrate(element, change) {
       const ReactDOMServer = require('react-dom/server');
-      const log = [];
-      const onClick = () => log.push('click');
-      container.innerHTML = ReactDOMServer.renderToString(
-        <Row n={1} onClick={onClick} />,
-      );
+      container.innerHTML = ReactDOMServer.renderToString(element);
+      if (change) {
+        change();
+      }
       const nodes = Array.from(container.querySelectorAll('*'));
       const errors = [];
       let root;
       await act(() => {
-        root = ReactDOMClient.hydrateRoot(
-          container,
-          <Row n={1} onClick={onClick} />,
-          {onRecoverableError: error => errors.push(error)},
-        );
+        root = ReactDOMClient.hydrateRoot(container, element, {
+          onRecoverableError: error => errors.push(error),
+        });
       });
+      return {root, nodes, errors, row: container.querySelector('main > li')};
+    }
+
+    it('hydrates a large page without fibers, updates and gets events', async () => {
+      const log = [];
+      const onClick = () => log.push('click');
+      const {root, nodes, errors, row} = await hydrate(createPage(1, onClick));
       expect(errors).toEqual([]);
-      expect(countFibers(container)).toBe(3);
-      container.querySelector('u').click();
+      expect(getFiber(row).child).toBe(null);
+      row.querySelector('u').click();
       expect(log).toEqual(['click']);
-      await act(() => root.render(<Row n={2} onClick={onClick} />));
+      await act(() => root.render(createPage(2, onClick)));
+      expect(row.textContent).toBe('Row 2deep text 2 4');
+      expect(Array.from(container.querySelectorAll('*'))).toEqual(nodes);
+    });
+
+    it('hydrates a small page with fibers', async () => {
+      const {root, nodes, errors} = await hydrate(<Row n={1} />);
+      expect(errors).toEqual([]);
+      expect(getFiber(container.firstChild).child).not.toBe(null);
+      await act(() => root.render(<Row n={2} />));
       expect(container.textContent).toBe('Row 2deep text 2 4');
       expect(Array.from(container.querySelectorAll('*'))).toEqual(nodes);
+    });
+
+    it('renders again if something without fibers is different', async () => {
+      const {errors} = await hydrate(createPage(1), () => {
+        container.querySelector('u').textContent = 'other';
+      });
+      expect(errors.length).toBe(1);
+      expect(container.querySelector('main > li').textContent).toBe(
+        'Row 1deep text 1 2',
+      );
     });
 
     it('renders again if something is different', async () => {

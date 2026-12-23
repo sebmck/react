@@ -1722,6 +1722,13 @@ export function updateDehydratedHostRoot(
   return workInProgress.child;
 }
 
+// While a page hydrates, how many elements got fibers since the last one whose children didn't
+// need any. Finding that out takes longer than it saves in most pages, because most elements
+// have a component somewhere in them. It's for long lists, which need less memory with it. So
+// this only starts after 2,000 elements, and then tries every 128th, until one works. It counts
+// for all roots together, because a page can have many small ones.
+let elementsWithFibers: number = -2000;
+
 function updateHostComponent(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -1793,8 +1800,14 @@ function updateHostComponent(
       workInProgress.child = null;
       return null;
     }
-    const content = listPlainChildren(type, nextChildren);
+    const content =
+      getIsHydrating() &&
+      (++elementsWithFibers < 0 || elementsWithFibers % 128 !== 0)
+        ? null
+        : listPlainChildren(type, nextChildren);
     if (content !== null) {
+      // Then the next one probably doesn't either.
+      elementsWithFibers = -1;
       // They're created when it completes.
       workInProgress.updateQueue = content;
       if (!getIsHydrating() || hydration.hydratePlainChildren(workInProgress)) {
