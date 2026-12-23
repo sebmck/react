@@ -107,6 +107,7 @@ import {
   isPausedRenderId,
   hasChildToReuse,
   reuseChild,
+  mayReuseMountedChildren,
   reuseMountedChildren,
   compareMemo,
 } from './ReactFiberPausedRender';
@@ -1183,7 +1184,9 @@ function createChildFibers(
     thenableState = null;
     // Don't bother to reset `thenableIndexCounter` to 0 because it always gets
     // set at the beginning.
-    return reuseMountedChildren(returnFiber, firstChildFiber);
+    return mayReuseMountedChildren(returnFiber)
+      ? reuseMountedChildren(returnFiber, firstChildFiber)
+      : firstChildFiber;
   } catch (x) {
     if (x === SuspenseException || x === SuspenseActionException) {
       // Suspense exceptions need to read the current suspended state before

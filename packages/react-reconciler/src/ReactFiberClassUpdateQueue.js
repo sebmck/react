@@ -16,6 +16,7 @@ import {
   NoLanes,
   OffscreenLane,
   includesSomeLane,
+  isTransitionLane,
 } from './ReactFiberLane';
 import {
   addBaseUpdates,
@@ -176,11 +177,13 @@ export function scheduleClassUpdate(
   const root = enqueueUpdate(fiber, update, lane);
   if (root !== null) {
     scheduleUpdateOnFiber(root, fiber, lane);
-    entangleTransitionsOfQueue(
-      root,
-      (fiber.updateQueue as any as ClassUpdateQueue<any>).queue,
-      lane,
-    );
+    if (isTransitionLane(lane)) {
+      entangleTransitionsOfQueue(
+        root,
+        (fiber.updateQueue as any as ClassUpdateQueue<any>).queue,
+        lane,
+      );
+    }
   }
   return root;
 }
