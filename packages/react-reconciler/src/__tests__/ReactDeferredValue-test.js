@@ -1681,4 +1681,73 @@ describe('ReactDeferredValue', () => {
     expect(root).toMatchRenderedOutput(last);
     expect(commits).toEqual([last, last]);
   });
+
+  // @gate enableSuspenseList
+  it('shows the new value in a list that waits if an update next to it fails', async () => {
+    const {SuspenseList} = React;
+    const setters = {};
+    class ErrorBoundary extends React.Component {
+      state = {hasFailed: false};
+      static getDerivedStateFromError() {
+        return {hasFailed: true};
+      }
+      render() {
+        return this.state.hasFailed ? 'Failed' : this.props.children;
+      }
+    }
+    const Fails = () => {
+      const [fails, setFails] = useState(false);
+      setters.fails = setFails;
+      if (fails) {
+        throw new Error('Oops');
+      }
+      return 'Works';
+    };
+    const Waits = () => {
+      const [waits, setWaits] = useState(false);
+      setters.waits = setWaits;
+      return <i>{waits ? <AsyncText text="Data" /> : 'No data'}</i>;
+    };
+    const Value = () => {
+      const [value, setValue] = useState(0);
+      setters.value = setValue;
+      return `${value} and ${useDeferredValue(value)}`;
+    };
+    const root = ReactNoop.createRoot({onCaughtError() {}});
+    await actWithoutLog(() =>
+      root.render(
+        <>
+          <ErrorBoundary>
+            <Fails />
+          </ErrorBoundary>
+          <hr />
+          <SuspenseList revealOrder="together">
+            <Suspense fallback="Loading">
+              <Waits />
+            </Suspense>
+            <Suspense fallback="Loading">
+              <p>
+                <Value />
+              </p>
+            </Suspense>
+          </SuspenseList>
+        </>,
+      ),
+    );
+    await actWithoutLog(() => {
+      // All of these commit before the deferred value has rendered.
+      ReactNoop.flushSync(() => setters.value(1));
+      ReactNoop.flushSync(() => setters.waits(true));
+      ReactNoop.flushSync(() => setters.fails(true));
+    });
+    expect(root).toMatchRenderedOutput(
+      <>
+        Failed
+        <hr />
+        <i hidden={true}>No data</i>
+        Loading
+        <p>1 and 1</p>
+      </>,
+    );
+  });
 });
