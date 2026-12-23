@@ -1432,8 +1432,12 @@ export function markRootFinished(
   holdRootLanes(root, remainingLanes);
   root.pendingLanes = remainingLanes;
 
-  // Retrying a boundary doesn't unblock the ones that still wait for data.
-  const waitingRetryLanes = includesOnlyRetries(finishedLanes)
+  // Neither a retry of other boundaries nor a render for a deferred value unblocks the ones
+  // that still wait for data. They can still render, but only to prerender.
+  const isWaitUnchanged =
+    (finishedLanes & ~TransitionDeferredLanes) === NoLanes ||
+    (includesOnlyRetries(finishedLanes) && suspendedRetryLanes !== NoLanes);
+  const waitingRetryLanes = isWaitUnchanged
     ? root.suspendedLanes & ~root.pingedLanes & remainingLanes & RetryLanes
     : NoLanes;
 
@@ -1534,7 +1538,6 @@ export function markRootFinished(
   // suspended) instead of the regular mode (i.e. unwind and skip the siblings
   // as soon as something suspends to unblock the rest of the update).
   if (
-    suspendedRetryLanes !== NoLanes &&
     // Note that we only do this if there were no updates since we started
     // rendering. This mirrors the logic in markRootUpdated — whenever we
     // receive an update, we reset all the suspended and pinged lanes.
@@ -1549,8 +1552,8 @@ export function markRootFinished(
       // attempt, and also wasn't included in that attempt.
       ~(previouslyPendingLanes & ~finishedLanes);
     // The other boundaries have to stay suspended, too. Otherwise their next
-    // attempt also spawns a retry, whose commit unblocks this one, and so on
-    // until the data arrives.
+    // attempt also spawns a retry or a render for a deferred value, whose commit
+    // unblocks this one, and so on until the data arrives.
     root.suspendedLanes |= freshlySpawnedRetryLanes | waitingRetryLanes;
   }
 }

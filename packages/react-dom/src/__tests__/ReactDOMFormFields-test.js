@@ -595,6 +595,133 @@ describe('ReactDOMFormFields', () => {
     }).toEqual(changed);
   });
 
+  describe.each(['the page', 'an iframe', 'a shadow root'])(
+    'if an event in %s hydrates the field that it changes',
+    place => {
+      let field;
+      let otherField;
+
+      async function hydrate(kind, sendEvent) {
+        const isCheckable = kind === 'checkbox' || kind === 'radio';
+        function TwoFields() {
+          const [isOn, setIsOn] = React.useState(false);
+          const [value, setValue] = React.useState('1');
+          const [other, setOther] = React.useState('');
+          const props = {
+            id: 'field',
+            onClick: () => log.push('click'),
+            onInput: () => log.push('input'),
+            onChange(event) {
+              log.push('change');
+              setIsOn(previous => !previous);
+              setValue(event.target.value);
+            },
+          };
+          return (
+            <>
+              <input
+                id="other"
+                value={other}
+                onChange={event => {
+                  log.push('other');
+                  setOther(event.target.value);
+                }}
+              />
+              {kind === 'textarea' ? (
+                <textarea {...props} value={value} />
+              ) : kind === 'select' ? (
+                <select {...props} value={value}>
+                  <option>1</option>
+                  <option>2</option>
+                </select>
+              ) : isCheckable ? (
+                <input {...props} type={kind} checked={isOn} />
+              ) : (
+                <input {...props} type={kind} value={value} />
+              )}
+            </>
+          );
+        }
+        const App = () => (
+          <React.Suspense fallback="Loading">
+            <TwoFields />
+          </React.Suspense>
+        );
+        await act(() => root.unmount());
+        const host = container;
+        if (place === 'an iframe') {
+          const frame = document.createElement('iframe');
+          host.appendChild(frame);
+          container = frame.contentDocument.body;
+        } else if (place === 'a shadow root') {
+          container = document.createElement('div');
+          host.attachShadow({mode: 'open'}).appendChild(container);
+        }
+        container.innerHTML = ReactDOMServer.renderToString(<App />);
+        field = find('field');
+        otherField = find('other');
+        const {Event: FieldEvent} = field.ownerDocument.defaultView;
+        // Someone changed this one before React was there.
+        otherField.value = 'earlier';
+        await act(() => {
+          root = ReactDOMClient.hydrateRoot(container, <App />);
+          sendEvent(type =>
+            field.dispatchEvent(new FieldEvent(type, {bubbles: true})),
+          );
+        });
+        jest.runAllTimers();
+        expect(find('field')).toBe(field);
+        expect(otherField.value).toBe('earlier');
+        container = host;
+      }
+
+      it.each(['checkbox', 'radio', 'text', 'range', 'textarea', 'select'])(
+        'calls the handlers of a %s once',
+        async kind => {
+          const isCheckable = kind === 'checkbox' || kind === 'radio';
+          await hydrate(kind, dispatch => {
+            if (isCheckable) {
+              field.click();
+            } else {
+              field.value = '2';
+              dispatch('input');
+              dispatch('change');
+            }
+          });
+          expect(log.sort()).toEqual(
+            isCheckable
+              ? ['change', 'click', 'input', 'other']
+              : ['change', 'input', 'other'],
+          );
+          expect(isCheckable ? field.checked : field.value).toBe(
+            isCheckable ? true : '2',
+          );
+        },
+      );
+
+      it('still tells about a change if another event hydrates the field', async () => {
+        await hydrate('checkbox', dispatch => {
+          field.checked = true;
+          dispatch('mousedown');
+        });
+        expect(log.sort()).toEqual(['change', 'click', 'input', 'other']);
+        expect(field.checked).toBe(true);
+      });
+
+      it('does not call handlers if something stops the event', async () => {
+        await hydrate('checkbox', () => {
+          field.parentNode.addEventListener(
+            'click',
+            event => event.stopPropagation(),
+            true,
+          );
+          field.click();
+        });
+        expect(log.sort()).toEqual(['input', 'other']);
+      });
+    },
+  );
+
   it.each(['input', 'checkbox', 'textarea', 'select'])(
     'keeps a change of a %s from before hydration if another field sets its state',
     async kind => {

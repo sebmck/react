@@ -8,7 +8,11 @@
  */
 
 import {getFiberCurrentPropsFromNode} from '../client/ReactDOMComponentTree';
-import {isSameField, wasChanged} from '../client/inputValueTracking';
+import {
+  isCheckable,
+  isSameField,
+  wasChanged,
+} from '../client/inputValueTracking';
 import {enqueueStateRestore} from './ReactDOMControlledComponent';
 import {batchedUpdates} from './ReactDOMUpdateBatching';
 import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
@@ -36,9 +40,42 @@ export function restoreUnwrittenFields(): void {
   }
 }
 
+// The event that something hydrates for right now. React handles it right after that.
+let hydratingEvent: any = null;
+
+// Returns the previous one, because an event can cause another one.
+export function setHydratingEvent(event: any): any {
+  const previousEvent = hydratingEvent;
+  hydratingEvent = event;
+  return previousEvent;
+}
+
+// Whether the field is hydrating for the event that changes it. Then this isn't a change
+// from before that.
+function isChangingNow(field: any): boolean {
+  if (hydratingEvent === null || !isSameField(hydratingEvent.target, field)) {
+    return false;
+  }
+  switch (hydratingEvent.type) {
+    case 'click':
+      return isCheckable(field);
+    case 'input':
+      return !isCheckable(field);
+    case 'change':
+      // For text, this only says that the field loses focus, long after the change.
+      return field.nodeName === 'SELECT' || field.type === 'file';
+    default:
+      return false;
+  }
+}
+
 export function queueChangeEvent(field: any): void {
-  // For radio buttons, the change event only fires on the selected one.
-  if (enableHydrationChangeEvent && (field.type !== 'radio' || field.checked)) {
+  if (
+    enableHydrationChangeEvent &&
+    // For radio buttons, the change event only fires on the selected one.
+    (field.type !== 'radio' || field.checked) &&
+    !isChangingNow(field)
+  ) {
     missedChanges.add(field);
   }
 }
@@ -46,8 +83,9 @@ export function queueChangeEvent(field: any): void {
 // Whether the app still has to hear about a change of this field.
 export function hasMissedChange(node: any): boolean {
   return (
-    missedChanges.size > 0 &&
-    Array.from(missedChanges).some(field => isSameField(field, node))
+    isChangingNow(node) ||
+    (missedChanges.size > 0 &&
+      Array.from(missedChanges).some(field => isSameField(field, node)))
   );
 }
 

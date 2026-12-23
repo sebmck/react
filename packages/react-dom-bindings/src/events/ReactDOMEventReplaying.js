@@ -52,7 +52,7 @@ import {
   attemptSynchronousHydration,
 } from 'react-reconciler/src/ReactFiberReconciler';
 
-import {replayChangeEvents} from './ReactDOMMissedChanges';
+import {replayChangeEvents, setHydratingEvent} from './ReactDOMMissedChanges';
 import {enableHydrationChangeEvent} from 'shared/ReactFeatureFlags';
 
 // TODO: Upgrade this definition once we're on a newer version of Flow that
@@ -65,8 +65,6 @@ type PointerEventType = Event & {
 
 type QueuedReplayableEvent = {
   blockedOn: null | Container | ActivityInstance | SuspenseInstance,
-  domEventName: DOMEventName,
-  eventSystemFlags: EventSystemFlags,
   nativeEvent: AnyNativeEvent,
   targetContainers: Array<EventTarget>,
 };
@@ -98,7 +96,7 @@ type QueuedHydrationTarget = {
 const queuedExplicitHydrationTargets: Array<QueuedHydrationTarget> = [];
 
 // Resets the replaying for this type of continuous event to no event.
-export function clearIfContinuousEvent(
+function clearIfContinuousEvent(
   domEventName: DOMEventName,
   nativeEvent: AnyNativeEvent,
 ): void {
@@ -111,10 +109,9 @@ export function clearIfContinuousEvent(
   }
 }
 
-export function queueIfContinuousEvent(
-  blockedOn: null | Container | ActivityInstance | SuspenseInstance,
+function queueIfContinuousEvent(
+  blockedOn: Container | ActivityInstance | SuspenseInstance,
   domEventName: DOMEventName,
-  eventSystemFlags: EventSystemFlags,
   targetContainer: EventTarget,
   nativeEvent: AnyNativeEvent,
 ): boolean {
@@ -133,32 +130,20 @@ export function queueIfContinuousEvent(
   ) {
     queuedEvents.set(pointerId, {
       blockedOn,
-      domEventName,
-      eventSystemFlags,
       nativeEvent,
       targetContainers: [targetContainer],
     });
-    if (blockedOn !== null) {
-      const fiber = getInstanceFromNode(blockedOn);
-      if (fiber !== null) {
-        // Attempt to increase the priority of this target.
-        attemptContinuousHydration(fiber);
-      }
+    const fiber = getInstanceFromNode(blockedOn);
+    if (fiber !== null) {
+      // Attempt to increase the priority of this target.
+      attemptContinuousHydration(fiber);
     }
-    return true;
-  }
-  // If we have already queued this exact event, then it's because
-  // the different event systems have different DOM event listeners.
-  // We can accumulate the flags, and the targetContainers, and
-  // store a single event to be replayed.
-  existingQueuedEvent.eventSystemFlags |= eventSystemFlags;
-  const targetContainers = existingQueuedEvent.targetContainers;
-  if (
-    // $FlowFixMe[invalid-compare]
-    targetContainer !== null &&
-    targetContainers.indexOf(targetContainer) === -1
-  ) {
-    targetContainers.push(targetContainer);
+  } else if (!existingQueuedEvent.targetContainers.includes(targetContainer)) {
+    // If we have already queued this exact event, then it's because
+    // the different event systems have different DOM event listeners.
+    // We can accumulate the targetContainers, and
+    // store a single event to be replayed.
+    existingQueuedEvent.targetContainers.push(targetContainer);
   }
   return true;
 }
@@ -312,8 +297,7 @@ function replayUnblockedFormActions(formReplayingQueue: FormReplayingQueue) {
     if (typeof submitterOrDispatch !== 'function') {
       // This action is not hydrated yet. This might be because it's blocked on
       // a different React instance or higher up our tree.
-      const blockedOn = findInstanceBlockingTarget(submitterOrDispatch || form);
-      if (blockedOn === null) {
+      if (findInstanceBlockingTarget(submitterOrDispatch || form) === null) {
         // We're not blocked but we don't have an action. This must mean that
         // this is in another React instance. We'll just skip past it.
         continue;
@@ -368,17 +352,14 @@ export function retryIfBlockedOn(
     }
   }
 
-  while (queuedExplicitHydrationTargets.length > 0) {
-    const nextExplicitTarget = queuedExplicitHydrationTargets[0];
-    if (nextExplicitTarget.blockedOn !== null) {
-      // We're still blocked.
-      break;
-    } else {
-      attemptExplicitHydrationTarget(nextExplicitTarget);
-      if (nextExplicitTarget.blockedOn === null) {
-        // We're unblocked.
-        queuedExplicitHydrationTargets.shift();
-      }
+  while (
+    queuedExplicitHydrationTargets.length > 0 &&
+    queuedExplicitHydrationTargets[0].blockedOn === null
+  ) {
+    attemptExplicitHydrationTarget(queuedExplicitHydrationTargets[0]);
+    if (queuedExplicitHydrationTargets[0].blockedOn === null) {
+      // We're unblocked.
+      queuedExplicitHydrationTargets.shift();
     }
   }
 
@@ -406,7 +387,6 @@ export function retryIfBlockedOn(
         }
         continue;
       }
-      let target: Node = form;
       if (formProps) {
         // This form belongs to this React instance but the submitter might
         // not be done yet.
@@ -414,17 +394,14 @@ export function retryIfBlockedOn(
         const submitter = submitterOrDispatch;
         if (submitter && submitter.hasAttribute('formAction')) {
           // The submitter is the one that is responsible for the action.
-          target = submitter;
           const submitterProps = getFiberCurrentPropsFromNode(submitter);
           if (submitterProps) {
             // The submitter is part of this instance.
             action = (submitterProps as any).formAction;
+          } else if (findInstanceBlockingTarget(submitter) !== null) {
+            // The submitter is not hydrated yet. We'll wait for it.
+            continue;
           } else {
-            const blockedOn = findInstanceBlockingTarget(target);
-            if (blockedOn !== null) {
-              // The submitter is not hydrated yet. We'll wait for it.
-              continue;
-            }
             // The submitter must have been a part of a different React instance.
             // Except the form isn't. We don't dispatch actions in this scenario.
           }
@@ -447,9 +424,8 @@ export function retryIfBlockedOn(
         }
         // Schedule a replay in case this unblocked something.
         scheduleReplayQueueIfNeeded(formReplayingQueue);
-        continue;
       }
-      // Something above this target is still blocked so we can't continue yet.
+      // Otherwise, something above this target is still blocked so we can't continue yet.
       // We're not sure if this target is actually part of this React instance
       // yet. It could be a different React as a child but at least some parent is.
       // We must continue for any further queued actions.
@@ -469,9 +445,8 @@ function dispatchBlockedEvent(
     initialBlockedOn;
   if (
     queueIfContinuousEvent(
-      blockedOn,
+      initialBlockedOn,
       domEventName,
-      eventSystemFlags,
       targetContainer,
       nativeEvent,
     )
@@ -491,7 +466,12 @@ function dispatchBlockedEvent(
     while (blockedOn !== null) {
       const fiber = getInstanceFromNode(blockedOn);
       if (fiber !== null) {
-        attemptSynchronousHydration(fiber);
+        const previousEvent = setHydratingEvent(nativeEvent);
+        try {
+          attemptSynchronousHydration(fiber);
+        } finally {
+          setHydratingEvent(previousEvent);
+        }
       }
       const nextBlockedOn = findInstanceBlockingTarget(nativeEventTarget);
       if (nextBlockedOn === null) {

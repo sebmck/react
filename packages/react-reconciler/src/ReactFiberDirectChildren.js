@@ -559,6 +559,7 @@ function getChildBefore(parent: Fiber, index: number): Fiber | null {
   return before;
 }
 
+/** @noinline */
 export function commitRemoved(
   removed: Fiber,
   parent: Fiber,
@@ -582,6 +583,7 @@ export function commitRemoved(
   removedTrees.push(removed);
 }
 
+/** @noinline */
 export function commitAdded(
   added: Fiber,
   parent: Fiber,
@@ -620,6 +622,7 @@ export function commitMoved(moved: Fiber): void {
 // Gives the children of a node their next index, and the ones that move their next place.
 // Their DOM nodes only move after what's in them changed. Until then they have a flag, so
 // that nothing is inserted before them.
+/** @noinline */
 export function commitIndexes(changes: Array<any>): void {
   let hasMoved = false;
   for (let i = 1; i < changes.length; i += 2) {

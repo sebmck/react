@@ -16,7 +16,7 @@
 // doesn't change anything.
 
 const {parse} = require('@babel/parser');
-const START_FUNCTIONS = new Set(require('../startFunctions.json'));
+const START_FUNCTIONS = new Set(require('../startFunctions.json').start);
 
 // Has to run last, because Prettier also removes the parentheses.
 function compileStartFunctionsEarly() {

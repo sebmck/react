@@ -153,6 +153,7 @@ function ignorePreventedOutsideOfPortal(
  * This plugin invokes action functions on forms, inputs and buttons if
  * the form doesn't prevent default.
  */
+/** @noinline */
 function extractEvents(
   dispatchQueue: DispatchQueue,
   domEventName: DOMEventName,
@@ -162,9 +163,6 @@ function extractEvents(
   eventSystemFlags: EventSystemFlags,
   targetContainer: EventTarget,
 ) {
-  if (domEventName !== 'submit') {
-    return;
-  }
   if (!maybeTargetInst || maybeTargetInst.stateNode !== nativeEventTarget) {
     // If we're inside a parent root that itself is a parent of this root, then
     // its deepest target won't be the actual form that's being submitted.

@@ -84,8 +84,34 @@ index be6b208068..501a518b45 100644
        node.value = newValue;
      }
      // TOOO: This should respect disableInputAttributeSyncing flag.
+diff --git a/packages/react-dom-bindings/src/events/ReactDOMEventListener.js b/packages/react-dom-bindings/src/events/ReactDOMEventListener.js
+index 0b2fffbcf9..41c14731fc 100644
+--- a/packages/react-dom-bindings/src/events/ReactDOMEventListener.js
++++ b/packages/react-dom-bindings/src/events/ReactDOMEventListener.js
+@@ -21,6 +21,7 @@ import {
+   isDiscreteEventThatRequiresHydration,
+   clearIfContinuousEvent,
+   queueIfContinuousEvent,
++  setHydratingEvent,
+ } from './ReactDOMEventReplaying';
+ import {attemptSynchronousHydration} from 'react-reconciler/src/ReactFiberReconciler';
+ import {
+@@ -200,7 +201,12 @@ export function dispatchEvent(
+     while (blockedOn !== null) {
+       const fiber = getInstanceFromNode(blockedOn);
+       if (fiber !== null) {
+-        attemptSynchronousHydration(fiber);
++        const previousEvent = setHydratingEvent(nativeEvent);
++        try {
++          attemptSynchronousHydration(fiber);
++        } finally {
++          setHydratingEvent(previousEvent);
++        }
+       }
+       const nextBlockedOn = findInstanceBlockingEvent(nativeEvent);
+       if (nextBlockedOn === null) {
 diff --git a/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js b/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
-index 971257a2ba..5e2c89cc42 100644
+index 971257a2ba..cb0b8816de 100644
 --- a/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
 +++ b/packages/react-dom-bindings/src/events/ReactDOMEventReplaying.js
 @@ -466,10 +466,11 @@ function replayUnblockedEvents() {
@@ -103,20 +129,55 @@ index 971257a2ba..5e2c89cc42 100644
    }
  }
  
-@@ -481,6 +482,16 @@ export function flushEventReplaying(): void {
+@@ -481,8 +482,50 @@ export function flushEventReplaying(): void {
    }
  }
  
++// The event that something hydrates for right now. It's dispatched right after that.
++let hydratingEvent: any = null;
++
++export function setHydratingEvent(event: any): any {
++  const previousEvent = hydratingEvent;
++  hydratingEvent = event;
++  return previousEvent;
++}
++
++function isSameField(target: any, node: any): boolean {
++  return (
++    target === node ||
++    (target.type === 'radio' &&
++      node.type === 'radio' &&
++      target.name === node.name)
++  );
++}
++
++function isChangingNow(node: any): boolean {
++  if (hydratingEvent === null || !isSameField(hydratingEvent.target, node)) {
++    return false;
++  }
++  const isCheckable = node.type === 'checkbox' || node.type === 'radio';
++  switch (hydratingEvent.type) {
++    case 'click':
++      return isCheckable;
++    case 'input':
++      return !isCheckable;
++    case 'change':
++      return node.nodeName === 'SELECT' || node.type === 'file';
++    default:
++      return false;
++  }
++}
++
 +export function hasQueuedChangeEvent(node: any): boolean {
-+  return queuedChangeEventTargets.some(
-+    (target: any) =>
-+      target === node ||
-+      (target.type === 'radio' &&
-+        node.type === 'radio' &&
-+        target.name === node.name),
++  return (
++    isChangingNow(node) ||
++    queuedChangeEventTargets.some(target => isSameField(target, node))
 +  );
 +}
 +
  export function queueChangeEvent(target: EventTarget): void {
-   if (enableHydrationChangeEvent) {
+-  if (enableHydrationChangeEvent) {
++  if (enableHydrationChangeEvent && !isChangingNow(target)) {
      queuedChangeEventTargets.push(target);
+     if (!hasScheduledReplayAttempt) {
+       hasScheduledReplayAttempt = true;

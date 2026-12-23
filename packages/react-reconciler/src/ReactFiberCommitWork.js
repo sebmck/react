@@ -224,8 +224,7 @@ import {
   commitUninsertedPlacement,
   commitHostRootContainerChildren,
   commitHostPortalContainerChildren,
-  commitHostHydratedActivity,
-  commitHostHydratedSuspense,
+  commitHostHydratedBoundary,
   commitHostRemoveChild,
   getHostParent,
   commitHostSingletonAcquisition,
@@ -361,6 +360,7 @@ export function commitBeforeMutationEffects(
   resetAppearingViewTransitions();
 }
 
+/** @noinline */
 function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
   // If this commit is eligible for a View Transition we look into all mutated subtrees.
   // TODO: We could optimize this by marking these with the Snapshot subtree flag in the render phase.
@@ -566,6 +566,159 @@ function commitBeforeMutationEffectsDeletion(
   }
 }
 
+// See commitMutationEffectsOnRareFiber.
+/** @noinline */
+function commitLayoutEffectOnRareFiber(
+  finishedRoot: FiberRoot,
+  current: Fiber | null,
+  finishedWork: Fiber,
+  committedLanes: Lanes,
+): void {
+  const flags = finishedWork.flags;
+  switch (finishedWork.tag) {
+    case Profiler: {
+      // TODO: Should this fire inside an offscreen tree? Or should it wait to
+      // fire when the tree becomes visible again.
+      if (enableProfilerTimer && flags & Update) {
+        const prevProfilerEffectDuration = pushNestedEffectDurations();
+
+        recursivelyTraverseLayoutEffects(
+          finishedRoot,
+          finishedWork,
+          committedLanes,
+        );
+
+        const profilerInstance = finishedWork.stateNode;
+
+        if (enableProfilerCommitHooks) {
+          // Propagate layout effect durations to the next nearest Profiler ancestor.
+          // Do not reset these values until the next render so DevTools has a chance to read them first.
+          profilerInstance.effectDuration += bubbleNestedEffectDurations(
+            prevProfilerEffectDuration,
+          );
+        }
+
+        commitProfilerUpdate(
+          finishedWork,
+          current,
+          commitStartTime,
+          profilerInstance.effectDuration,
+        );
+      } else {
+        recursivelyTraverseLayoutEffects(
+          finishedRoot,
+          finishedWork,
+          committedLanes,
+        );
+      }
+      break;
+    }
+    case ActivityComponent:
+    case SuspenseComponent: {
+      recursivelyTraverseLayoutEffects(
+        finishedRoot,
+        finishedWork,
+        committedLanes,
+      );
+      if (flags & Update && (hydration as any) !== null) {
+        hydration.commitHydrationCallbacks(finishedWork);
+      }
+      if (flags & Callback) {
+        // This Boundary is in fallback and has a dehydrated Suspense instance.
+        // We could in theory assume the dehydrated state but we recheck it for
+        // certainty.
+        const finishedState: SuspenseState | null = finishedWork.memoizedState;
+        if (finishedState !== null) {
+          const dehydrated = finishedState.dehydrated;
+          if (dehydrated !== null) {
+            // Register a callback to retry this boundary once the server has sent the result.
+            hydration.registerDehydratedSuspenseRetry(finishedWork, dehydrated);
+          }
+        }
+      }
+      break;
+    }
+    case OffscreenComponent: {
+      const isHidden = finishedWork.memoizedState !== null;
+      const newOffscreenSubtreeIsHidden = isHidden || offscreenSubtreeIsHidden;
+      if (newOffscreenSubtreeIsHidden) {
+        // The Offscreen tree is hidden. Skip over its layout effects.
+      } else {
+        // The Offscreen tree is visible.
+
+        const wasHidden = current !== null && current.memoizedState !== null;
+        const newOffscreenSubtreeWasHidden =
+          wasHidden || offscreenSubtreeWasHidden;
+        const prevOffscreenSubtreeIsHidden = offscreenSubtreeIsHidden;
+        const prevOffscreenSubtreeWasHidden = offscreenSubtreeWasHidden;
+        offscreenSubtreeIsHidden = newOffscreenSubtreeIsHidden;
+        offscreenSubtreeWasHidden = newOffscreenSubtreeWasHidden;
+
+        if (offscreenSubtreeWasHidden && !prevOffscreenSubtreeWasHidden) {
+          // This is the root of a reappearing boundary. As we continue
+          // traversing the layout effects, we must also re-mount layout
+          // effects that were unmounted when the Offscreen subtree was
+          // hidden. So this is a superset of the normal commitLayoutEffects.
+          let layoutEffectTraversalFlags: LayoutEffectTraversalFlags;
+          if (supportsSingletons) {
+            layoutEffectTraversalFlags = IncludeHostSingletons;
+          } else {
+            layoutEffectTraversalFlags = NoLayoutEffectTraversalFlags;
+          }
+          if ((finishedWork.subtreeFlags & LayoutMask) !== NoFlags) {
+            layoutEffectTraversalFlags |= IncludeWorkInProgressEffects;
+          }
+          recursivelyTraverseReappearLayoutEffects(
+            finishedRoot,
+            finishedWork,
+            layoutEffectTraversalFlags,
+          );
+          if (
+            enableProfilerTimer &&
+            enableProfilerCommitHooks &&
+            enableComponentPerformanceTrack &&
+            (finishedWork.mode & ProfileMode) !== NoMode &&
+            componentEffectStartTime >= 0 &&
+            componentEffectEndTime >= 0 &&
+            componentEffectEndTime - componentEffectStartTime > 0.05
+          ) {
+            logComponentReappeared(
+              finishedWork,
+              componentEffectStartTime,
+              componentEffectEndTime,
+            );
+          }
+        } else {
+          recursivelyTraverseLayoutEffects(
+            finishedRoot,
+            finishedWork,
+            committedLanes,
+          );
+        }
+        offscreenSubtreeIsHidden = prevOffscreenSubtreeIsHidden;
+        offscreenSubtreeWasHidden = prevOffscreenSubtreeWasHidden;
+      }
+      break;
+    }
+    case ViewTransitionComponent: {
+      if (__DEV__) {
+        if (flags & ViewTransitionNamedStatic) {
+          trackNamedViewTransition(finishedWork);
+        }
+      }
+      recursivelyTraverseLayoutEffects(
+        finishedRoot,
+        finishedWork,
+        committedLanes,
+      );
+      if (flags & Ref) {
+        safelyAttachRef(finishedWork, finishedWork.return);
+      }
+      break;
+    }
+  }
+}
+
 function commitLayoutEffectOnFiber(
   finishedRoot: FiberRoot,
   current: Fiber | null,
@@ -669,166 +822,18 @@ function commitLayoutEffectOnFiber(
       }
       break;
     }
-    case Profiler: {
-      // TODO: Should this fire inside an offscreen tree? Or should it wait to
-      // fire when the tree becomes visible again.
-      if (enableProfilerTimer && flags & Update) {
-        const prevProfilerEffectDuration = pushNestedEffectDurations();
-
-        recursivelyTraverseLayoutEffects(
-          finishedRoot,
-          finishedWork,
-          committedLanes,
-        );
-
-        const profilerInstance = finishedWork.stateNode;
-
-        if (enableProfilerCommitHooks) {
-          // Propagate layout effect durations to the next nearest Profiler ancestor.
-          // Do not reset these values until the next render so DevTools has a chance to read them first.
-          profilerInstance.effectDuration += bubbleNestedEffectDurations(
-            prevProfilerEffectDuration,
-          );
-        }
-
-        commitProfilerUpdate(
-          finishedWork,
-          current,
-          commitStartTime,
-          profilerInstance.effectDuration,
-        );
-      } else {
-        recursivelyTraverseLayoutEffects(
-          finishedRoot,
-          finishedWork,
-          committedLanes,
-        );
-      }
-      break;
-    }
-    case ActivityComponent: {
-      recursivelyTraverseLayoutEffects(
+    case Profiler:
+    case ActivityComponent:
+    case SuspenseComponent:
+    case OffscreenComponent:
+    case ViewTransitionComponent:
+      commitLayoutEffectOnRareFiber(
         finishedRoot,
+        current,
         finishedWork,
         committedLanes,
       );
-      if (flags & Update) {
-        if ((hydration as any) !== null) {
-          hydration.commitActivityHydrationCallbacks(
-            finishedRoot,
-            finishedWork,
-          );
-        }
-      }
       break;
-    }
-    case SuspenseComponent: {
-      recursivelyTraverseLayoutEffects(
-        finishedRoot,
-        finishedWork,
-        committedLanes,
-      );
-      if (flags & Update) {
-        if ((hydration as any) !== null) {
-          hydration.commitSuspenseHydrationCallbacks(
-            finishedRoot,
-            finishedWork,
-          );
-        }
-      }
-      if (flags & Callback) {
-        // This Boundary is in fallback and has a dehydrated Suspense instance.
-        // We could in theory assume the dehydrated state but we recheck it for
-        // certainty.
-        const finishedState: SuspenseState | null = finishedWork.memoizedState;
-        if (finishedState !== null) {
-          const dehydrated = finishedState.dehydrated;
-          if (dehydrated !== null) {
-            // Register a callback to retry this boundary once the server has sent the result.
-            hydration.registerDehydratedSuspenseRetry(finishedWork, dehydrated);
-          }
-        }
-      }
-      break;
-    }
-    case OffscreenComponent: {
-      const isHidden = finishedWork.memoizedState !== null;
-      const newOffscreenSubtreeIsHidden = isHidden || offscreenSubtreeIsHidden;
-      if (newOffscreenSubtreeIsHidden) {
-        // The Offscreen tree is hidden. Skip over its layout effects.
-      } else {
-        // The Offscreen tree is visible.
-
-        const wasHidden = current !== null && current.memoizedState !== null;
-        const newOffscreenSubtreeWasHidden =
-          wasHidden || offscreenSubtreeWasHidden;
-        const prevOffscreenSubtreeIsHidden = offscreenSubtreeIsHidden;
-        const prevOffscreenSubtreeWasHidden = offscreenSubtreeWasHidden;
-        offscreenSubtreeIsHidden = newOffscreenSubtreeIsHidden;
-        offscreenSubtreeWasHidden = newOffscreenSubtreeWasHidden;
-
-        if (offscreenSubtreeWasHidden && !prevOffscreenSubtreeWasHidden) {
-          // This is the root of a reappearing boundary. As we continue
-          // traversing the layout effects, we must also re-mount layout
-          // effects that were unmounted when the Offscreen subtree was
-          // hidden. So this is a superset of the normal commitLayoutEffects.
-          let layoutEffectTraversalFlags: LayoutEffectTraversalFlags;
-          if (supportsSingletons) {
-            layoutEffectTraversalFlags = IncludeHostSingletons;
-          } else {
-            layoutEffectTraversalFlags = NoLayoutEffectTraversalFlags;
-          }
-          if ((finishedWork.subtreeFlags & LayoutMask) !== NoFlags) {
-            layoutEffectTraversalFlags |= IncludeWorkInProgressEffects;
-          }
-          recursivelyTraverseReappearLayoutEffects(
-            finishedRoot,
-            finishedWork,
-            layoutEffectTraversalFlags,
-          );
-          if (
-            enableProfilerTimer &&
-            enableProfilerCommitHooks &&
-            enableComponentPerformanceTrack &&
-            (finishedWork.mode & ProfileMode) !== NoMode &&
-            componentEffectStartTime >= 0 &&
-            componentEffectEndTime >= 0 &&
-            componentEffectEndTime - componentEffectStartTime > 0.05
-          ) {
-            logComponentReappeared(
-              finishedWork,
-              componentEffectStartTime,
-              componentEffectEndTime,
-            );
-          }
-        } else {
-          recursivelyTraverseLayoutEffects(
-            finishedRoot,
-            finishedWork,
-            committedLanes,
-          );
-        }
-        offscreenSubtreeIsHidden = prevOffscreenSubtreeIsHidden;
-        offscreenSubtreeWasHidden = prevOffscreenSubtreeWasHidden;
-      }
-      break;
-    }
-    case ViewTransitionComponent: {
-      if (__DEV__) {
-        if (flags & ViewTransitionNamedStatic) {
-          trackNamedViewTransition(finishedWork);
-        }
-      }
-      recursivelyTraverseLayoutEffects(
-        finishedRoot,
-        finishedWork,
-        committedLanes,
-      );
-      if (flags & Ref) {
-        safelyAttachRef(finishedWork, finishedWork.return);
-      }
-      break;
-    }
     case Fragment:
       if (flags & Ref) {
         safelyAttachRef(finishedWork, finishedWork.return);
@@ -1426,38 +1431,14 @@ function commitDeletionEffectsOnFiber(
   popComponentEffectDidSpawnUpdate(prevEffectDidSpawnUpdate);
 }
 
-export function commitActivityHydrationCallbacks(
-  finishedRoot: FiberRoot,
-  finishedWork: Fiber,
-) {
-  const newState: ActivityState | null = finishedWork.memoizedState;
-  if (newState === null) {
-    const current = finishedWork.alternate;
-    if (current !== null) {
-      const prevState: ActivityState | null = current.memoizedState;
-      if (prevState !== null) {
-        const activityInstance = prevState.dehydrated;
-        commitHostHydratedActivity(activityInstance, finishedWork);
-      }
-    }
-  }
-}
-
-export function commitSuspenseHydrationCallbacks(
-  finishedRoot: FiberRoot,
-  finishedWork: Fiber,
-) {
-  const newState: SuspenseState | null = finishedWork.memoizedState;
-  if (newState === null) {
-    const current = finishedWork.alternate;
-    if (current !== null) {
-      const prevState: SuspenseState | null = current.memoizedState;
-      if (prevState !== null) {
-        const suspenseInstance = prevState.dehydrated;
-        if (suspenseInstance !== null) {
-          commitHostHydratedSuspense(suspenseInstance, finishedWork);
-        }
-      }
+// Something hydrated, or was replaced by what rendered on the client. So its events can go on.
+export function commitHydrationCallbacks(finishedWork: Fiber) {
+  const current = finishedWork.alternate;
+  if (finishedWork.memoizedState === null && current !== null) {
+    const prevState: ActivityState | SuspenseState | null =
+      current.memoizedState;
+    if (prevState !== null && prevState.dehydrated !== null) {
+      commitHostHydratedBoundary(prevState.dehydrated, finishedWork);
     }
   }
 }
@@ -1688,165 +1669,128 @@ function recursivelyTraverseMutationEffects(
 // renderer, so that only happens if there are any.
 let currentHoistableContainer: Container = null as any;
 
-function commitMutationEffectsOnFiber(
+/** @noinline */
+function commitMutationEffectsOnHoistable(
   finishedWork: Fiber,
   root: FiberRoot,
   lanes: Lanes,
-) {
-  const prevEffectStart = pushComponentEffectStart();
-  const prevEffectDuration = pushComponentEffectDuration();
-  const prevEffectErrors = pushComponentEffectErrors();
-  const prevEffectDidSpawnUpdate = pushComponentEffectDidSpawnUpdate();
+): void {
   const current = finishedWork.alternate;
   const flags = finishedWork.flags;
+  recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+  commitReconciliationEffects(finishedWork, lanes);
 
-  // The effect flag should be checked *after* we refine the type of fiber,
-  // because the fiber tag is more specific. An exception is any flag related
-  // to reconciliation, because those can be set on all fiber types.
-  switch (finishedWork.tag) {
-    case FunctionComponent:
-    case ForwardRef:
-    case MemoComponent:
-    case SimpleMemoComponent: {
-      // Mutate event effect callbacks on the way down, before mutation effects.
-      // This ensures that parent event effects are mutated before child effects.
-      // This isn't a supported use case, so we can re-consider it,
-      // but this was the behavior we originally shipped.
-      if (flags & Update) {
-        commitEffectEvents(finishedWork);
-      }
-      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-      commitReconciliationEffects(finishedWork, lanes);
-
-      if (flags & Update) {
-        commitHookMutationEffects(finishedWork);
-      }
-      break;
+  if (flags & Ref) {
+    if (!offscreenSubtreeWasHidden && current !== null) {
+      safelyDetachRef(current, current.return);
     }
-    case ClassComponent: {
-      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-      commitReconciliationEffects(finishedWork, lanes);
+  }
 
-      if (flags & Ref) {
-        if (!offscreenSubtreeWasHidden && current !== null) {
-          safelyDetachRef(current, current.return);
-        }
-      }
-
-      if (flags & Callback && offscreenSubtreeIsHidden) {
-        const updateQueue: ClassUpdateQueue<mixed> | null =
-          finishedWork.updateQueue as any;
-        if (updateQueue !== null) {
-          deferHiddenCallbacks(updateQueue);
-        }
-      }
-      break;
-    }
-    case HostHoistable: {
-      if (supportsResources) {
-        recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-        commitReconciliationEffects(finishedWork, lanes);
-
-        if (flags & Ref) {
-          if (!offscreenSubtreeWasHidden && current !== null) {
-            safelyDetachRef(current, current.return);
-          }
-        }
-
-        if (flags & (Update | HostUpdate)) {
-          const hoistableRoot = getHoistableRoot(currentHoistableContainer);
-          const currentResource =
-            current !== null ? current.memoizedState : null;
-          const newResource = finishedWork.memoizedState;
-          if (current === null) {
-            // We are mounting a new HostHoistable Fiber. We fork the mount
-            // behavior based on whether this instance is a Hoistable Instance
-            // or a Hoistable Resource
-            if (newResource === null) {
-              if (finishedWork.stateNode === null) {
-                // Initial mount. The instance has not been created yet, which
-                // happens during hydration (createHoistableInstance is normally
-                // called in beginWork's updateHostHoistable, but is skipped
-                // when hydrating).
-                if (offscreenSubtreeIsHidden) {
-                  // We're inside a hidden Activity boundary. Create the
-                  // instance off-document so we don't leak metadata into
-                  // the head. It will be mounted by the reappear path when
-                  // the Activity becomes visible.
-                  finishedWork.stateNode = createHoistableInstance(
-                    finishedWork.type,
-                    finishedWork.memoizedProps,
-                    root.containerInfo,
-                    finishedWork,
-                  );
-                } else {
-                  finishedWork.stateNode = hydrateHoistable(
-                    hoistableRoot,
-                    finishedWork.type,
-                    finishedWork.memoizedProps,
-                    finishedWork,
-                  );
-                }
-              } else if (!offscreenSubtreeIsHidden) {
-                // The instance was created in beginWork. Only mount it into
-                // the document if we're not inside a hidden Activity boundary.
-                mountHoistable(
-                  hoistableRoot,
-                  finishedWork.type,
-                  finishedWork.stateNode,
-                );
-              }
-            } else {
-              finishedWork.stateNode = acquireResource(
-                hoistableRoot,
-                newResource,
-                finishedWork.memoizedProps,
-              );
-            }
-          } else if (currentResource !== newResource) {
-            // We are moving to or from Hoistable Resource, or between different Hoistable Resources
-            if (currentResource === null) {
-              // Transitioning from Instance to Resource. Only unmount when the
-              // Instance is currently mounted in the document; hidden Activity
-              // boundaries keep instances off-document or detach them before
-              // this update is processed.
-              const instance = current.stateNode;
-              if (instance !== null && !offscreenSubtreeWasHidden) {
-                unmountHoistable(instance);
-              }
-            } else {
-              releaseResource(currentResource);
-            }
-            if (newResource === null) {
-              // Transitioning to an Instance. Only mount if visible; hidden
-              // Activity boundaries will mount via the reappear path.
-              if (!offscreenSubtreeIsHidden) {
-                mountHoistable(
-                  hoistableRoot,
-                  finishedWork.type,
-                  finishedWork.stateNode,
-                );
-              }
-            } else {
-              acquireResource(
-                hoistableRoot,
-                newResource,
-                finishedWork.memoizedProps,
-              );
-            }
-          } else if (newResource === null && finishedWork.stateNode !== null) {
-            commitHostUpdate(
-              finishedWork,
+  if (flags & (Update | HostUpdate)) {
+    const hoistableRoot = getHoistableRoot(currentHoistableContainer);
+    const currentResource = current !== null ? current.memoizedState : null;
+    const newResource = finishedWork.memoizedState;
+    if (current === null) {
+      // We are mounting a new HostHoistable Fiber. We fork the mount
+      // behavior based on whether this instance is a Hoistable Instance
+      // or a Hoistable Resource
+      if (newResource === null) {
+        if (finishedWork.stateNode === null) {
+          // Initial mount. The instance has not been created yet, which
+          // happens during hydration (createHoistableInstance is normally
+          // called in beginWork's updateHostHoistable, but is skipped
+          // when hydrating).
+          if (offscreenSubtreeIsHidden) {
+            // We're inside a hidden Activity boundary. Create the
+            // instance off-document so we don't leak metadata into
+            // the head. It will be mounted by the reappear path when
+            // the Activity becomes visible.
+            finishedWork.stateNode = createHoistableInstance(
+              finishedWork.type,
               finishedWork.memoizedProps,
-              current.memoizedProps,
-              null,
-              null,
+              root.containerInfo,
+              finishedWork,
+            );
+          } else {
+            finishedWork.stateNode = hydrateHoistable(
+              hoistableRoot,
+              finishedWork.type,
+              finishedWork.memoizedProps,
+              finishedWork,
             );
           }
+        } else if (!offscreenSubtreeIsHidden) {
+          // The instance was created in beginWork. Only mount it into
+          // the document if we're not inside a hidden Activity boundary.
+          mountHoistable(
+            hoistableRoot,
+            finishedWork.type,
+            finishedWork.stateNode,
+          );
         }
-        break;
+      } else {
+        finishedWork.stateNode = acquireResource(
+          hoistableRoot,
+          newResource,
+          finishedWork.memoizedProps,
+        );
       }
-      // Fall through
+    } else if (currentResource !== newResource) {
+      // We are moving to or from Hoistable Resource, or between different Hoistable Resources
+      if (currentResource === null) {
+        // Transitioning from Instance to Resource. Only unmount when the
+        // Instance is currently mounted in the document; hidden Activity
+        // boundaries keep instances off-document or detach them before
+        // this update is processed.
+        const instance = current.stateNode;
+        if (instance !== null && !offscreenSubtreeWasHidden) {
+          unmountHoistable(instance);
+        }
+      } else {
+        releaseResource(currentResource);
+      }
+      if (newResource === null) {
+        // Transitioning to an Instance. Only mount if visible; hidden
+        // Activity boundaries will mount via the reappear path.
+        if (!offscreenSubtreeIsHidden) {
+          mountHoistable(
+            hoistableRoot,
+            finishedWork.type,
+            finishedWork.stateNode,
+          );
+        }
+      } else {
+        acquireResource(hoistableRoot, newResource, finishedWork.memoizedProps);
+      }
+    } else if (newResource === null && finishedWork.stateNode !== null) {
+      commitHostUpdate(
+        finishedWork,
+        finishedWork.memoizedProps,
+        current.memoizedProps,
+        null,
+        null,
+      );
+    }
+  }
+}
+
+// A browser compiles a function completely when it's called first. What many pages don't
+// have, or not much of, is in functions of its own, here and in the other phases. So a page
+// without a boundary or a stylesheet doesn't compile them.
+/** @noinline */
+function commitMutationEffectsOnRareFiber(
+  finishedWork: Fiber,
+  root: FiberRoot,
+  lanes: Lanes,
+): void {
+  const current = finishedWork.alternate;
+  const flags = finishedWork.flags;
+  switch (finishedWork.tag) {
+    case HostHoistable: {
+      if (supportsResources) {
+        commitMutationEffectsOnHoistable(finishedWork, root, lanes);
+      }
+      break;
     }
     case HostSingleton: {
       if (supportsSingletons) {
@@ -1869,178 +1813,6 @@ function commitMutationEffectsOnFiber(
         }
         break;
       }
-      // Fall through
-    }
-    case HostComponent: {
-      // We've hit a host component, so it's no longer a direct parent.
-      const prevOffscreenDirectParentIsHidden = offscreenDirectParentIsHidden;
-      offscreenDirectParentIsHidden = false;
-
-      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-
-      offscreenDirectParentIsHidden = prevOffscreenDirectParentIsHidden;
-
-      commitReconciliationEffects(finishedWork, lanes);
-
-      if (flags & Ref) {
-        if (!offscreenSubtreeWasHidden && current !== null) {
-          safelyDetachRef(current, current.return);
-        }
-      }
-      if (supportsMutation) {
-        // TODO: ContentReset gets cleared by the children during the commit
-        // phase. This is a refactor hazard because it means we must read
-        // flags the flags after `commitReconciliationEffects` has already run;
-        // the order matters. We should refactor so that ContentReset does not
-        // rely on mutating the flag during commit. Like by setting a flag
-        // during the render phase instead.
-        if (finishedWork.flags & ContentReset) {
-          commitHostResetTextContent(finishedWork);
-          // This fiber can be the parent of something that a later commit adds.
-          finishedWork.flags &= ~ContentReset;
-        }
-
-        if (flags & (Update | HostUpdate)) {
-          const instance: Instance = finishedWork.stateNode;
-          if (instance != null) {
-            // Commit the work prepared earlier.
-            // For hydration we reuse the update path but we treat the oldProps
-            // as the newProps. The updatePayload will contain the real change in
-            // this case.
-            const newProps = finishedWork.memoizedProps;
-            const oldProps =
-              current !== null ? current.memoizedProps : newProps;
-            commitHostUpdate(
-              finishedWork,
-              newProps,
-              oldProps,
-              current !== null ? getPlainNodes(current) : null,
-              getPlainNodes(finishedWork),
-            );
-          }
-        }
-
-        if (flags & FormReset) {
-          // This doesn't look for them in the tree later. Fibers that this commit didn't
-          // work on keep the flags of an earlier one, so their forms would reset again.
-          if (formsToReset === null) {
-            formsToReset = [];
-          }
-          formsToReset.push(finishedWork.stateNode);
-          if (__DEV__) {
-            if (finishedWork.type !== 'form') {
-              // Paranoid coding. In case we accidentally start using the
-              // FormReset bit for something else.
-              console.error(
-                'Unexpected host component type. Expected a form. This is a ' +
-                  'bug in React.',
-              );
-            }
-          }
-        }
-      } else {
-        if (supportsPersistence) {
-          if (finishedWork.alternate !== null) {
-            // `finishedWork.alternate.stateNode` is pointing to a stale shadow
-            // node at this point, retaining it and its subtree. To reclaim
-            // memory, point `alternate.stateNode` to new shadow node. This
-            // prevents shadow node from staying in memory longer than it
-            // needs to. The correct behaviour of this is checked by test in
-            // React Native: ShadowNodeReferenceCounter-itest.js#L150
-            finishedWork.alternate.stateNode = finishedWork.stateNode;
-          }
-        }
-      }
-      break;
-    }
-    case HostText: {
-      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-      commitReconciliationEffects(finishedWork, lanes);
-
-      if (flags & (Update | HostUpdate)) {
-        if (supportsMutation) {
-          if (finishedWork.stateNode === null) {
-            throw new Error(
-              'This should have a text node initialized. This error is likely ' +
-                'caused by a bug in React. Please file an issue.',
-            );
-          }
-
-          const newText: string = finishedWork.memoizedProps;
-          // For hydration we reuse the update path but we treat the oldProps
-          // as the newProps. The updatePayload will contain the real change in
-          // this case.
-          const oldText: string =
-            current !== null ? current.memoizedProps : newText;
-
-          commitHostTextUpdate(finishedWork, newText, oldText);
-        }
-      }
-      break;
-    }
-    case HostRoot: {
-      const prevProfilerEffectDuration = pushNestedEffectDurations();
-
-      pushRootMutationContext();
-      if (supportsResources) {
-        prepareToCommitHoistables();
-
-        const previousContainer = currentHoistableContainer;
-        currentHoistableContainer = root.containerInfo;
-
-        recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-        currentHoistableContainer = previousContainer;
-
-        commitReconciliationEffects(finishedWork, lanes);
-      } else {
-        recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-        commitReconciliationEffects(finishedWork, lanes);
-      }
-
-      if (flags & Update) {
-        if (supportsMutation) {
-          if (current !== null) {
-            const prevRootState: RootState = current.memoizedState;
-            if (prevRootState.isDehydrated) {
-              hydration.commitHostHydratedContainer(root, finishedWork);
-            }
-          }
-        }
-        if (supportsPersistence) {
-          commitHostRootContainerChildren(root, finishedWork);
-        }
-      }
-
-      if (formsToReset !== null) {
-        // A form component requested to be reset during this commit. We do this
-        // after all mutations in the rest of the tree so that `defaultValue`
-        // will already be updated. This way you can update `defaultValue` using
-        // data sent by the server as a result of the form submission.
-        const forms = formsToReset;
-        formsToReset = null;
-        for (let i = 0; i < forms.length; i++) {
-          resetFormInstance(forms[i]);
-        }
-      }
-
-      if (enableProfilerTimer && enableProfilerCommitHooks) {
-        root.effectDuration += popNestedEffectDurations(
-          prevProfilerEffectDuration,
-        );
-      }
-
-      popMutationContext(false);
-
-      if (
-        enableDefaultTransitionIndicator &&
-        rootMutationContext &&
-        includesLoadingIndicatorLanes(lanes)
-      ) {
-        // This root had a mutation. Mark this root as having rendered a manual
-        // loading state.
-        markIndicatorHandled(root);
-      }
-
       break;
     }
     case HostPortal: {
@@ -2349,6 +2121,246 @@ function commitMutationEffectsOnFiber(
       popMutationContext(prevMutationContext);
       break;
     }
+  }
+}
+
+function commitMutationEffectsOnFiber(
+  finishedWork: Fiber,
+  root: FiberRoot,
+  lanes: Lanes,
+) {
+  const prevEffectStart = pushComponentEffectStart();
+  const prevEffectDuration = pushComponentEffectDuration();
+  const prevEffectErrors = pushComponentEffectErrors();
+  const prevEffectDidSpawnUpdate = pushComponentEffectDidSpawnUpdate();
+  const current = finishedWork.alternate;
+  const flags = finishedWork.flags;
+
+  // The effect flag should be checked *after* we refine the type of fiber,
+  // because the fiber tag is more specific. An exception is any flag related
+  // to reconciliation, because those can be set on all fiber types.
+  switch (finishedWork.tag) {
+    case FunctionComponent:
+    case ForwardRef:
+    case MemoComponent:
+    case SimpleMemoComponent: {
+      // Mutate event effect callbacks on the way down, before mutation effects.
+      // This ensures that parent event effects are mutated before child effects.
+      // This isn't a supported use case, so we can re-consider it,
+      // but this was the behavior we originally shipped.
+      if (flags & Update) {
+        commitEffectEvents(finishedWork);
+      }
+      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+      commitReconciliationEffects(finishedWork, lanes);
+
+      if (flags & Update) {
+        commitHookMutationEffects(finishedWork);
+      }
+      break;
+    }
+    case ClassComponent: {
+      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+      commitReconciliationEffects(finishedWork, lanes);
+
+      if (flags & Ref) {
+        if (!offscreenSubtreeWasHidden && current !== null) {
+          safelyDetachRef(current, current.return);
+        }
+      }
+
+      if (flags & Callback && offscreenSubtreeIsHidden) {
+        const updateQueue: ClassUpdateQueue<mixed> | null =
+          finishedWork.updateQueue as any;
+        if (updateQueue !== null) {
+          deferHiddenCallbacks(updateQueue);
+        }
+      }
+      break;
+    }
+    case HostComponent: {
+      // We've hit a host component, so it's no longer a direct parent.
+      const prevOffscreenDirectParentIsHidden = offscreenDirectParentIsHidden;
+      offscreenDirectParentIsHidden = false;
+
+      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+
+      offscreenDirectParentIsHidden = prevOffscreenDirectParentIsHidden;
+
+      commitReconciliationEffects(finishedWork, lanes);
+
+      if (flags & Ref) {
+        if (!offscreenSubtreeWasHidden && current !== null) {
+          safelyDetachRef(current, current.return);
+        }
+      }
+      if (supportsMutation) {
+        // TODO: ContentReset gets cleared by the children during the commit
+        // phase. This is a refactor hazard because it means we must read
+        // flags the flags after `commitReconciliationEffects` has already run;
+        // the order matters. We should refactor so that ContentReset does not
+        // rely on mutating the flag during commit. Like by setting a flag
+        // during the render phase instead.
+        if (finishedWork.flags & ContentReset) {
+          commitHostResetTextContent(finishedWork);
+          // This fiber can be the parent of something that a later commit adds.
+          finishedWork.flags &= ~ContentReset;
+        }
+
+        if (flags & (Update | HostUpdate)) {
+          const instance: Instance = finishedWork.stateNode;
+          if (instance != null) {
+            // Commit the work prepared earlier.
+            // For hydration we reuse the update path but we treat the oldProps
+            // as the newProps. The updatePayload will contain the real change in
+            // this case.
+            const newProps = finishedWork.memoizedProps;
+            const oldProps =
+              current !== null ? current.memoizedProps : newProps;
+            commitHostUpdate(
+              finishedWork,
+              newProps,
+              oldProps,
+              current !== null ? getPlainNodes(current) : null,
+              getPlainNodes(finishedWork),
+            );
+          }
+        }
+
+        if (flags & FormReset) {
+          // This doesn't look for them in the tree later. Fibers that this commit didn't
+          // work on keep the flags of an earlier one, so their forms would reset again.
+          if (formsToReset === null) {
+            formsToReset = [];
+          }
+          formsToReset.push(finishedWork.stateNode);
+          if (__DEV__) {
+            if (finishedWork.type !== 'form') {
+              // Paranoid coding. In case we accidentally start using the
+              // FormReset bit for something else.
+              console.error(
+                'Unexpected host component type. Expected a form. This is a ' +
+                  'bug in React.',
+              );
+            }
+          }
+        }
+      } else {
+        if (supportsPersistence) {
+          if (finishedWork.alternate !== null) {
+            // `finishedWork.alternate.stateNode` is pointing to a stale shadow
+            // node at this point, retaining it and its subtree. To reclaim
+            // memory, point `alternate.stateNode` to new shadow node. This
+            // prevents shadow node from staying in memory longer than it
+            // needs to. The correct behaviour of this is checked by test in
+            // React Native: ShadowNodeReferenceCounter-itest.js#L150
+            finishedWork.alternate.stateNode = finishedWork.stateNode;
+          }
+        }
+      }
+      break;
+    }
+    case HostText: {
+      recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+      commitReconciliationEffects(finishedWork, lanes);
+
+      if (flags & (Update | HostUpdate)) {
+        if (supportsMutation) {
+          if (finishedWork.stateNode === null) {
+            throw new Error(
+              'This should have a text node initialized. This error is likely ' +
+                'caused by a bug in React. Please file an issue.',
+            );
+          }
+
+          const newText: string = finishedWork.memoizedProps;
+          // For hydration we reuse the update path but we treat the oldProps
+          // as the newProps. The updatePayload will contain the real change in
+          // this case.
+          const oldText: string =
+            current !== null ? current.memoizedProps : newText;
+
+          commitHostTextUpdate(finishedWork, newText, oldText);
+        }
+      }
+      break;
+    }
+    case HostRoot: {
+      const prevProfilerEffectDuration = pushNestedEffectDurations();
+
+      pushRootMutationContext();
+      if (supportsResources) {
+        prepareToCommitHoistables();
+
+        const previousContainer = currentHoistableContainer;
+        currentHoistableContainer = root.containerInfo;
+
+        recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+        currentHoistableContainer = previousContainer;
+
+        commitReconciliationEffects(finishedWork, lanes);
+      } else {
+        recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+        commitReconciliationEffects(finishedWork, lanes);
+      }
+
+      if (flags & Update) {
+        if (supportsMutation) {
+          if (current !== null) {
+            const prevRootState: RootState = current.memoizedState;
+            if (prevRootState.isDehydrated) {
+              hydration.commitHostHydratedContainer(root, finishedWork);
+            }
+          }
+        }
+        if (supportsPersistence) {
+          commitHostRootContainerChildren(root, finishedWork);
+        }
+      }
+
+      if (formsToReset !== null) {
+        // A form component requested to be reset during this commit. We do this
+        // after all mutations in the rest of the tree so that `defaultValue`
+        // will already be updated. This way you can update `defaultValue` using
+        // data sent by the server as a result of the form submission.
+        const forms = formsToReset;
+        formsToReset = null;
+        for (let i = 0; i < forms.length; i++) {
+          resetFormInstance(forms[i]);
+        }
+      }
+
+      if (enableProfilerTimer && enableProfilerCommitHooks) {
+        root.effectDuration += popNestedEffectDurations(
+          prevProfilerEffectDuration,
+        );
+      }
+
+      popMutationContext(false);
+
+      if (
+        enableDefaultTransitionIndicator &&
+        rootMutationContext &&
+        includesLoadingIndicatorLanes(lanes)
+      ) {
+        // This root had a mutation. Mark this root as having rendered a manual
+        // loading state.
+        markIndicatorHandled(root);
+      }
+
+      break;
+    }
+    case HostHoistable:
+    case HostSingleton:
+    case HostPortal:
+    case Profiler:
+    case ActivityComponent:
+    case SuspenseComponent:
+    case OffscreenComponent:
+    case SuspenseListComponent:
+    case ViewTransitionComponent:
+      commitMutationEffectsOnRareFiber(finishedWork, root, lanes);
+      break;
     case Fragment:
       if (flags & Ref) {
         if (!offscreenSubtreeWasHidden && current !== null) {
@@ -3081,39 +3093,20 @@ function reappearLayoutEffects(
       }
       break;
     }
-    case ActivityComponent: {
-      recursivelyTraverseReappearLayoutEffects(
-        finishedRoot,
-        finishedWork,
-        layoutEffectTraversalFlags,
-      );
-
-      if (includeWorkInProgressEffects && flags & Update) {
-        // TODO: Delete this feature.
-        if ((hydration as any) !== null) {
-          hydration.commitActivityHydrationCallbacks(
-            finishedRoot,
-            finishedWork,
-          );
-        }
-      }
-      break;
-    }
+    case ActivityComponent:
     case SuspenseComponent: {
       recursivelyTraverseReappearLayoutEffects(
         finishedRoot,
         finishedWork,
         layoutEffectTraversalFlags,
       );
-
-      if (includeWorkInProgressEffects && flags & Update) {
+      if (
+        includeWorkInProgressEffects &&
+        flags & Update &&
+        (hydration as any) !== null
+      ) {
         // TODO: Delete this feature.
-        if ((hydration as any) !== null) {
-          hydration.commitSuspenseHydrationCallbacks(
-            finishedRoot,
-            finishedWork,
-          );
-        }
+        hydration.commitHydrationCallbacks(finishedWork);
       }
       break;
     }
@@ -3378,153 +3371,16 @@ function hasOwnPassiveEffects(flags: Flags): boolean {
 
 let inHydratedSubtree = false;
 
-function commitPassiveMountOnFiber(
+// See commitMutationEffectsOnRareFiber.
+/** @noinline */
+function commitPassiveMountOnRareFiber(
   finishedRoot: FiberRoot,
   finishedWork: Fiber,
   committedLanes: Lanes,
   endTime: number, // Profiling-only. The start time of the next Fiber or root completion.
 ): void {
-  const prevEffectStart = pushComponentEffectStart();
-  const prevEffectDuration = pushComponentEffectDuration();
-  const prevEffectErrors = pushComponentEffectErrors();
-  const prevEffectDidSpawnUpdate = pushComponentEffectDidSpawnUpdate();
-  const prevDeepEquality = pushDeepEquality();
-
-  if (
-    canAnimateCommit &&
-    finishedWork.alternate === null &&
-    // We can't use the Placement flag here because it gets reset earlier. Instead,
-    // we check if this is the root of the insertion by checking if the parent
-    // was previous existing.
-    finishedWork.return !== null &&
-    finishedWork.return.alternate !== null
-  ) {
-    // This was a new mount. This means we could've triggered an enter animation on
-    // the content. Restore the view transitions if there were any assigned in the
-    // snapshot phase.
-    restoreEnterOrExitViewTransitions(finishedWork);
-  }
-
-  // When updating this function, also update reconnectPassiveEffects, which does
-  // most of the same things when an offscreen tree goes from hidden -> visible,
-  // or when toggling effects inside a hidden tree.
   const flags = finishedWork.flags;
   switch (finishedWork.tag) {
-    case FunctionComponent:
-    case ForwardRef:
-    case SimpleMemoComponent: {
-      // If this component rendered in Profiling mode (DEV or in Profiler component) then log its
-      // render time. We do this after the fact in the passive effect to avoid the overhead of this
-      // getting in the way of the render characteristics and avoid the overhead of unwinding
-      // uncommitted renders.
-      if (
-        enableProfilerTimer &&
-        enableComponentPerformanceTrack &&
-        (finishedWork.mode & ProfileMode) !== NoMode &&
-        (finishedWork.actualStartTime as any as number) > 0 &&
-        (finishedWork.flags & PerformedWork) !== NoFlags
-      ) {
-        logComponentRender(
-          finishedWork,
-          finishedWork.actualStartTime as any as number,
-          endTime,
-          inHydratedSubtree,
-          committedLanes,
-        );
-      }
-
-      recursivelyTraversePassiveMountEffects(
-        finishedRoot,
-        finishedWork,
-        committedLanes,
-        endTime,
-      );
-      if (hasOwnPassiveEffects(flags)) {
-        commitHookPassiveMountEffects(
-          finishedWork,
-          HookPassive | HookHasEffect,
-        );
-      }
-      break;
-    }
-    case ClassComponent: {
-      // If this component rendered in Profiling mode (DEV or in Profiler component) then log its
-      // render time. We do this after the fact in the passive effect to avoid the overhead of this
-      // getting in the way of the render characteristics and avoid the overhead of unwinding
-      // uncommitted renders.
-      if (
-        enableProfilerTimer &&
-        enableComponentPerformanceTrack &&
-        (finishedWork.mode & ProfileMode) !== NoMode &&
-        (finishedWork.actualStartTime as any as number) > 0
-      ) {
-        if ((finishedWork.flags & DidCapture) !== NoFlags) {
-          logComponentErrored(
-            finishedWork,
-            finishedWork.actualStartTime as any as number,
-            endTime,
-            // TODO: The captured values are all hidden inside the updater/callback closures so
-            // we can't get to the errors but they're there so we should be able to log them.
-            [],
-          );
-        } else if ((finishedWork.flags & PerformedWork) !== NoFlags) {
-          logComponentRender(
-            finishedWork,
-            finishedWork.actualStartTime as any as number,
-            endTime,
-            inHydratedSubtree,
-            committedLanes,
-          );
-        }
-      }
-
-      recursivelyTraversePassiveMountEffects(
-        finishedRoot,
-        finishedWork,
-        committedLanes,
-        endTime,
-      );
-      break;
-    }
-    case HostRoot: {
-      const prevProfilerEffectDuration = pushNestedEffectDurations();
-
-      const wasInHydratedSubtree = inHydratedSubtree;
-      if (enableProfilerTimer && enableComponentPerformanceTrack) {
-        // Detect if this was a hydration commit by look at if the previous state was
-        // dehydrated and this wasn't a forced client render.
-        inHydratedSubtree =
-          finishedWork.alternate !== null &&
-          (finishedWork.alternate.memoizedState as RootState).isDehydrated &&
-          (finishedWork.flags & ForceClientRender) === NoFlags;
-      }
-
-      recursivelyTraversePassiveMountEffects(
-        finishedRoot,
-        finishedWork,
-        committedLanes,
-        endTime,
-      );
-
-      if (enableProfilerTimer && enableComponentPerformanceTrack) {
-        inHydratedSubtree = wasInHydratedSubtree;
-      }
-
-      if (canAnimateCommit) {
-        if (supportsMutation && rootViewTransitionNameCanceled) {
-          restoreRootViewTransitionName(finishedRoot.containerInfo);
-        }
-      }
-
-      if (flags & Passive) {
-      }
-      if (enableProfilerTimer && enableProfilerCommitHooks) {
-        finishedRoot.passiveEffectDuration += popNestedEffectDurations(
-          prevProfilerEffectDuration,
-        );
-      }
-      break;
-    }
     case Profiler: {
       // Only Profilers with work in their subtree will have a Passive effect scheduled.
       if (flags & Passive) {
@@ -3565,59 +3421,7 @@ function commitPassiveMountOnFiber(
       }
       break;
     }
-    case ActivityComponent: {
-      const wasInHydratedSubtree = inHydratedSubtree;
-      if (enableProfilerTimer && enableComponentPerformanceTrack) {
-        const prevState: ActivityState | null =
-          finishedWork.alternate !== null
-            ? finishedWork.alternate.memoizedState
-            : null;
-        const nextState: ActivityState | null = finishedWork.memoizedState;
-        if (prevState !== null && nextState === null) {
-          // This was dehydrated but is no longer dehydrated. We may have now either hydrated it
-          // or client rendered it.
-          const deletions = finishedWork.deletions;
-          if (
-            deletions !== null &&
-            deletions.length > 0 &&
-            deletions[0].tag === DehydratedFragment
-          ) {
-            // This was an abandoned hydration that deleted the dehydrated fragment. That means we
-            // are not hydrating this Suspense boundary.
-            inHydratedSubtree = false;
-            const hydrationErrors = prevState.hydrationErrors;
-            // If there were no hydration errors, that suggests that this was an intentional client
-            // rendered boundary.
-            if (hydrationErrors !== null) {
-              const startTime: number = finishedWork.actualStartTime as any;
-              logComponentErrored(
-                finishedWork,
-                startTime,
-                endTime,
-                hydrationErrors,
-              );
-            }
-          } else {
-            // If any children committed they were hydrated.
-            inHydratedSubtree = true;
-          }
-        } else {
-          inHydratedSubtree = false;
-        }
-      }
-
-      recursivelyTraversePassiveMountEffects(
-        finishedRoot,
-        finishedWork,
-        committedLanes,
-        endTime,
-      );
-
-      if (enableProfilerTimer && enableComponentPerformanceTrack) {
-        inHydratedSubtree = wasInHydratedSubtree;
-      }
-      break;
-    }
+    case ActivityComponent:
     case SuspenseComponent: {
       const wasInHydratedSubtree = inHydratedSubtree;
       if (enableProfilerTimer && enableComponentPerformanceTrack) {
@@ -3806,6 +3610,168 @@ function commitPassiveMountOnFiber(
       break;
       // Fallthrough
     }
+  }
+}
+
+function commitPassiveMountOnFiber(
+  finishedRoot: FiberRoot,
+  finishedWork: Fiber,
+  committedLanes: Lanes,
+  endTime: number, // Profiling-only. The start time of the next Fiber or root completion.
+): void {
+  const prevEffectStart = pushComponentEffectStart();
+  const prevEffectDuration = pushComponentEffectDuration();
+  const prevEffectErrors = pushComponentEffectErrors();
+  const prevEffectDidSpawnUpdate = pushComponentEffectDidSpawnUpdate();
+  const prevDeepEquality = pushDeepEquality();
+
+  if (
+    canAnimateCommit &&
+    finishedWork.alternate === null &&
+    // We can't use the Placement flag here because it gets reset earlier. Instead,
+    // we check if this is the root of the insertion by checking if the parent
+    // was previous existing.
+    finishedWork.return !== null &&
+    finishedWork.return.alternate !== null
+  ) {
+    // This was a new mount. This means we could've triggered an enter animation on
+    // the content. Restore the view transitions if there were any assigned in the
+    // snapshot phase.
+    restoreEnterOrExitViewTransitions(finishedWork);
+  }
+
+  // When updating this function, also update reconnectPassiveEffects, which does
+  // most of the same things when an offscreen tree goes from hidden -> visible,
+  // or when toggling effects inside a hidden tree.
+  const flags = finishedWork.flags;
+  switch (finishedWork.tag) {
+    case FunctionComponent:
+    case ForwardRef:
+    case SimpleMemoComponent: {
+      // If this component rendered in Profiling mode (DEV or in Profiler component) then log its
+      // render time. We do this after the fact in the passive effect to avoid the overhead of this
+      // getting in the way of the render characteristics and avoid the overhead of unwinding
+      // uncommitted renders.
+      if (
+        enableProfilerTimer &&
+        enableComponentPerformanceTrack &&
+        (finishedWork.mode & ProfileMode) !== NoMode &&
+        (finishedWork.actualStartTime as any as number) > 0 &&
+        (finishedWork.flags & PerformedWork) !== NoFlags
+      ) {
+        logComponentRender(
+          finishedWork,
+          finishedWork.actualStartTime as any as number,
+          endTime,
+          inHydratedSubtree,
+          committedLanes,
+        );
+      }
+
+      recursivelyTraversePassiveMountEffects(
+        finishedRoot,
+        finishedWork,
+        committedLanes,
+        endTime,
+      );
+      if (hasOwnPassiveEffects(flags)) {
+        commitHookPassiveMountEffects(
+          finishedWork,
+          HookPassive | HookHasEffect,
+        );
+      }
+      break;
+    }
+    case ClassComponent: {
+      // If this component rendered in Profiling mode (DEV or in Profiler component) then log its
+      // render time. We do this after the fact in the passive effect to avoid the overhead of this
+      // getting in the way of the render characteristics and avoid the overhead of unwinding
+      // uncommitted renders.
+      if (
+        enableProfilerTimer &&
+        enableComponentPerformanceTrack &&
+        (finishedWork.mode & ProfileMode) !== NoMode &&
+        (finishedWork.actualStartTime as any as number) > 0
+      ) {
+        if ((finishedWork.flags & DidCapture) !== NoFlags) {
+          logComponentErrored(
+            finishedWork,
+            finishedWork.actualStartTime as any as number,
+            endTime,
+            // TODO: The captured values are all hidden inside the updater/callback closures so
+            // we can't get to the errors but they're there so we should be able to log them.
+            [],
+          );
+        } else if ((finishedWork.flags & PerformedWork) !== NoFlags) {
+          logComponentRender(
+            finishedWork,
+            finishedWork.actualStartTime as any as number,
+            endTime,
+            inHydratedSubtree,
+            committedLanes,
+          );
+        }
+      }
+
+      recursivelyTraversePassiveMountEffects(
+        finishedRoot,
+        finishedWork,
+        committedLanes,
+        endTime,
+      );
+      break;
+    }
+    case HostRoot: {
+      const prevProfilerEffectDuration = pushNestedEffectDurations();
+
+      const wasInHydratedSubtree = inHydratedSubtree;
+      if (enableProfilerTimer && enableComponentPerformanceTrack) {
+        // Detect if this was a hydration commit by look at if the previous state was
+        // dehydrated and this wasn't a forced client render.
+        inHydratedSubtree =
+          finishedWork.alternate !== null &&
+          (finishedWork.alternate.memoizedState as RootState).isDehydrated &&
+          (finishedWork.flags & ForceClientRender) === NoFlags;
+      }
+
+      recursivelyTraversePassiveMountEffects(
+        finishedRoot,
+        finishedWork,
+        committedLanes,
+        endTime,
+      );
+
+      if (enableProfilerTimer && enableComponentPerformanceTrack) {
+        inHydratedSubtree = wasInHydratedSubtree;
+      }
+
+      if (canAnimateCommit) {
+        if (supportsMutation && rootViewTransitionNameCanceled) {
+          restoreRootViewTransitionName(finishedRoot.containerInfo);
+        }
+      }
+
+      if (flags & Passive) {
+      }
+      if (enableProfilerTimer && enableProfilerCommitHooks) {
+        finishedRoot.passiveEffectDuration += popNestedEffectDurations(
+          prevProfilerEffectDuration,
+        );
+      }
+      break;
+    }
+    case Profiler:
+    case ActivityComponent:
+    case SuspenseComponent:
+    case OffscreenComponent:
+    case ViewTransitionComponent:
+      commitPassiveMountOnRareFiber(
+        finishedRoot,
+        finishedWork,
+        committedLanes,
+        endTime,
+      );
+      break;
     default: {
       recursivelyTraversePassiveMountEffects(
         finishedRoot,

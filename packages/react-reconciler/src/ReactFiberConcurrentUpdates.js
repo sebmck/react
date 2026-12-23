@@ -104,6 +104,7 @@ function isInside(inner: Fiber, outer: Fiber): boolean {
 }
 
 // Returns the one that contains the other, or null.
+/** @noinline */
 function getOuterFiber(a: Fiber, b: Fiber): Fiber | null {
   return isInside(b, a) ? a : isInside(a, b) ? b : null;
 }
@@ -197,9 +198,11 @@ let lastQueued: WaitingUpdate | null = null;
 
 // Whether an update of this node waits to be added to its queue.
 export function isUpdateQueued(fiber: Fiber): boolean {
-  if (firstWaitingUpdate === null) {
-    return false;
-  }
+  return firstWaitingUpdate !== null && isInQueue(fiber);
+}
+
+/** @noinline */
+function isInQueue(fiber: Fiber): boolean {
   let next = lastQueued === null ? firstWaitingUpdate : lastQueued.next;
   while (next !== null) {
     if (isStillWaiting(next)) {
