@@ -53,7 +53,6 @@ import {
   getRootWithPendingPassiveEffects,
   getPendingPassiveEffectsLanes,
   hasPendingCommitEffects,
-  isWorkLoopSuspendedOnData,
   performWorkOnRoot,
   performOnlyUpdate,
 } from './ReactFiberWorkLoop';
@@ -500,13 +499,8 @@ function scheduleTaskForRootDuringMicrotask(
   if (
     // Check if there's nothing to work on
     nextLanes === NoLanes ||
-    // If this root is currently suspended and waiting for data to resolve, don't
-    // schedule a task to render it. We'll either wait for a ping, or wait to
-    // receive an update.
-    //
-    // Suspended render phase
-    (root === workInProgressRoot && isWorkLoopSuspendedOnData()) ||
-    // Suspended commit phase
+    // If this root is waiting to commit, don't schedule a task to render it. We'll
+    // either wait for that, or wait to receive an update.
     root.cancelPendingCommit !== null
   ) {
     // Fast path: There's nothing to work on.

@@ -644,39 +644,6 @@ export function logSuspendedYieldTime(
   }
 }
 
-export function logActionYieldTime(
-  startTime: number,
-  endTime: number,
-  suspendedFiber: Fiber,
-): void {
-  if (supportsUserTiming) {
-    const debugTask = suspendedFiber._debugTask;
-    if (__DEV__ && debugTask) {
-      debugTask.run(
-        // $FlowFixMe[method-unbinding]
-        console.timeStamp.bind(
-          console,
-          'Action',
-          startTime,
-          endTime,
-          COMPONENTS_TRACK,
-          undefined,
-          'primary-light',
-        ),
-      );
-    } else {
-      console.timeStamp(
-        'Action',
-        startTime,
-        endTime,
-        COMPONENTS_TRACK,
-        undefined,
-        'primary-light',
-      );
-    }
-  }
-}
-
 export function logBlockingStart(
   updateTime: number,
   eventTime: number,

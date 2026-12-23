@@ -1326,13 +1326,6 @@ function updateChildrenOfProps(
 
 // Whether a child still is the fragment or nested array that has this fiber.
 function isSameFragment(fiber: Fiber, nextChild: any): boolean {
-  if (
-    fiber.tag !== Fragment ||
-    typeof nextChild !== 'object' ||
-    nextChild === null
-  ) {
-    return false;
-  }
   if (isArray(nextChild)) {
     return fiber.key === null;
   }

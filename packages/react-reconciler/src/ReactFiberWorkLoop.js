@@ -9,11 +9,7 @@
 
 import {REACT_STRICT_MODE_TYPE} from 'shared/ReactSymbols';
 
-import type {
-  Wakeable,
-  Thenable,
-  GestureOptionsRequired,
-} from 'shared/ReactTypes';
+import type {Wakeable, GestureOptionsRequired} from 'shared/ReactTypes';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
@@ -88,7 +84,6 @@ import {
   logAnimatingPhase,
   logPassiveCommitPhase,
   logYieldTime,
-  logActionYieldTime,
   logSuspendedYieldTime,
   setCurrentTrackFromLanes,
   markAllLanesInOrder,
@@ -277,10 +272,7 @@ import {
   startGestureAnimations,
 } from './ReactFiberApplyGesture';
 import {enqueueUpdate} from './ReactFiberClassUpdateQueue';
-import {
-  resetContextDependencies,
-  hasChangedProvider,
-} from './ReactFiberNewContext';
+import {resetContextDependencies} from './ReactFiberNewContext';
 import {
   forgetRenderedComponent,
   resetHooksAfterThrow,
@@ -510,17 +502,15 @@ let workInProgress: Fiber | null = null;
 // The lanes we're rendering
 let workInProgressRootRenderLanes: Lanes = NoLanes;
 
-export opaque type SuspendedReason = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+export opaque type SuspendedReason = 0 | 1 | 3 | 4 | 5 | 6 | 7 | 8;
 const NotSuspended: SuspendedReason = 0;
 const SuspendedOnError: SuspendedReason = 1;
-const SuspendedOnData: SuspendedReason = 2;
 const SuspendedOnImmediate: SuspendedReason = 3;
 const SuspendedOnInstance: SuspendedReason = 4;
 const SuspendedOnInstanceAndReadyToContinue: SuspendedReason = 5;
 const SuspendedOnDeprecatedThrowPromise: SuspendedReason = 6;
 const SuspendedAndReadyToContinue: SuspendedReason = 7;
 const SuspendedOnHydration: SuspendedReason = 8;
-const SuspendedOnAction: SuspendedReason = 9;
 
 // When this is true, the work-in-progress fiber just suspended (or errored) and
 // we've yet to unwind the stack. In some cases, we may yield to the main thread
@@ -730,13 +720,6 @@ export function getPendingTransitionTypes(): null | TransitionTypes {
   return pendingTransitionTypes;
 }
 
-export function isWorkLoopSuspendedOnData(): boolean {
-  return (
-    workInProgressSuspendedReason === SuspendedOnData ||
-    workInProgressSuspendedReason === SuspendedOnAction
-  );
-}
-
 export function getCurrentTime(): number {
   return now();
 }
@@ -940,12 +923,6 @@ export function scheduleUpdateOnFiber(
     // don't reset that. The commit can't go on either way.
     cancelSuspendedCommit(root);
   } else if (
-    // Check if the work loop is currently suspended and waiting for data to
-    // finish loading.
-    // Suspended render phase
-    (root === workInProgressRoot &&
-      (workInProgressSuspendedReason === SuspendedOnData ||
-        workInProgressSuspendedReason === SuspendedOnAction)) ||
     // Suspended commit phase
     root.cancelPendingCommit !== null
   ) {
@@ -1080,11 +1057,7 @@ export function performWorkOnRoot(
       const yieldEndTime = now();
       switch (yieldReason) {
         case SuspendedOnImmediate:
-        case SuspendedOnData:
           logSuspendedYieldTime(yieldStartTime, yieldEndTime, yieldedFiber);
-          break;
-        case SuspendedOnAction:
-          logActionYieldTime(yieldStartTime, yieldEndTime, yieldedFiber);
           break;
         default:
           logYieldTime(yieldStartTime, yieldEndTime);
@@ -2974,8 +2947,6 @@ function handleThrow(root: FiberRoot, thrownValue: any): void {
         );
         break;
       }
-      case SuspendedOnData:
-      case SuspendedOnAction:
       case SuspendedOnImmediate:
       case SuspendedOnDeprecatedThrowPromise:
       case SuspendedAndReadyToContinue: {
@@ -3230,8 +3201,6 @@ function continueAfterSuspending(
   const reason: SuspendedReason = workInProgressSuspendedReason;
   const didSuspendOnPromise =
     reason === SuspendedOnImmediate ||
-    reason === SuspendedOnData ||
-    reason === SuspendedOnAction ||
     reason === SuspendedOnDeprecatedThrowPromise;
   let isHandled = false;
   let canReplay = false;
@@ -3253,38 +3222,6 @@ function continueAfterSuspending(
     }
   } else {
     switch (reason) {
-      case SuspendedOnData:
-      case SuspendedOnAction: {
-        const thenable: Thenable<mixed> = thrownValue as any;
-        if (isThenableResolved(thenable)) {
-          // The data resolved. Try rendering the component again.
-          canReplay = true;
-          break;
-        }
-        // The work loop is suspended on data. We should wait for it to
-        // resolve before continuing to render.
-        // TODO: Handle the case where the promise resolves synchronously.
-        // Usually this is handled when we instrument the promise to add a
-        // `status` field, but if the promise already has a status, we won't
-        // have added a listener until right here.
-        const onResolution = () => {
-          // Check if the root is still suspended on this promise.
-          if (
-            (workInProgressSuspendedReason === SuspendedOnData ||
-              workInProgressSuspendedReason === SuspendedOnAction) &&
-            workInProgressRoot === root
-          ) {
-            // Mark the root as ready to continue rendering.
-            workInProgressSuspendedReason = SuspendedAndReadyToContinue;
-          }
-          // Ensure the root is scheduled. We should do this even if we're
-          // currently working on a different root, so that we resume
-          // rendering later.
-          ensureRootIsScheduled(root);
-        };
-        thenable.then(onResolution, onResolution);
-        return StopRendering;
-      }
       case SuspendedOnImmediate: {
         // If this fiber just suspended, it's possible the data is already
         // cached. Yield to the main thread to give it a chance to ping. If
@@ -3575,7 +3512,6 @@ function continueResumedWork(unitOfWork: Fiber): boolean {
       return true;
     case RenderFromCurrent:
       beginAgain(unitOfWork);
-      markBoundaryBelowChangedProvider(unitOfWork);
       break;
     default:
       break;
@@ -3841,9 +3777,7 @@ function throwAndUnwindWorkLoop(
       if (
         boundary !== null &&
         boundary.tag === SuspenseComponent &&
-        (suspendedReason === SuspendedOnData ||
-          suspendedReason === SuspendedOnAction ||
-          suspendedReason === SuspendedOnImmediate ||
+        (suspendedReason === SuspendedOnImmediate ||
           suspendedReason === SuspendedOnDeprecatedThrowPromise ||
           // Another retry was going to render the siblings. Rendering the boundary now takes
           // that away, although this skips them again.
@@ -3933,21 +3867,6 @@ function beginAgain(unitOfWork: Fiber): void {
   }
   // The parent set this, and may not render again.
   unitOfWork.flags |= flags & PlacementDEV;
-}
-
-// A provider tells a boundary if its value changed, because what's in the boundary
-// may not have fibers that say what they read. If the provider rendered before the
-// pause, it doesn't do that again.
-function markBoundaryBelowChangedProvider(unitOfWork: Fiber): void {
-  const current = unitOfWork.alternate;
-  if (
-    current !== null &&
-    (current.tag === SuspenseComponent || current.tag === ActivityComponent) &&
-    current.memoizedState !== null &&
-    hasChangedProvider()
-  ) {
-    current.lanes = mergeLanes(current.lanes, entangledRenderLanes);
-  }
 }
 
 // Moves on from a node that was completed before the render was interrupted.
