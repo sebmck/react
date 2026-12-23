@@ -1,0 +1,15 @@
+diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+index 3a85f18506..aa1fca9e06 100644
+--- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
++++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+@@ -1193,10 +1193,6 @@ function findSuspendedThenable(content: Fiber): Wakeable | null {
+   }
+   let node: Fiber = getPermanentFiber(failed as any);
+   while (node !== content) {
+-    if (node.tag === SuspenseComponent) {
+-      // It's the one that shows a fallback.
+-      return null;
+-    }
+     // It doesn't need a fiber for that.
+     node.mode &= ~NeedsFiberOnceMode;
+     node = getPermanentFiber(node.return as any);

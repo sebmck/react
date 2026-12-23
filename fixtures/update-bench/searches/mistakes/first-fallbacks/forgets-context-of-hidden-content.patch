@@ -1,0 +1,12 @@
+diff --git a/packages/react-reconciler/src/ReactFiberCommitWork.js b/packages/react-reconciler/src/ReactFiberCommitWork.js
+index e6cd4bf52b..9eb8988ccc 100644
+--- a/packages/react-reconciler/src/ReactFiberCommitWork.js
++++ b/packages/react-reconciler/src/ReactFiberCommitWork.js
+@@ -1566,7 +1566,6 @@ export function commitSuspended(
+   // The next content may read a context, and this doesn't know that yet. The fallback, which is
+   // added next, tells it to what's around it.
+   boundary.flags |= ContextStatic;
+-  (update.next as any).fiber.flags |= ContextStatic;
+   content.stateNode._visibility &= ~OffscreenVisible;
+   disappearContent(content);
+   hideOrUnhideAllChildren(content, true, false);

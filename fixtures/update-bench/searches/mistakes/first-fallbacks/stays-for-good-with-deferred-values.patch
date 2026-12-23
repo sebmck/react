@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+index 3a85f18506..70f94ad7e7 100644
+--- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
++++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+@@ -1232,8 +1232,6 @@ function updateBoundary(
+       canPauseRender() ||
+       didContextChange ||
+       hasWork(content) ||
+-      // With a fiber, the boundary keeps the lane of a deferred value in there.
+-      peekDeferredLane() !== NoLane ||
+       // An Activity has no fallback.
+       fiber.tag !== SuspenseComponent
+     ) {
