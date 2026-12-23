@@ -52,25 +52,12 @@ async function loadServerVersion(folder, isDevelopment) {
     format: 'cjs',
   });
   const module = {exports: {}};
-  new Function(
-    'module',
-    'require',
-    'AsyncLocalStorage',
-    'setTimeout',
-    'MessageChannel',
-    // Also if a bundler dropped it, or something else comes before it.
-    `'use strict';\n${result.outputFiles[0].text}`
-  )(
+  const parameters = ['module', 'require', ...Object.keys(PLATFORM)];
+  // Strict also if a bundler dropped that, or something else comes before it.
+  new Function(...parameters, `'use strict';\n${result.outputFiles[0].text}`)(
     module,
     require,
-    // It's global in edge functions.
-    RUNTIME === 'edge' ? AsyncLocalStorage : undefined,
-    // The files for other platforms than Node continue in a timer or a message, and the one
-    // for Node has a few timers too. A timer
-    // takes at least a millisecond, and that's most of the time that a page would take.
-    (callback, delay) =>
-      delay > 0 ? setTimeout(callback, delay) : runSoon(callback),
-    FastMessageChannel
+    ...Object.values(PLATFORM)
   );
   return module.exports;
 }
@@ -98,6 +85,18 @@ function runSoon(callback) {
     setImmediate(callback);
   }
 }
+
+// What the files for this platform use of it.
+const PLATFORM = {
+  // It's global in edge functions.
+  AsyncLocalStorage: RUNTIME === 'edge' ? AsyncLocalStorage : undefined,
+  // The files for other platforms than Node continue in a timer or a message, and the one for
+  // Node has a few timers too. A timer takes at least a millisecond, and that's most of the
+  // time that a page would take.
+  setTimeout: (callback, delay) =>
+    delay > 0 ? setTimeout(callback, delay) : runSoon(callback),
+  MessageChannel: FastMessageChannel,
+};
 
 function tick() {
   return new Promise(runSoon);
@@ -831,6 +830,7 @@ async function runServer(version, trees, plans, random) {
 module.exports = {
   AVAILABLE_MODES,
   MODES,
+  PLATFORM,
   SlowDestination,
   loadServerVersion,
   createPlan,

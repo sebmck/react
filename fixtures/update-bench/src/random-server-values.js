@@ -282,7 +282,10 @@ class ExpectedError extends Error {
 }
 
 // Makes the values. `gates` has a promise for everything that comes later, by id.
-function createValues(root, {React, registerServerReference, client, wait}) {
+function createValues(
+  root,
+  {React, ReactDOM, registerServerReference, client, wait, onHint}
+) {
   const values = new Map();
   const specs = new Map();
   forEachValue(root, spec => specs.set(spec.id, spec));
@@ -307,12 +310,75 @@ function createValues(root, {React, registerServerReference, client, wait}) {
   const getCached = React.cache?.(spec => getProps(spec));
 
   function Component({spec, passed}) {
-    if (spec.variant === 0) {
-      React.useId();
-    }
-    const nodes = passed ?? getNodes(spec);
+    callHooks(spec);
+    callHint(spec);
+    const nodes = copyNodes(spec, passed ?? getNodes(spec));
     return nodes.length === 1 ? nodes[0] : nodes;
   }
+
+  // They only run once on the server, but components that also run on the client have them.
+  function callHooks({id, variant}) {
+    if (variant === 0) {
+      React.useId();
+    } else if (variant === 4) {
+      const memoized = React.useMemo(() => id, [id]);
+      const callback = React.useCallback(() => memoized, [memoized]);
+      React.useDebugValue(memoized);
+      if (callback() !== id || React.createRef().current !== null) {
+        throw new Error('A hook returned something else');
+      }
+    }
+  }
+
+  // Tells the browser what the page needs before it's there. The client has to get each.
+  function callHint({id, variant}) {
+    const url = `https://example.com/${id}`;
+    const hints = [
+      ['D', () => ReactDOM.prefetchDNS(url)],
+      ['C', () => ReactDOM.preconnect(url, {crossOrigin: 'anonymous'})],
+      ['L', () => ReactDOM.preload(url, {as: 'image', fetchPriority: 'high'})],
+      ['m', () => ReactDOM.preloadModule(url)],
+      ['X', () => ReactDOM.preinit(url, {as: 'script', nonce: 'nonce'})],
+      ['S', () => ReactDOM.preinit(url, {as: 'style', precedence: 'low'})],
+      ['M', () => ReactDOM.preinitModule(url)],
+    ];
+    const hint = hints[variant];
+    if (hint !== undefined) {
+      hint[1]();
+      onHint(`${hint[0]} ${url}`);
+    }
+  }
+
+  // Many components do something with their children before they return them.
+  function copyNodes({variant}, nodes) {
+    const {Children, cloneElement, isValidElement} = React;
+    if (!nodes.every(isValidElement)) {
+      return nodes;
+    }
+    if (variant === 2 && nodes.length === 1) {
+      return [cloneElement(Children.only(nodes[0]), {ref: undefined})];
+    }
+    if (variant === 5) {
+      let count = 0;
+      Children.forEach(nodes, () => count++);
+      if (Children.count(nodes) !== count) {
+        throw new Error('Children counted something else');
+      }
+      return Children.map(nodes, node => node);
+    }
+    return variant === 8 ? Children.toArray(nodes) : nodes;
+  }
+
+  const MemoComponent = React.memo?.(Component);
+  const ForwardRefComponent = React.forwardRef?.(props => Component(props));
+  const LazyComponent = React.lazy(async () => {
+    await wait('the code of a component');
+    return {default: Component};
+  });
+  const COMPONENTS = [
+    ...[Component, Component, Component, MemoComponent],
+    ...[ForwardRefComponent, LazyComponent],
+  ];
 
   async function AsyncComponent({spec}) {
     if (isLate(spec)) {
@@ -472,7 +538,7 @@ function createValues(root, {React, registerServerReference, client, wait}) {
         );
       case 'component':
         // Some create what they return, and others get it.
-        return createElement(Component, {
+        return createElement(COMPONENTS[spec.variant % COMPONENTS.length], {
           key: getKey(spec),
           spec,
           passed: spec.variant % 3 === 0 ? getNodes(spec) : undefined,
@@ -482,7 +548,10 @@ function createValues(root, {React, registerServerReference, client, wait}) {
       case 'throws':
         return createElement(Throws, {spec});
       case 'rejectsLater':
-        return createElement(RejectsLater, {spec});
+        // Its code can also be what fails.
+        return spec.variant % 3 === 0
+          ? createElement(React.lazy(() => RejectsLater({spec})))
+          : createElement(RejectsLater, {spec});
       case 'deepNodes': {
         let node = getNodes(spec);
         for (let i = 0; i < [5, 50, 100][spec.variant % 3]; i++) {

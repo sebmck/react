@@ -68,7 +68,9 @@ class ValueChecker {
     if ('error' in result) {
       const {error} = result;
       const isFromStop =
-        error?.digest === 'aborted' || /Connection closed/.test(error?.message);
+        error?.digest === 'aborted' ||
+        // The files for browsers only have the number.
+        /Connection closed|error #412;/.test(error?.message);
       if (isFromStop && this.canStop) {
         this.counts.stopped++;
         throw new Stopped();

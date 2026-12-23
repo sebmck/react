@@ -5,7 +5,7 @@
  *
  * It makes up random trees with Server and Client Components, promises, lazy elements,
  * iterables, streams, Maps, Sets, dates, typed arrays, files, forms, Server Functions
- * with bound arguments, and errors. The server renders them while data arrives in a
+ * with bound arguments, hints for the browser, and errors. The server renders them while data arrives in a
  * random order and whoever reads is slow, and it may be aborted. The client gets the
  * result cut into random pieces. Other seeds send arguments of Server Functions in the
  * other direction, in all ways that React has to read them.
@@ -20,6 +20,8 @@
  *
  *   Make both builds with SERVER=1. The default is seeds 1 to 500.
  *
+ *   RUNTIME=edge Use the files for edge functions, or for `browser`. The default is `node`.
+ *                These have fewer ways to send something. Make the builds with SERVER=all.
  *   SHOW=10      Print the first 10 of each problem, instead of 2.
  *   REDUCE=0     Don't make values with a problem smaller.
  *   DEV=1        The builds are development builds.
@@ -47,7 +49,7 @@ const esbuild = require('esbuild');
 const busboy = require('busboy');
 const {findBuilds} = require('./builds');
 const {createRandom} = require('./src/compare-runs');
-const {SlowDestination} = require('./src/run-server');
+const {PLATFORM, SlowDestination} = require('./src/run-server');
 const {
   createRandomValue,
   createValues,
@@ -60,8 +62,17 @@ const MAX_REDUCTIONS = 500;
 const isDevelopment = process.env.DEV === '1';
 const ABORT_REASON = new Error('aborted by the test');
 
-const SERVER_WAYS = ['pipe', 'web', 'prerender', 'prerenderToNodeStream'];
-const REPLY_WAYS = ['decodeReply', 'busboy', 'iterable'];
+const RUNTIME = process.env.RUNTIME || 'node';
+const SERVER_WAYS = {
+  node: ['pipe', 'web', 'prerender', 'prerenderToNodeStream'],
+  edge: ['web', 'prerender'],
+  browser: ['web', 'prerender'],
+}[RUNTIME];
+const REPLY_WAYS = {
+  node: ['decodeReply', 'busboy', 'iterable'],
+  edge: ['decodeReply', 'iterable'],
+  browser: ['decodeReply'],
+}[RUNTIME];
 
 function tick() {
   return new Promise(resolve => setImmediate(resolve));
@@ -92,9 +103,11 @@ async function bundle(folder, modules, alias) {
     format: 'cjs',
   });
   const module = {exports: {}};
-  new Function('module', 'require', result.outputFiles[0].text)(
+  const parameters = ['module', 'require', ...Object.keys(PLATFORM)];
+  new Function(...parameters, `'use strict';\n${result.outputFiles[0].text}`)(
     module,
-    require
+    require,
+    ...Object.values(PLATFORM)
   );
   return module.exports;
 }
@@ -105,8 +118,9 @@ async function loadBuild(name, folder) {
     folder,
     {
       React: 'react',
-      Server: 'react-server-dom-webpack/server.node',
-      Static: 'react-server-dom-webpack/static.node',
+      ReactDOM: 'react-dom',
+      Server: `react-server-dom-webpack/server.${RUNTIME}`,
+      Static: `react-server-dom-webpack/static.${RUNTIME}`,
     },
     {
       ...flight,
@@ -116,9 +130,21 @@ async function loadBuild(name, folder) {
   );
   const client = await bundle(
     folder,
-    {React: 'react', Client: 'react-server-dom-webpack/client.node'},
+    {
+      React: 'react',
+      ReactDOM: 'react-dom',
+      Client: `react-server-dom-webpack/client.${RUNTIME}`,
+    },
     {...flight, react: 'react', 'react-dom': 'react-dom'}
   );
+  // What the client does with the hints of the server.
+  const receivedHints = new Set();
+  const internals =
+    client.ReactDOM
+      .__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  ['D', 'C', 'L', 'm', 'X', 'S', 'M'].forEach(name => {
+    internals.d[name] = url => receivedHints.add(`${name} ${url}`);
+  });
   const references = CLIENT_COMPONENTS.map((_, i) =>
     server.Server.registerClientReference(
       () => {
@@ -128,7 +154,7 @@ async function loadBuild(name, folder) {
       'default'
     )
   );
-  return {name, server, client, references};
+  return {name, server, client, references, receivedHints};
 }
 
 // -----------------------------------------------------------------------------
@@ -271,13 +297,17 @@ async function checkRoot(checker, testCase, response, problems) {
 }
 
 async function runServer(build, testCase, random, problems) {
-  const {React, Server, Static} = build.server;
+  const {React, ReactDOM, Server, Static} = build.server;
   const gates = createGates(random);
+  const hints = new Set();
+  build.receivedHints.clear();
   const value = createValues(testCase.value, {
     React,
+    ReactDOM,
     registerServerReference: Server.registerServerReference,
     client: build.references,
     wait: gates.wait,
+    onHint: hint => hints.add(hint),
   });
   const log = [];
   const chunks = [];
@@ -377,7 +407,7 @@ async function runServer(build, testCase, random, problems) {
   let response = null;
   let didEnd = false;
   const connect = () => {
-    if (testCase.usesWebStream) {
+    if (testCase.usesWebStream || RUNTIME !== 'node') {
       let streamController;
       const stream = new ReadableStream({
         start: c => {
@@ -453,12 +483,20 @@ async function runServer(build, testCase, random, problems) {
   // Nothing may wait forever once everything has arrived.
   checker.isDone = () => didEnd;
   await checkRoot(checker, testCase, response, problems);
+  if (didEnd && !didAbort) {
+    for (const hint of hints) {
+      if (!build.receivedHints.has(hint)) {
+        problems.push(`the client didn't get the hint ${hint}`);
+      }
+    }
+  }
   const output = Buffer.concat(chunks);
   return {
     output,
     log: log.sort(),
     counts: {
       ...checker.counts,
+      hints: hints.size,
       aborted: didAbort ? 1 : 0,
       bytes: output.length,
     },
@@ -493,7 +531,9 @@ async function runReply(build, testCase, random, problems) {
   if ('error' in encoded) {
     const isUnsupported =
       // Something that contains itself, or a stream that's there twice, in an iterable.
-      /circular structure|is locked/.test(encoded.error?.message);
+      /circular structure|is locked/.test(encoded.error?.message) ||
+      // A Server Function that the browser bound to something.
+      (RUNTIME === 'browser' && /error #469;/.test(encoded.error?.message));
     if (encoded.error?.valueId === undefined && !isUnsupported) {
       problems.push(`encodeReply failed: ${encoded.error?.stack}`);
     }
