@@ -106,9 +106,20 @@ function ignorePreventedOutsideOfPortal(
   formInst: Fiber,
   nativeEvent: any,
 ): void {
+  if (
+    // Usually, only the form itself has a listener.
+    dispatchQueue.every(({listeners}) =>
+      listeners.every(({instance}) => instance === formInst),
+    )
+  ) {
+    return;
+  }
   let parent: null | Fiber = formInst;
   while (parent !== null && parent.tag !== HostPortal) {
     parent = parent.return;
+  }
+  if (parent === null) {
+    return;
   }
   const outside: Set<null | Fiber> = new Set();
   while (parent !== null) {
@@ -159,6 +170,10 @@ function extractEvents(
     // its deepest target won't be the actual form that's being submitted.
     return;
   }
+  const isCapturePhase = (eventSystemFlags & IS_CAPTURE_PHASE) !== 0;
+  if (isCapturePhase && dispatchQueue.length === 0) {
+    return;
+  }
   const formInst = maybeTargetInst;
   const form: HTMLFormElement = nativeEventTarget as any;
   let action = coerceFormActionProp(
@@ -187,7 +202,7 @@ function extractEvents(
   if (typeof action === 'function') {
     ignorePreventedOutsideOfPortal(dispatchQueue, formInst, nativeEvent);
   }
-  if (eventSystemFlags & IS_CAPTURE_PHASE) {
+  if (isCapturePhase) {
     return;
   }
 
