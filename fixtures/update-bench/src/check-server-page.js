@@ -99,7 +99,15 @@ function openPage(html, problems, options = {}) {
 }
 
 // Runs React on the client in a page until nothing is left to do.
-async function runClient(version, page, tree, target, errors, start) {
+async function runClient(
+  version,
+  page,
+  tree,
+  target,
+  errors,
+  start,
+  {formState, startsSubmitted}
+) {
   const {window, clock} = page;
   const restoreGlobals = installGlobals({
     setTimeout: clock.setTimeout,
@@ -118,6 +126,7 @@ async function runClient(version, page, tree, target, errors, start) {
   try {
     const React = version.createReact();
     const app = createServerAppState(tree);
+    Object.assign(app, {formState, startsSubmitted});
     app.requests.forEach(request => request.finish());
     await waitForMicrotasks();
     const App = createServerApp(React, app, target);
@@ -153,20 +162,28 @@ async function runClient(version, page, tree, target, errors, start) {
 
 // Renders the app from scratch. The `map` has the content and the fallback of each
 // boundary next to each other.
-async function renderOnClient(version, tree, target) {
+async function renderOnClient(version, tree, target, formState) {
   const errors = [];
   const page = openPage(EMPTY_PAGE, errors);
   const {document} = page.window;
-  await runClient(version, page, tree, target, errors, (React, element) => {
-    React.ReactDOMClient.createRoot(
-      tree.isDocument ? document : document.body,
-      {
-        onUncaughtError: error => errors.push(`uncaught ${error.message}`),
-        onCaughtError() {},
-        onRecoverableError() {},
-      }
-    ).render(element);
-  });
+  await runClient(
+    version,
+    page,
+    tree,
+    target,
+    errors,
+    (React, element) => {
+      React.ReactDOMClient.createRoot(
+        tree.isDocument ? document : document.body,
+        {
+          onUncaughtError: error => errors.push(`uncaught ${error.message}`),
+          onCaughtError() {},
+          onRecoverableError() {},
+        }
+      ).render(element);
+    },
+    {formState, startsSubmitted: true}
+  );
   return {page, errors};
 }
 
@@ -548,7 +565,12 @@ function checkResources(document, names, problems) {
 async function checkServerPage(version, tree, run, options) {
   const problems = [];
   const counts = {content: 0, fallback: 0, hydrations: 0, ticks: 0};
-  const {page: mapPage, errors} = await renderOnClient(version, tree, 'map');
+  const {page: mapPage, errors} = await renderOnClient(
+    version,
+    tree,
+    'map',
+    run.formState
+  );
   const map = readMap(
     tree.isDocument ? mapPage.window.document : mapPage.window.document.body
   );
@@ -612,7 +634,15 @@ async function checkServerPage(version, tree, run, options) {
     }
     if (options.hydrates && problems.length === 0 && !hasFailingFallback(map)) {
       counts.hydrations++;
-      await checkHydration(version, tree, page, root, counts, problems);
+      await checkHydration(
+        version,
+        tree,
+        page,
+        root,
+        counts,
+        problems,
+        run.formState
+      );
     }
   } finally {
     page.window.close();
@@ -631,17 +661,34 @@ function hasFailingFallback(items) {
   );
 }
 
-async function checkHydration(version, tree, page, root, counts, problems) {
+async function checkHydration(
+  version,
+  tree,
+  page,
+  root,
+  counts,
+  problems,
+  formState
+) {
   const {document} = page.window;
   const errors = [];
   const recovered = [];
-  await runClient(version, page, tree, 'client', errors, (React, element) => {
-    React.ReactDOMClient.hydrateRoot(root, element, {
-      onUncaughtError: error => errors.push(`uncaught ${error.message}`),
-      onCaughtError() {},
-      onRecoverableError: error => recovered.push(error.message),
-    });
-  });
+  await runClient(
+    version,
+    page,
+    tree,
+    'client',
+    errors,
+    (React, element) => {
+      React.ReactDOMClient.hydrateRoot(root, element, {
+        onUncaughtError: error => errors.push(`uncaught ${error.message}`),
+        onCaughtError() {},
+        onRecoverableError: error => recovered.push(error.message),
+        formState,
+      });
+    },
+    {formState, startsSubmitted: false}
+  );
   // 419 and the others are for a boundary that the server left to the client.
   const isExpected = message =>
     /#(419|410|417|418-server)|server/i.test(message);
@@ -666,10 +713,15 @@ async function checkHydration(version, tree, page, root, counts, problems) {
       break;
     }
   }
+  if (formState !== null && counts.fallback > 0) {
+    // What the server left to the client doesn't get the state of the form.
+    return;
+  }
   const {page: clientPage, errors: clientErrors} = await renderOnClient(
     version,
     tree,
-    'client'
+    'client',
+    formState
   );
   const expected = describeNodes(
     (tree.isDocument

@@ -24,6 +24,9 @@ const KINDS = [
   ...['style', 'style', 'script', 'title', 'meta', 'link'],
   ...['preload', 'image', 'large', 'deep', 'deepComponents', 'wide', 'store'],
   ...['nestedRender', 'updateInRender', 'empty', 'forwardRef', 'textarea'],
+  // These make several nodes that have to be together.
+  ...['nestedArrays', 'nestedArrays', 'waitingFallback', 'waitingFallback'],
+  ...['failingProvider', 'failingProvider'],
 ];
 
 const TEXTS = [
@@ -70,6 +73,16 @@ const HOST_PROPS = [
   {suppressHydrationWarning: true},
 ];
 
+const SUBMIT_PROPS = {
+  name: 'how',
+  value: 'other',
+  formAction: '/other',
+  formMethod: 'post',
+  formEncType: 'text/plain',
+  formTarget: '_blank',
+  formNoValidate: true,
+};
+
 const ELEMENT_PROPS = [
   {},
   {value: 'a'},
@@ -113,6 +126,9 @@ function createRandomServerTree(random) {
         'lazy',
         'lazyElement',
         'lateError',
+        'nestedArrays',
+        'waitingFallback',
+        'failingProvider',
       ].includes(kind);
       if (waits && !where.isInBoundary && !canWaitAnywhere) {
         return 'suspense';
@@ -129,12 +145,26 @@ function createRandomServerTree(random) {
     return children;
   }
 
-  function createNode(depth, where) {
+  function createBoundary(content, fallback) {
+    nodesLeft--;
+    return {
+      id: 'n' + ++lastId,
+      kind: 'suspense',
+      variant: random(12),
+      isLarge: false,
+      children: content,
+      fallback,
+    };
+  }
+
+  function createNode(depth, where, givenKind = null) {
     nodesLeft--;
     let kind =
-      nodesLeft < 0 || depth > 9
-        ? ['text', 'id', 'empty', 'host'][random(4)]
-        : pickKind(depth, where);
+      givenKind !== null
+        ? givenKind
+        : nodesLeft < 0 || depth > 9
+          ? ['text', 'id', 'empty', 'host'][random(4)]
+          : pickKind(depth, where);
     const node = {
       id: 'n' + ++lastId,
       kind,
@@ -157,6 +187,49 @@ function createRandomServerTree(random) {
                 {...where, isInFallback: true},
                 1 + random(2)
               );
+        break;
+      case 'nestedArrays':
+        // Holes at several places in arrays in arrays, with something after them.
+        node.children = ['data', null, 'data', 'data'].map(child =>
+          createNode(depth + 2, where, child)
+        );
+        break;
+      case 'waitingFallback':
+        // A boundary in another one, and its fallback waits too.
+        node.kind = 'suspense';
+        node.children = [
+          createBoundary(
+            [createNode(depth + 3, inside, 'data')],
+            [createNode(depth + 3, inside, 'data')]
+          ),
+          createNode(depth + 2, inside),
+        ];
+        node.fallback = [createNode(depth + 3, where, 'text')];
+        break;
+      case 'failingProvider':
+        // What comes after it has to have the context from before.
+        node.kind = 'fragment';
+        node.children = [
+          createBoundary(
+            [createNode(depth + 2, inside, 'brokenProvider')],
+            [createNode(depth + 3, where, 'text')]
+          ),
+          createBoundary(
+            [createNode(depth + 2, inside, 'waitingConsumer')],
+            [createNode(depth + 3, where, 'text')]
+          ),
+        ];
+        break;
+      case 'brokenProvider':
+        node.kind = 'provider';
+        node.children = [
+          createNode(depth + 1, where, 'text'),
+          createNode(depth + 1, where, random(2) === 0 ? 'error' : 'lateError'),
+        ];
+        break;
+      case 'waitingConsumer':
+        node.kind = 'data';
+        node.children = [createNode(depth + 1, where, 'consumer')];
         break;
       case 'suspenseList':
         node.children = createChildren(depth, where, 1 + random(4)).map(row => {
@@ -214,7 +287,9 @@ function createRandomServerTree(random) {
       node.props = HOST_PROPS[random(HOST_PROPS.length)];
     }
     if (
-      ['data', 'promise', 'lazy', 'lazyElement', 'lateError'].includes(kind)
+      ['data', 'promise', 'lazy', 'lazyElement', 'lateError'].includes(
+        node.kind
+      )
     ) {
       paths.requests.push(node.id);
     }
@@ -225,7 +300,17 @@ function createRandomServerTree(random) {
   while (nodesLeft > 0 && children.length < 6) {
     children.push(createNode(0, {isInBoundary: false, isInFallback: false}));
   }
+  // The one that someone submitted without JavaScript. The server renders the page again
+  // then, with the state that the action returned.
+  let submittedForm = null;
+  forEachNode(children, node => {
+    // From 6 on, the action isn't a Server Function, so there's nothing to submit.
+    if (node.kind === 'form' && node.variant < 6 && node.variant % 4 === 1) {
+      submittedForm ??= node.id;
+    }
+  });
   return {
+    submittedForm,
     isDocument,
     // A page can also have a boundary around all of it, or load data before it starts.
     documentVariant: random(6),
@@ -251,6 +336,9 @@ function createServerAppState(tree) {
     // Which components threw something on purpose.
     thrown: new Set(),
     renders: 0,
+    // See submittedForm.
+    formState: null,
+    startsSubmitted: false,
   };
   const failing = new Set();
   forEachNode(tree.children, node => {
@@ -331,7 +419,12 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
   // The server only knows Suspense. The client also needs something for the errors.
   function Boundary({node}) {
     const content = renderContent(node);
-    const fallback = renderAll(node.fallback);
+    // Without an array or a component around it, it can be the only thing that's missing.
+    const isAlone =
+      node.fallback.length === 1 && node.fallback[0].kind === 'data';
+    const fallback = isAlone
+      ? createElement(Data, {node: node.fallback[0]})
+      : renderAll(node.fallback);
     if (isMap) {
       const error = createElement('x-error');
       return createElement(
@@ -517,12 +610,19 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
     encType: 'multipart/form-data',
     data: new Map([['more', prefix]]),
   });
-  serverAction.$$IS_SIGNATURE_EQUAL = () => false;
+  // Only for the form that `formState` is for. React checks which one that is.
+  serverAction.$$IS_SIGNATURE_EQUAL = () => true;
 
   function Form({node}) {
     const [state, formAction, isPending] = React.useActionState(
       node.variant < 6 ? serverAction : () => {},
-      'initial'
+      // This is for what the page has to be. Otherwise only React knows the state.
+      app.startsSubmitted &&
+        app.formState !== null &&
+        app.formState[1] === `p/${node.id}`
+        ? app.formState[0]
+        : 'initial',
+      node.variant % 4 === 1 ? `/${node.id}` : undefined
     );
     const action = [formAction, serverAction, () => {}, '/url', undefined][
       node.variant % 5
@@ -537,6 +637,16 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
         {formAction: node.variant < 3 ? formAction : undefined},
         String(isPending)
       ),
+      node.variant > 7
+        ? [
+            createElement('button', {key: 'button', ...SUBMIT_PROPS}, 'send'),
+            createElement('input', {
+              key: 'input',
+              type: 'submit',
+              ...SUBMIT_PROPS,
+            }),
+          ]
+        : null,
       // A form can't have another one in it.
       createElement(NoForms, {value: true}, renderContent(node))
     );
@@ -707,6 +817,11 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
       }
       case 'style': {
         const name = `style-${variant % 4}`;
+        if (variant > 8) {
+          return createElement('style', {
+            dangerouslySetInnerHTML: {__html: `.b${variant} > i { top: 0 }`},
+          });
+        }
         return markResource(
           node,
           name,
@@ -735,8 +850,13 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
           id,
           createElement(
             'title',
-            {'data-resource': id},
-            `Title of ${id} </title>`
+            variant % 3 === 0
+              ? {
+                  'data-resource': id,
+                  dangerouslySetInnerHTML: {__html: `Title of ${id} &amp;`},
+                }
+              : {'data-resource': id},
+            variant % 3 === 0 ? undefined : `Title of ${id} </title>`
           )
         );
       case 'meta':
@@ -873,6 +993,10 @@ function createServerApp({React, ReactDOM, renderToString}, app, target) {
         return createElement(Fragment, null, renderContent(node));
       case 'array':
         return [renderContent(node), [['nested', 1], []], 'text'];
+      case 'nestedArrays': {
+        const [first, second, third, last] = renderAll(node.children);
+        return [[first, ['a', second, [third]], 'b'], last, 'c'];
+      }
       case 'iterable':
         return new Set(renderContent(node));
       case 'promise':

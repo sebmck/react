@@ -140,6 +140,9 @@ function createPlan(random, tree) {
   }
   const canResume = mode === 'resume';
   const steps = Array.from({length: 4 + requests.length * 3}, () => random(10));
+  // Only these render for someone who submitted a form.
+  const canHaveFormState =
+    tree.submittedForm !== null && /^(pipe|web)/.test(mode);
   return {
     mode,
     requests,
@@ -149,7 +152,7 @@ function createPlan(random, tree) {
     // After how many steps it's aborted.
     abortStep: canResume || random(3) === 0 ? random(steps.length + 1) : -1,
     // A render that continues can be aborted too.
-    secondAbortStep: random(4) === 0 ? random(12) : -1,
+    secondAbortStep: random(2) === 0 ? random(12) : -1,
     resumesInPrerender: random(3) === 0,
     usesNodeStream: random(2) === 0 && HAS_NODE_STREAMS,
     // Some data never arrives, but then it has to be aborted.
@@ -167,6 +170,9 @@ function createPlan(random, tree) {
       bootstrapModules: random(6) === 0 ? ['boot.mjs'] : undefined,
       maxHeadersLength: [undefined, 100][random(2)],
       hasHeaders: random(4) === 0,
+      formState: canHaveFormState
+        ? ['submitted', `p/${tree.submittedForm}`, 'action', 0]
+        : undefined,
     },
   };
 }
@@ -197,6 +203,7 @@ class ServerSession {
     this.counts = {errors: 0, resumes: 0};
     this.headers = '';
     this.app = createServerAppState(tree);
+    this.app.formState = plan.options.formState ?? null;
     this.App = createServerApp(
       {
         React: version.React,
@@ -804,6 +811,7 @@ async function runServer(version, trees, plans, random) {
       marks,
       log: session.log,
       headers: session.headers,
+      formState: session.app.formState,
       problems: session.problems,
       consoleErrors: i === 0 ? consoleErrors : [],
       didFail: session.didFail,
