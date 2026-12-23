@@ -4530,4 +4530,62 @@ describe('ReactDOMServerPartialHydration', () => {
     ]);
     expect(container.textContent).toBe('cdark');
   });
+
+  it.each([false, true])(
+    'hydrates a boundary whose HTML was hidden because the one around it suspended (with an event: %s)',
+    async hasEvent => {
+      const ReactDOM = require('react-dom');
+      let setData;
+      function Data() {
+        const [data, _setData] = React.useState(null);
+        setData = _setData;
+        React.useLayoutEffect(() => Scheduler.log('Mounted'), []);
+        return data === null ? null : React.use(data);
+      }
+      function App() {
+        return (
+          <Suspense fallback="Loading">
+            <Data />
+            <Suspense fallback="Loading inner">
+              text
+              <p>A</p>
+              <p style={{color: 'red', display: 'flex'}}>B</p>
+            </Suspense>
+          </Suspense>
+        );
+      }
+      const container = document.createElement('div');
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      const text = Array.from(container.childNodes).find(
+        node => node.nodeType === Node.TEXT_NODE,
+      );
+      const paragraphs = Array.from(container.querySelectorAll('p'));
+      ReactDOMClient.hydrateRoot(container, <App />, {
+        onRecoverableError(error) {
+          Scheduler.log('Error: ' + normalizeError(error.message));
+        },
+      });
+      // The inner one is still HTML.
+      await waitFor(['Mounted']);
+      let resolve;
+      ReactDOM.flushSync(() => setData(new Promise(r => (resolve = r))));
+      expect(container.textContent).toContain('Loading');
+      expect(paragraphs[0].style.display).toBe('none');
+      await waitForAll([]);
+
+      await act(() => {
+        resolve('Data');
+        if (hasEvent) {
+          // This hydrates it before it's shown again.
+          paragraphs[0].click();
+        }
+      });
+      // It hydrated without an error.
+      assertLog(['Mounted']);
+      expect(container.textContent).toBe('DatatextAB');
+      expect(container.contains(text)).toBe(true);
+      expect(Array.from(container.querySelectorAll('p'))).toEqual(paragraphs);
+      expect(paragraphs.map(p => p.style.display)).toEqual(['', 'flex']);
+    },
+  );
 });
