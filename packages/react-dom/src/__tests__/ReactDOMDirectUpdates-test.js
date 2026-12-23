@@ -259,6 +259,95 @@ describe('ReactDOMDirectUpdates', () => {
     expect(reads).toBeLessThan(10);
   });
 
+  // Each row can only look at a few others. Otherwise, twice as many take four times as long.
+  it.each([
+    ['in an element', false, rows => <ul>{rows}</ul>],
+    ['in a component', false, rows => rows],
+    ['in a nested array', false, rows => <ul>{[<li key="top" />, rows]}</ul>],
+    ['in a transition', true, rows => <ul>{rows}</ul>],
+  ])(
+    'does not start over for each row that it adds, removes or moves (%s)',
+    async (_, isTransition, renderAround) => {
+      const Row = ({id}) => <li id={id}>{id}</li>;
+      const createRows = ids => ids.map(id => <Row key={id} id={id} />);
+      const App = ({ids}) => (
+        <div>
+          <Rows ids={ids} />
+        </div>
+      );
+      const Rows = ({ids}) => renderAround(createRows(ids));
+      // How often an update looks at the rows that are there before it.
+      const countLooks = async (before, after, selector) => {
+        const element = document.createElement('div');
+        const otherRoot = ReactDOMClient.createRoot(element);
+        const update = ids => otherRoot.render(<App ids={ids} />);
+        await act(() => update(before));
+        let looks = 0;
+        element.querySelectorAll(selector).forEach(node => {
+          const key = Object.keys(node).find(name =>
+            name.startsWith('__reactFiber$'),
+          );
+          const row = node[key].return;
+          let {index} = row;
+          Object.defineProperty(row, 'index', {
+            get() {
+              looks++;
+              return index;
+            },
+            set(nextIndex) {
+              index = nextIndex;
+            },
+          });
+        });
+        await act(() =>
+          isTransition
+            ? React.startTransition(() => update(after))
+            : update(after),
+        );
+        expect(
+          Array.from(element.querySelectorAll('li'), li => li.textContent).join(
+            ' ',
+          ),
+        ).toContain(after.join(' '));
+        return looks;
+      };
+      const range = (name, count) =>
+        Array.from({length: count}, (__, i) => name + i);
+      const additions = [
+        count => [['first'], ['first', ...range('a', count)]],
+        count => [
+          ['first', 'last'],
+          ['first', ...range('a', count), 'last'],
+        ],
+      ];
+      for (let i = 0; i < additions.length; i++) {
+        // The search for the place continues at the one before, not at the first one.
+        expect(await countLooks(...additions[i](1000), '#first')).toBe(
+          await countLooks(...additions[i](100), '#first'),
+        );
+      }
+      const others = [
+        rows => [],
+        rows => range('b', rows.length),
+        rows => rows.slice().reverse(),
+        rows => rows.filter((__, i) => i % 2 === 0),
+        rows => [...rows.slice(1), rows[0]],
+        rows => rows.flatMap((row, i) => (i % 3 === 0 ? [row + 'x', row] : [])),
+      ];
+      for (let i = 0; i < others.length; i++) {
+        const looksOf = async count => {
+          const rows = range('a', count);
+          return countLooks(
+            ['first', ...rows],
+            ['first', ...others[i](rows)],
+            'li',
+          );
+        };
+        expect(await looksOf(1000)).toBeLessThan((await looksOf(100)) * 11);
+      }
+    },
+  );
+
   it('warns about the keys of elements that an update adds', async () => {
     const {assertConsoleErrorDev} = require('internal-test-utils');
     const App = ({children}) => (
