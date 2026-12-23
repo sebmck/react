@@ -466,6 +466,7 @@ import {
   Added,
   compareOnlyComponent,
   discardDirectUpdates,
+  forgetFlagsOfChildren,
   getFirstUpdate,
   releaseComparedFibers,
   takeOnlyUpdates,
@@ -4017,7 +4018,7 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
       // the Incomplete flag because unwinding to the nearest boundary will
       // happen synchronously.
       returnFiber.flags |= Incomplete;
-      returnFiber.subtreeFlags = NoFlags;
+      forgetFlagsOfChildren(returnFiber);
       if (
         returnFiber.tag !== SuspenseListComponent ||
         (returnFiber.flags & ShouldCapture) === NoFlags

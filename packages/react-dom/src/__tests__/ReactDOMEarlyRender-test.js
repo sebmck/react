@@ -186,6 +186,148 @@ describe('ReactDOMEarlyRender', () => {
     },
   );
 
+  // In a transition that waits for data next to it.
+  describe('a component that changed before something suspended', () => {
+    let Theme;
+    let resolve;
+    let setValue;
+    // For a ref, an effect or a subscription.
+    const log = name => () => {
+      Scheduler.log(name);
+      return () => Scheduler.log(name + ' cleanup');
+    };
+
+    async function changeAndSuspend(renderChild, WaitsIn = React.Fragment) {
+      const promise = new Promise(r => (resolve = r));
+      const Data = ({value}) => <i>{value === 1 ? React.use(promise) : ''}</i>;
+      const Page = () => {
+        const [value, _setValue] = React.useState(0);
+        setValue = _setValue;
+        return (
+          <main>
+            <div>{renderChild(value)}</div>
+            <WaitsIn>
+              <Data value={value} />
+            </WaitsIn>
+          </main>
+        );
+      };
+      const page = <Page />;
+      await mount(
+        ({theme, isHidden, isRemoved}) => (
+          <Theme value={theme}>
+            <React.Activity mode={isHidden ? 'hidden' : 'visible'}>
+              {isRemoved ? null : page}
+            </React.Activity>
+          </Theme>
+        ),
+        {theme: 'light'},
+      );
+      await act(() => React.startTransition(() => setValue(1)));
+      expect(container.querySelector('i').textContent).toBe('');
+      await act(() => resolve('!'));
+      expect(container.querySelector('i').textContent).toBe('!');
+    }
+
+    beforeEach(() => {
+      Theme = React.createContext('light');
+    });
+
+    it.each([
+      'starts to read a context',
+      'is added',
+      'is added next to a boundary',
+      'is an added class',
+    ])('gets a context that changes later if it %s', async name => {
+      class ThemedClass extends React.Component {
+        static contextType = Theme;
+        render() {
+          return this.context;
+        }
+      }
+      const Themed = ({value}) => (value === 1 ? React.use(Theme) : 'none');
+      const ShownBoundary = ({children}) => (
+        <React.Suspense fallback="loading">{children}</React.Suspense>
+      );
+      await changeAndSuspend(
+        value =>
+          name === 'starts to read a context' ? (
+            <Themed value={value} />
+          ) : value === 0 ? null : name === 'is an added class' ? (
+            <ThemedClass />
+          ) : (
+            <Themed value={value} />
+          ),
+        name === 'is added next to a boundary' ? ShownBoundary : React.Fragment,
+      );
+      expect(container.textContent).toBe('light!');
+      await act(() => setApp({theme: 'dark'}));
+      expect(container.textContent).toBe('dark!');
+    });
+
+    it('cleans up its layout effects and refs when it is hidden', async () => {
+      const refs = {panel: log('ref'), button: log('ref of a button')};
+      const Panel = () => {
+        React.useLayoutEffect(log('layout effect'), []);
+        React.useEffect(log('effect'), []);
+        return <p ref={refs.panel} />;
+      };
+      await changeAndSuspend(value => (
+        <>
+          {value === 1 ? <Panel /> : null}
+          <button ref={value === 1 ? refs.button : null} />
+        </>
+      ));
+      assertLog(['ref', 'layout effect', 'ref of a button', 'effect']);
+      await act(() => setApp({theme: 'light', isHidden: true}));
+      assertLog([
+        'layout effect cleanup',
+        'ref cleanup',
+        'ref of a button cleanup',
+        'effect cleanup',
+      ]);
+    });
+
+    it.each(['is hidden', 'is removed', 'unmounts'])(
+      'cleans up its effects when it %s',
+      async name => {
+        const subscribe = log('subscription');
+        const Panel = () => {
+          React.useEffect(log('effect'), []);
+          return React.useSyncExternalStore(subscribe, () => 'panel');
+        };
+        await changeAndSuspend(value => (value === 1 ? <Panel /> : null));
+        assertLog(['effect', 'subscription']);
+        await act(() => {
+          if (name === 'is hidden') {
+            setApp({theme: 'light', isHidden: true});
+          } else if (name === 'is removed') {
+            setApp({theme: 'light', isRemoved: true});
+          } else {
+            root.unmount();
+          }
+        });
+        assertLog(['effect cleanup', 'subscription cleanup']);
+      },
+    );
+
+    it('calls getSnapshotBeforeUpdate', async () => {
+      class List extends React.Component {
+        getSnapshotBeforeUpdate() {
+          return 'scroll position';
+        }
+        componentDidUpdate(prevProps, prevState, snapshot) {
+          Scheduler.log(snapshot);
+        }
+        render() {
+          return this.props.value;
+        }
+      }
+      await changeAndSuspend(value => <List value={value} />);
+      assertLog(['scroll position']);
+    });
+  });
+
   it('renders a memo component once if something in it needs a fiber', async () => {
     // Every other update is ignored.
     const compare = (prev, next) => next.value % 2 === 1;
