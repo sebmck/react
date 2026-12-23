@@ -592,6 +592,7 @@ Didn't work out:
 | The same again, but only for components without state, effects or context | 4,000 rows took 5% less time in Chrome and 9% less in Firefox. But in Chrome, 40 components in each other took 7 to 16% longer, and the first click and opening a page about 10%. It cost 0.57 KB |
 | Have a compiler say which components don't need to run when a page hydrates | In a large app, that's true for 1 to 5% of its 2,138 components. Most use a hook, a handler or something that isn't known |
 | Order functions in the bundle so that similar ones are next to each other | 1.4% smaller with gzip, but only 0.3% with Brotli, and React today gains the same |
+| Render again what finished next to something that waits, like React today does | It would save 0.8 KB with gzip and 1,469 tokens. But a page with 240 components and data in 6 parts rendered 1,200 instead of 240 after a click, which took 458 instead of 360 ms of script, and a component that creates its `lazy()` in `useMemo` stayed on its fallback for good ([#32313](https://github.com/react/react/issues/32313)) |
 | Skip the bookkeeping of server rendering if nothing suspends | No difference that could be measured |
 | Shorter markers in server HTML, such as `<!$>` | Saves 0.4% once it's compressed, and changes what tests expect |
 | Many components in a row, each inside the last one, without any fibers | Not faster (3.5 instead of 3.3 ms), although each level needs a fiber that's copied back after the commit |
