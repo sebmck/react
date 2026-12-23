@@ -3320,4 +3320,26 @@ describe('ReactDOMViewTransition', () => {
         '    in App (at **)',
     ]);
   });
+
+  it('shows a transition in a page without a window', async () => {
+    // That's what's left of an iframe that was removed.
+    const page = document.implementation.createHTMLDocument('');
+    page.startViewTransition = jest.fn(() => {
+      throw new Error('There is nothing to animate.');
+    });
+    const pageContainer = page.body.appendChild(page.createElement('div'));
+    function App({value}) {
+      return (
+        <ViewTransition>
+          <p>{value}</p>
+        </ViewTransition>
+      );
+    }
+    const root = ReactDOMClient.createRoot(pageContainer);
+    await act(() => root.render(<App value="a" />));
+    await act(() => startTransition(() => root.render(<App value="b" />)));
+    expect(pageContainer.textContent).toBe('b');
+    expect(page.startViewTransition).not.toHaveBeenCalled();
+    await act(() => root.unmount());
+  });
 });
