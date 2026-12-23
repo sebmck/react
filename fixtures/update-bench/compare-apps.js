@@ -2726,6 +2726,8 @@ async function main() {
   };
 
   for (let seed = options.firstSeed; seed <= options.lastSeed; seed++) {
+    // For coverage.js.
+    globalThis.currentRandomApp = `app ${seed} with ${options.features}`;
     const runA = await runApp(versionA, seed, options);
     const runB = await runApp(versionB, seed, options);
     totals.apps++;

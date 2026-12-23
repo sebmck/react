@@ -53,6 +53,8 @@
     "scorecard": "node scorecard.js",
     "test-scorecard": "node test-scorecard.js",
     "long-session": "node long-session.js",
-    "check-numbers": "node check-numbers.js"
+    "check-numbers": "node check-numbers.js",
+    "coverage": "node coverage.js",
+    "test-coverage": "node test-coverage.js"
   }
 }

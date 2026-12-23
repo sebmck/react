@@ -118,22 +118,24 @@ function hasJava() {
   return spawnSync('java', ['-version']).status === 0;
 }
 
-// Calls `callback` with a temporary copy of the repository, that has everything to
-// build or test it.
+// Puts a copy of the repository into an empty folder, with everything to build or test it.
+function createCopy(folder, commit) {
+  copySource(folder, commit);
+  for (const patch of (process.env.PATCHES || '').split(',').filter(Boolean)) {
+    execFileSync('git', ['apply', path.resolve(patch)], {cwd: folder});
+  }
+  linkPackages(
+    path.join(REPOSITORY, 'node_modules'),
+    path.join(folder, 'node_modules')
+  );
+  addMissingPackages(folder);
+}
+
+// Calls `callback` with a copy that's gone after it.
 function withCopy(commit, callback) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'react-copy-'));
   try {
-    copySource(folder, commit);
-    for (const patch of (process.env.PATCHES || '')
-      .split(',')
-      .filter(Boolean)) {
-      execFileSync('git', ['apply', path.resolve(patch)], {cwd: folder});
-    }
-    linkPackages(
-      path.join(REPOSITORY, 'node_modules'),
-      path.join(folder, 'node_modules')
-    );
-    addMissingPackages(folder);
+    createCopy(folder, commit);
     return callback(folder);
   } finally {
     fs.rmSync(folder, {recursive: true, force: true});
@@ -225,6 +227,7 @@ module.exports = {
   FAST_BUILD_MARKER,
   REPOSITORY,
   linkPackages,
+  createCopy,
   withCopy,
   buildInCopy,
 };

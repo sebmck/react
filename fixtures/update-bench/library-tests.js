@@ -26,6 +26,7 @@
 //                      today has none, so this compares with its other production files.
 //   LOGS=/tmp/logs     Where the logs go, so that two of these don't share them. Without
 //                      this, they're in the folder of the libraries.
+//   SHARED=<folder>    The tests can also write to this one. coverage.js needs that.
 //   CORES=32           How many cores it can use. Without this, all of them.
 //
 // If a test fails, its file runs two more times, and it only counts if it fails each
@@ -97,6 +98,7 @@ function runInSandbox(library, run, command, {suiteCores = 4, ...env}) {
         HOME: os.homedir(),
         FOLDER: folder,
         LIBRARY: library,
+        SHARED: process.env.SHARED,
         RUN: path.basename(runFolder),
         COMMAND: command,
         CORES: String(suiteCores),

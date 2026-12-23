@@ -1495,6 +1495,8 @@ async function main() {
   };
 
   for (let seed = firstSeed; seed <= lastSeed; seed++) {
+    // For coverage.js.
+    globalThis.currentRandomApp = `page ${seed} with ${features}`;
     const random = createRandom(seed);
     const tree = createRandomTree(random, features);
     const page = await renderPage(server, tree, random);

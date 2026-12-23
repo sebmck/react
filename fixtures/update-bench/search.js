@@ -107,6 +107,8 @@ async function runPart({name, folders, seeds, isForToday, isShrinking}) {
   }
   const run = (version, seed) => {
     process.send({seed, version: version.name});
+    // For coverage.js.
+    globalThis.currentRandomApp = `${name} ${seed}`;
     return runApp(search, version, createRandom(seed), {
       ...options,
       isDocument: seed % 4 === 0,
