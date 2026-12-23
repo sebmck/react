@@ -12,6 +12,7 @@ import type {ReactContext} from 'shared/ReactTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
+import type {EarlyRender} from './ReactFiberEarlyRender';
 
 import hasOwn from 'shared/hasOwn';
 import isArray from 'shared/isArray';
@@ -1058,8 +1059,8 @@ function updateComponent(
   // That was only asked before it rendered. So it isn't given up again right after that for
   // the few elements that most components return.
   nodesUntilCheck = NODES_PER_CHECK;
-  const render = getEarlyRender(work);
-  const children = render !== null ? render.children : work.deletions;
+  const render: EarlyRender = getEarlyRender(work) as any;
+  const {children} = render;
   const status = needsFiberAfterRender(
     work,
     render,
@@ -1079,10 +1080,8 @@ function updateComponent(
     work.dependencies = fiber.dependencies;
   }
   disconnectEarlyWork(fiber, work);
-  if (render !== null) {
-    // It isn't one of those that need a fiber after all.
-    render.isKept = false;
-  }
+  // It isn't one of those that need a fiber after all.
+  render.isKept = false;
   return pushUpdate(status, fiber, work.pendingProps, work, nextRef);
 }
 
@@ -2011,8 +2010,8 @@ export function getAddedStaticFlags(
 
 // While a component is in the list, updates inside of it only reach its permanent fiber.
 function connectWork(fiber: Fiber, work: Fiber): void {
-  connectEarlyWork(fiber, work);
   work.childLanes = fiber.childLanes;
+  connectEarlyWork(fiber, work);
 }
 
 // The components in the list are compared again, but they don't have to render again.

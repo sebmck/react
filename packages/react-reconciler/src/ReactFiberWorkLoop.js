@@ -482,7 +482,6 @@ import {
 import {
   getEarlyRender,
   getEarlyRenderedWork,
-  getLanesOfRender,
   isEarlyRenderedType,
   takeEarlyRender,
 } from './ReactFiberEarlyRender';
@@ -2502,13 +2501,9 @@ function performUpdateOfComponent(
       update = update.next
     ) {
       const {fiber: updated, work} = update;
-      if (
-        work !== null &&
-        includesSomeLane(
-          getLanesOfRender(work, getEarlyRender(work)),
-          deferredLane,
-        )
-      ) {
+      // A class has none anymore, but it can't defer a value.
+      const render = work !== null ? getEarlyRender(work) : null;
+      if (render !== null && includesSomeLane(render.lanes, deferredLane)) {
         markDeferredLaneFromFiberToRoot(updated, deferredLane);
       }
     }

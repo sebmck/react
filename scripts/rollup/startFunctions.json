@@ -15,8 +15,14 @@
       "isOptimisticKey",
       "pushAdded"
     ],
+    "addChildLanesToNode": [
+      "getLanesForFiber"
+    ],
     "addLaneToQueue": [
       "laneToIndex"
+    ],
+    "addLanesToNode": [
+      "getLanesForFiber"
     ],
     "appendChild": [
       "rememberFocus"
@@ -34,10 +40,6 @@
     "batchedUpdates": [
       "finishEventHandler",
       "runEventHandlers"
-    ],
-    "callComponent": [
-      "checkDidRenderIdHook",
-      "prepareToRenderEarly"
     ],
     "canAddElement": [
       "shouldPauseComparing"
@@ -121,8 +123,7 @@
     ],
     "commitEarlyRender": [
       "finishLanes",
-      "getEarlyRender",
-      "getRenderedLanes"
+      "getEarlyRender"
     ],
     "commitFragmentInstanceDeletionEffects": [
       "forEachParentFragmentInstance"
@@ -271,6 +272,7 @@
     ],
     "createFiberFromTypeAndProps": [
       "createFiber",
+      "getLanesForFiber",
       "isHostHoistableType",
       "isHostSingletonType"
     ],
@@ -661,7 +663,8 @@
       "shouldSetTextContent"
     ],
     "needsFiberAfterRender": [
-      "getRenderedLanes",
+      "includesDeferredWork",
+      "mergeLanes",
       "needsFiberForEffects",
       "removeLanes"
     ],
@@ -802,11 +805,10 @@
       "rememberFocus"
     ],
     "renderEarly": [
-      "callComponent",
       "createUnconnectedWork",
       "getEarlyRenderedWork",
       "hasChildToReuse",
-      "keepInFiber",
+      "renderWork",
       "shouldPauseRender"
     ],
     "renderFunctionComponent": [
@@ -816,6 +818,12 @@
     "renderWithHooks": [
       "Component",
       "finishRenderingHooks"
+    ],
+    "renderWork": [
+      "checkDidRenderIdHook",
+      "getLanesForFiber",
+      "prepareToRenderEarly",
+      "setEarlyRender"
     ],
     "requestTransitionLane": [
       "ensureScheduleIsScheduled",
@@ -958,6 +966,7 @@
       "getEarlyRender",
       "hasOwnWork",
       "needsFiberAfterRender",
+      "peekDeferredLane",
       "pushUpdate",
       "renderEarly",
       "setInstanceWithChangedProps",
@@ -1045,7 +1054,6 @@
     "markRootUpdated",
     "markRootUpdated$1",
     "needsFiberForEffects",
-    "needsHostUpdate",
     "prepareForCommit",
     "pushAsyncDispatcher",
     "pushDispatcher",
@@ -1055,6 +1063,7 @@
     "resetHydrationState",
     "resolveUpdatePriority",
     "restoreFocus",
+    "setEarlyRender",
     "shouldPauseComparing",
     "shouldPauseRender",
     "startCheckingTexts",
