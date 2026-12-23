@@ -11,8 +11,6 @@ import type {PlainNodes} from './ReactFiberPlainElements';
 import type {
   Instance,
   TextInstance,
-  ActivityInstance,
-  SuspenseInstance,
   Container,
   ChildSet,
   FragmentInstanceType,
@@ -30,6 +28,7 @@ import {
   HostText,
   HostPortal,
   DehydratedFragment,
+  ActivityComponent,
   SuspenseComponent,
 } from './ReactWorkTags';
 import {
@@ -860,6 +859,7 @@ export function commitUninsertedPlacement(finishedWork: Fiber): void {
   }
 }
 
+/** @noinline */
 export function commitHostPlacement(
   finishedWork: Fiber,
   // Whether it moved without a fiber.
@@ -974,38 +974,20 @@ export function commitHostHydratedContainer(
   }
 }
 
-export function commitHostHydratedActivity(
-  activityInstance: ActivityInstance,
-  finishedWork: Fiber,
-) {
+export function commitHostHydratedBoundary(instance: any, finishedWork: Fiber) {
+  const commitHydratedInstanceOfBoundary =
+    finishedWork.tag === ActivityComponent
+      ? commitHydratedActivityInstance
+      : commitHydratedSuspenseInstance;
   try {
     if (__DEV__) {
       runWithFiberInDEV(
         finishedWork,
-        commitHydratedActivityInstance,
-        activityInstance,
+        commitHydratedInstanceOfBoundary,
+        instance,
       );
     } else {
-      commitHydratedActivityInstance(activityInstance);
-    }
-  } catch (error) {
-    captureCommitPhaseError(finishedWork, finishedWork.return, error);
-  }
-}
-
-export function commitHostHydratedSuspense(
-  suspenseInstance: SuspenseInstance,
-  finishedWork: Fiber,
-) {
-  try {
-    if (__DEV__) {
-      runWithFiberInDEV(
-        finishedWork,
-        commitHydratedSuspenseInstance,
-        suspenseInstance,
-      );
-    } else {
-      commitHydratedSuspenseInstance(suspenseInstance);
+      commitHydratedInstanceOfBoundary(instance);
     }
   } catch (error) {
     captureCommitPhaseError(finishedWork, finishedWork.return, error);

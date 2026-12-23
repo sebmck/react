@@ -36,7 +36,7 @@ import {
 
 import {enableScrollEndPolyfill} from 'shared/ReactFeatureFlags';
 
-const isScrollEndEventSupported =
+export const isScrollEndEventSupported: boolean =
   enableScrollEndPolyfill && canUseDOM && isEventSupported('scrollend');
 
 let isTouchStarted = false;
@@ -108,6 +108,7 @@ function debounceScrollEnd(
  * This plugin creates an `onScrollEnd` event polyfill when the native one
  * is not available.
  */
+/** @noinline */
 function extractEvents(
   dispatchQueue: DispatchQueue,
   domEventName: DOMEventName,

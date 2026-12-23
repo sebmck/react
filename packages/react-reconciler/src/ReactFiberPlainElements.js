@@ -704,6 +704,7 @@ function getKnownStandIns(nodes: PlainNodes): StandInList | void {
   );
 }
 
+/** @noinline */
 function getAllStandIns(fiber: Fiber, nodes: PlainNodes): Array<Fiber> {
   const {children} = fiber.memoizedProps;
   const list = getKnownStandIns(nodes) || createStandInList([]);
@@ -719,6 +720,7 @@ function getAllStandIns(fiber: Fiber, nodes: PlainNodes): Array<Fiber> {
   return list.fibers;
 }
 
+/** @noinline */
 function getStandInForEvent(
   owner: Fiber,
   nodes: PlainNodes,

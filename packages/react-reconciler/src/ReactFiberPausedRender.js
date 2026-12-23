@@ -1525,9 +1525,18 @@ export function reuseMountedChildren(
     return firstChild;
   }
   const mounts = mountsToReuse.get(parent);
-  if (mounts === undefined) {
-    return firstChild;
-  }
+  return mounts === undefined
+    ? firstChild
+    : replaceCreatedChildren(root, resumed, mounts, firstChild);
+}
+
+/** @noinline */
+function replaceCreatedChildren(
+  root: FiberRoot,
+  resumed: PausedRender | null,
+  mounts: Map<string | number, Fiber>,
+  firstChild: Fiber | null,
+): Fiber | null {
   let first = firstChild;
   let previous: Fiber | null = null;
   let created = firstChild;

@@ -130,7 +130,8 @@ function getMountedElement(inst: null | Fiber): null | Fiber {
  * `mouseover` and `mouseout` event that occurs. Only use `mouseout` so that
  * we do not extract duplicate events. However, moving the mouse into the
  * browser from outside will not fire a `mouseout` event. In this case, we use
- * the `mouseover` top-level event.
+ * the `mouseover` top-level event. Nothing else gets here.
+ * @noinline
  */
 function extractEvents(
   dispatchQueue: DispatchQueue,
@@ -143,12 +144,7 @@ function extractEvents(
 ) {
   const isOverEvent =
     domEventName === 'mouseover' || domEventName === 'pointerover';
-  const isOutEvent =
-    domEventName === 'mouseout' || domEventName === 'pointerout';
-  if (!isOutEvent && !isOverEvent) {
-    // Must not be a mouse or pointer in or out - ignoring.
-    return;
-  }
+  const isOutEvent = !isOverEvent;
   const isPointerEvent = domEventName[0] === 'p';
   const eventTypePrefix = isPointerEvent ? 'pointer' : 'mouse';
   const related = (nativeEvent as any).relatedTarget;

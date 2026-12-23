@@ -17,11 +17,9 @@ import {
   registerSuspenseInstanceRetry,
 } from './ReactFiberConfig';
 import {
-  mountHydratingActivityComponent,
-  mountHydratingSuspenseComponent,
-  updateDehydratedActivityComponent,
+  mountHydratingBoundary,
   updateDehydratedHostRoot,
-  updateDehydratedSuspenseComponent,
+  updateDehydratedBoundary,
 } from './ReactFiberBeginWork';
 import {
   commitHostHydratedContainer,
@@ -29,14 +27,8 @@ import {
   commitShowHideSuspenseBoundary,
   isHostContainer,
 } from './ReactFiberCommitHostEffects';
-import {
-  commitActivityHydrationCallbacks,
-  commitSuspenseHydrationCallbacks,
-} from './ReactFiberCommitWork';
-import {
-  completeDehydratedActivityBoundary,
-  completeDehydratedSuspenseBoundary,
-} from './ReactFiberCompleteWork';
+import {commitHydrationCallbacks} from './ReactFiberCommitWork';
+import {completeDehydratedBoundary} from './ReactFiberCompleteWork';
 import {
   claimHydratableSingleton,
   hydratePlainChildren,
@@ -155,21 +147,18 @@ function queueErrorsBeforePause(): void {
 
 export type HydrationImplementation = {
   claimHydratableSingleton: typeof claimHydratableSingleton,
-  commitActivityHydrationCallbacks: typeof commitActivityHydrationCallbacks,
   commitDehydratedFragmentDeletion: typeof commitDehydratedFragmentDeletion,
   commitHostHydratedContainer: typeof commitHostHydratedContainer,
   commitHostHydratedInstances: typeof commitHostHydratedInstances,
   commitShowHideSuspenseBoundary: typeof commitShowHideSuspenseBoundary,
-  commitSuspenseHydrationCallbacks: typeof commitSuspenseHydrationCallbacks,
-  completeDehydratedActivityBoundary: typeof completeDehydratedActivityBoundary,
-  completeDehydratedSuspenseBoundary: typeof completeDehydratedSuspenseBoundary,
+  commitHydrationCallbacks: typeof commitHydrationCallbacks,
+  completeDehydratedBoundary: typeof completeDehydratedBoundary,
   flushHydrationEvents: typeof flushHydrationEvents,
   getTreeId: typeof getTreeId,
   hydratePlainChildren: typeof hydratePlainChildren,
+  mountHydratingBoundary: typeof mountHydratingBoundary,
   isStarved: typeof isStarved,
   markInterrupted: typeof markInterrupted,
-  mountHydratingActivityComponent: typeof mountHydratingActivityComponent,
-  mountHydratingSuspenseComponent: typeof mountHydratingSuspenseComponent,
   popHydrationParent: typeof popHydrationParent,
   popHydrationParentOnInterruptedWork: typeof popHydrationParentOnInterruptedWork,
   prepareToHydrateHostInstance: typeof prepareToHydrateHostInstance,
@@ -183,9 +172,8 @@ export type HydrationImplementation = {
   tryToClaimNextHydratableFormMarkerInstance: typeof tryToClaimNextHydratableFormMarkerInstance,
   tryToClaimNextHydratableInstance: typeof tryToClaimNextHydratableInstance,
   tryToClaimNextHydratableTextInstance: typeof tryToClaimNextHydratableTextInstance,
-  updateDehydratedActivityComponent: typeof updateDehydratedActivityComponent,
   updateDehydratedHostRoot: typeof updateDehydratedHostRoot,
-  updateDehydratedSuspenseComponent: typeof updateDehydratedSuspenseComponent,
+  updateDehydratedBoundary: typeof updateDehydratedBoundary,
   upgradeHydrationErrorsToRecoverable: typeof upgradeHydrationErrorsToRecoverable,
 };
 
@@ -194,21 +182,18 @@ export type HydrationImplementation = {
 function createHydrationImplementation(): HydrationImplementation {
   return {
     claimHydratableSingleton,
-    commitActivityHydrationCallbacks,
+    commitHydrationCallbacks,
     commitDehydratedFragmentDeletion,
     commitHostHydratedContainer,
     commitHostHydratedInstances,
     commitShowHideSuspenseBoundary,
-    commitSuspenseHydrationCallbacks,
-    completeDehydratedActivityBoundary,
-    completeDehydratedSuspenseBoundary,
+    completeDehydratedBoundary,
     flushHydrationEvents,
     getTreeId,
     hydratePlainChildren,
+    mountHydratingBoundary,
     isStarved,
     markInterrupted,
-    mountHydratingActivityComponent,
-    mountHydratingSuspenseComponent,
     popHydrationParent,
     popHydrationParentOnInterruptedWork,
     prepareToHydrateHostInstance,
@@ -222,9 +207,8 @@ function createHydrationImplementation(): HydrationImplementation {
     tryToClaimNextHydratableFormMarkerInstance,
     tryToClaimNextHydratableInstance,
     tryToClaimNextHydratableTextInstance,
-    updateDehydratedActivityComponent,
     updateDehydratedHostRoot,
-    updateDehydratedSuspenseComponent,
+    updateDehydratedBoundary,
     upgradeHydrationErrorsToRecoverable,
   };
 }

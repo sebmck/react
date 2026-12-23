@@ -182,7 +182,7 @@ import {
   createHoistableInstance,
   HostTransitionContext,
 } from './ReactFiberConfig';
-import type {ActivityInstance, SuspenseInstance} from './ReactFiberConfig';
+import type {SuspenseInstance} from './ReactFiberConfig';
 import {shouldError, shouldSuspend} from './ReactFiberReconciler';
 import {compareMemo, markDehydratedBoundary} from './ReactFiberPausedRender';
 import {
@@ -239,11 +239,9 @@ import {stopProfilerTimerIfRunning} from './ReactProfilerTimer';
 import {
   getIsHydrating,
   enterHydrationState,
-  reenterHydrationStateFromDehydratedActivityInstance,
-  reenterHydrationStateFromDehydratedSuspenseInstance,
+  enterHydrationStateOfBoundary,
   resetHydrationState,
-  claimNextHydratableActivityInstance,
-  claimNextHydratableSuspenseInstance,
+  claimHydratableBoundary,
   warnIfHydrating,
   queueHydrationError,
   hydration,
@@ -1035,253 +1033,6 @@ function mountActivityChildren(
   return primaryChildFragment;
 }
 
-function retryActivityComponentWithoutHydrating(
-  current: Fiber,
-  workInProgress: Fiber,
-  renderLanes: Lanes,
-) {
-  // Falling back to client rendering. Because this has performance
-  // implications, it's considered a recoverable error, even though the user
-  // likely won't observe anything wrong with the UI.
-
-  // This will add the old fiber to the deletion list
-  reconcileChildFibers(workInProgress, current.child, null, renderLanes);
-
-  // We're now not suspended nor dehydrated.
-  const nextProps: ActivityProps = workInProgress.pendingProps;
-  const primaryChildFragment = mountActivityChildren(
-    workInProgress,
-    nextProps,
-    renderLanes,
-  );
-  // Needs a placement effect because the parent (the Activity boundary) already
-  // mounted but this is a new fiber.
-  primaryChildFragment.flags |= Placement;
-
-  // If we're not going to hydrate we can't leave it dehydrated if something
-  // suspends. In that case we want that to bubble to the nearest parent boundary
-  // so we need to pop our own handler that we just pushed.
-  popSuspenseHandler(workInProgress);
-
-  workInProgress.memoizedState = null;
-
-  return primaryChildFragment;
-}
-
-function mountDehydratedActivityComponent(
-  workInProgress: Fiber,
-  activityInstance: ActivityInstance,
-  renderLanes: Lanes,
-): null | Fiber {
-  // During the first pass, we'll bail out and not drill into the children.
-  // Instead, we'll leave the content in place and try to hydrate it later.
-  // We'll continue hydrating the rest at offscreen priority since we'll already
-  // be showing the right content coming from the server, it is no rush.
-  workInProgress.lanes = laneToLanes(OffscreenLane);
-  return null;
-}
-
-export function updateDehydratedActivityComponent(
-  current: Fiber,
-  workInProgress: Fiber,
-  didSuspend: boolean,
-  nextProps: ActivityProps,
-  activityInstance: ActivityInstance,
-  activityState: ActivityState,
-  renderLanes: Lanes,
-): null | Fiber {
-  markDehydratedBoundary(current, workInProgress);
-  // We'll handle suspending since if something suspends we can just leave
-  // it dehydrated. We push early and then pop if we enter non-dehydrated attempts.
-  pushDehydratedActivitySuspenseHandler(workInProgress);
-  if (!didSuspend) {
-    // This is the first render pass. Attempt to hydrate.
-
-    // We should never be hydrating at this point because it is the first pass,
-    // but after we've already committed once.
-    warnIfHydrating();
-
-    if (includesSomeLane(renderLanes, OffscreenLane as Lane)) {
-      // If we're rendering Offscreen and we're entering the activity then it's possible
-      // that the only reason we rendered was because this boundary left work. Provide
-      // it as a cause if another one doesn't already exist.
-      markRenderDerivedCause(workInProgress);
-    }
-
-    if (
-      // TODO: Factoring is a little weird, since we check this right below, too.
-      !didReceiveUpdate
-    ) {
-      // We need to check if any children have context before we decide to bail
-      // out, so propagate the changes now.
-      lazilyPropagateParentContextChanges(current, workInProgress, renderLanes);
-    }
-
-    // We use lanes to indicate that a child might depend on context, so if
-    // any context has changed, we need to treat is as if the input might have changed.
-    const hasContextChanged = includesSomeLane(renderLanes, current.childLanes);
-    if (didReceiveUpdate || hasContextChanged) {
-      // This boundary has changed since the first render. This means that we are now unable to
-      // hydrate it. We might still be able to hydrate it using a higher priority lane.
-      if (isCurrentTreeHidden()) {
-        // This boundary is inside a hidden subtree, where all work is
-        // deferred until the tree is revealed. Selective hydration works by
-        // rendering the boundary at a higher priority before the update
-        // applies, so it can't make progress here; delaying the commit to
-        // wait for it would deadlock. Replacing hidden content isn't
-        // visible, so give up and client render.
-        return retryActivityComponentWithoutHydrating(
-          current,
-          workInProgress,
-          renderLanes,
-        );
-      }
-      const root = getWorkInProgressRoot();
-      if (root !== null) {
-        const attemptHydrationAtLane = getBumpedLaneForHydration(
-          root,
-          renderLanes,
-        );
-        if (
-          attemptHydrationAtLane !== NoLane &&
-          attemptHydrationAtLane !== activityState.retryLane
-        ) {
-          // Intentionally mutating since this render will get interrupted. This
-          // is one of the very rare times where we mutate the current tree
-          // during the render phase.
-          activityState.retryLane = attemptHydrationAtLane;
-          enqueueConcurrentRenderForLane(current, attemptHydrationAtLane);
-          scheduleUpdateOnFiber(root, current, attemptHydrationAtLane);
-
-          // Throw a special object that signals to the work loop that it should
-          // interrupt the current render.
-          //
-          // Because we're inside a React-only execution stack, we don't
-          // strictly need to throw here — we could instead modify some internal
-          // work loop state. But using an exception means we don't need to
-          // check for this case on every iteration of the work loop. So doing
-          // it this way moves the check out of the fast path.
-          throw SelectiveHydrationException;
-        } else {
-          // We have already tried to ping at a higher priority than we're rendering with
-          // so if we got here, we must have failed to hydrate at those levels. We must
-          // now give up. Instead, we're going to delete the whole subtree and instead inject
-          // a new real Activity boundary to take its place. This might suspend for a while
-          // and if it does we might still have an opportunity to hydrate before this pass
-          // commits.
-        }
-      }
-
-      // If we did not selectively hydrate, we'll continue rendering without
-      // hydrating. Mark this tree as suspended to prevent it from committing
-      // outside a transition.
-      //
-      // This path should only happen if the hydration lane already suspended.
-      renderDidSuspendDelayIfPossible();
-      return retryActivityComponentWithoutHydrating(
-        current,
-        workInProgress,
-        renderLanes,
-      );
-    } else {
-      // This is the first attempt.
-
-      reenterHydrationStateFromDehydratedActivityInstance(
-        workInProgress,
-        activityInstance,
-        activityState.treeContext,
-      );
-
-      const primaryChildFragment = mountActivityChildren(
-        workInProgress,
-        nextProps,
-        renderLanes,
-      );
-      // Mark the children as hydrating. This is a fast path to know whether this
-      // tree is part of a hydrating tree. This is used to determine if a child
-      // node has fully mounted yet, and for scheduling event replaying.
-      // Conceptually this is similar to Placement in that a new subtree is
-      // inserted into the React tree here. It just happens to not need DOM
-      // mutations because it already exists.
-      // We should still treat it as a newly inserted Fiber to double invoke Strict Effects.
-      primaryChildFragment.flags |= Hydrating | PlacementDEV;
-      return primaryChildFragment;
-    }
-  } else {
-    // This is the second render pass. We already attempted to hydrated, but
-    // something either suspended or errored.
-
-    if (workInProgress.flags & ForceClientRender) {
-      // Something errored during hydration. Try again without hydrating.
-      // The error should've already been logged in throwException.
-      workInProgress.flags &= ~ForceClientRender;
-      return retryActivityComponentWithoutHydrating(
-        current,
-        workInProgress,
-        renderLanes,
-      );
-    } else if (
-      (workInProgress.memoizedState as null | ActivityState) !== null
-    ) {
-      // Something suspended and we should still be in dehydrated mode.
-      // Leave the existing child in place.
-
-      workInProgress.child = current.child;
-      // The dehydrated completion pass expects this flag to be there
-      // but the normal offscreen pass doesn't.
-      workInProgress.flags |= DidCapture;
-      return null;
-    } else {
-      // We called retryActivityComponentWithoutHydrating and tried client rendering
-      // but now we suspended again. We should never arrive here because we should
-      // not have pushed a suspense handler during that second pass and it should
-      // instead have suspended above.
-      throw new Error(
-        'Client rendering an Activity suspended it again. This is a bug in React.',
-      );
-    }
-  }
-}
-
-export function mountHydratingActivityComponent(
-  workInProgress: Fiber,
-  nextProps: ActivityProps,
-  renderLanes: Lanes,
-): null | Fiber {
-  if (nextProps.mode === 'hidden') {
-    // SSR doesn't render hidden Activity so it shouldn't hydrate,
-    // even at offscreen lane. Defer to a client rendered offscreen lane.
-    const primaryChildFragment = mountActivityChildren(
-      workInProgress,
-      nextProps,
-      renderLanes,
-    );
-    workInProgress.lanes = laneToLanes(OffscreenLane);
-    // This tree hasn't been mounted yet so there are no baseLanes to carry over.
-    const nextState: OffscreenState = {
-      baseLanes: NoLanes,
-      deferredLanes: null,
-      laneStorage: getHiddenLaneStorage(primaryChildFragment),
-    };
-    primaryChildFragment.memoizedState = nextState;
-
-    return bailoutOffscreenComponent(null, primaryChildFragment);
-  } else {
-    // This throws if the HTML doesn't have the boundary. Then a parent has to
-    // handle it, because there's nothing here that could stay dehydrated. So
-    // only push the suspense handler after that. Unwinding doesn't pop it if
-    // there is no dehydrated instance.
-    const dehydrated: ActivityInstance =
-      claimNextHydratableActivityInstance(workInProgress);
-    pushDehydratedActivitySuspenseHandler(workInProgress);
-    return mountDehydratedActivityComponent(
-      workInProgress,
-      dehydrated,
-      renderLanes,
-    );
-  }
-}
-
 function updateActivityComponent(
   current: null | Fiber,
   workInProgress: Fiber,
@@ -1300,9 +1051,9 @@ function updateActivityComponent(
     // If we're currently hydrating, try to hydrate this boundary.
     // Hidden Activity boundaries are not emitted on the server.
     if (getIsHydrating()) {
-      return hydration.mountHydratingActivityComponent(
+      return hydration.mountHydratingBoundary(
         workInProgress,
-        nextProps,
+        false,
         renderLanes,
       );
     }
@@ -1315,14 +1066,11 @@ function updateActivityComponent(
     const prevState: null | ActivityState = current.memoizedState;
 
     if (prevState !== null) {
-      const dehydrated = prevState.dehydrated;
-      return hydration.updateDehydratedActivityComponent(
+      return hydration.updateDehydratedBoundary(
         current,
         workInProgress,
         didSuspend,
-        nextProps,
-        dehydrated,
-        prevState,
+        false,
         renderLanes,
       );
     }
@@ -1893,30 +1641,24 @@ export function updateDehydratedHostRoot(
   updateQueue.baseState = overrideState;
   workInProgress.memoizedState = overrideState;
 
-  if (workInProgress.flags & ForceClientRender) {
-    // Something errored during a previous attempt to hydrate the shell, so we
-    // forced a client render. We should have a recoverable error already scheduled.
-    return mountHostRootWithoutHydrating(
-      current,
-      workInProgress,
-      nextChildren,
-      renderLanes,
-    );
-  } else if (nextChildren !== prevChildren) {
-    const recoverableError = createCapturedValueAtFiber<mixed>(
-      new Error(
-        'This root received an early update, before anything was able ' +
-          'hydrate. Switched the entire root to client rendering.',
-      ),
-      workInProgress,
-    );
-    queueHydrationError(recoverableError);
-    return mountHostRootWithoutHydrating(
-      current,
-      workInProgress,
-      nextChildren,
-      renderLanes,
-    );
+  const isForced = (workInProgress.flags & ForceClientRender) !== NoFlags;
+  if (isForced || nextChildren !== prevChildren) {
+    // Either something errored during a previous attempt to hydrate the shell, which has
+    // queued an error already, or the content isn't what the server rendered anymore.
+    if (!isForced) {
+      queueHydrationError(
+        createCapturedValueAtFiber<mixed>(
+          new Error(
+            'This root received an early update, before anything was able ' +
+              'hydrate. Switched the entire root to client rendering.',
+          ),
+          workInProgress,
+        ),
+      );
+    }
+    resetHydrationState();
+    workInProgress.flags |= ForceClientRender;
+    reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   } else {
     // The outermost shell has not hydrated yet. Start hydrating.
     enterHydrationState(workInProgress);
@@ -1942,22 +1684,6 @@ export function updateDehydratedHostRoot(
       node = node.sibling;
     }
   }
-  return workInProgress.child;
-}
-
-/** @noinline */
-function mountHostRootWithoutHydrating(
-  current: Fiber,
-  workInProgress: Fiber,
-  nextChildren: ReactNodeList,
-  renderLanes: Lanes,
-) {
-  // Revert to client rendering.
-  resetHydrationState();
-
-  workInProgress.flags |= ForceClientRender;
-
-  reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   return workInProgress.child;
 }
 
@@ -2419,7 +2145,7 @@ function updateSuspenseComponent(
     // Special path for hydration
     // If we're currently hydrating, try to hydrate this boundary.
     if (getIsHydrating()) {
-      return hydration.mountHydratingSuspenseComponent(
+      return hydration.mountHydratingBoundary(
         workInProgress,
         showFallback,
         renderLanes,
@@ -2501,21 +2227,17 @@ function updateSuspenseComponent(
     // Special path for hydration
     const prevState: null | SuspenseState = current.memoizedState;
     if (prevState !== null) {
-      const dehydrated = prevState.dehydrated;
-      if (dehydrated !== null) {
-        return hydration.updateDehydratedSuspenseComponent(
+      if (prevState.dehydrated !== null) {
+        return hydration.updateDehydratedBoundary(
           current,
           workInProgress,
           didSuspend,
           didPrimaryChildrenDefer,
-          nextProps,
-          dehydrated,
-          prevState,
           renderLanes,
         );
       }
       // Only the first try to replace a fallback comes before the next paint, see
-      // updateDehydratedSuspenseComponent. If this one doesn't commit, it's still over.
+      // updateDehydratedBoundary. If this one doesn't commit, it's still over.
       prevState.retryLane = NoLane;
     }
 
@@ -2754,353 +2476,105 @@ function updateSuspenseFallbackChildren(
   return bailoutOffscreenComponent(null, primaryChildFragment);
 }
 
-function retrySuspenseComponentWithoutHydrating(
-  current: Fiber,
-  workInProgress: Fiber,
-  renderLanes: Lanes,
-) {
-  // Falling back to client rendering. Because this has performance
-  // implications, it's considered a recoverable error, even though the user
-  // likely won't observe anything wrong with the UI.
-
-  // This will add the old fiber to the deletion list
-  reconcileChildFibers(workInProgress, current.child, null, renderLanes);
-
-  // We're now not suspended nor dehydrated.
-  const nextProps = workInProgress.pendingProps;
-  const primaryChildren = nextProps.children;
-  const primaryChildFragment = mountSuspensePrimaryChildren(
-    workInProgress,
-    primaryChildren,
-    renderLanes,
-  );
-  // Needs a placement effect because the parent (the Suspense boundary) already
-  // mounted but this is a new fiber.
-  primaryChildFragment.flags |= Placement;
-  workInProgress.memoizedState = null;
-
-  return primaryChildFragment;
-}
-
-/** @noinline */
-function mountSuspenseFallbackAfterRetryWithoutHydrating(
-  current: Fiber,
-  workInProgress: Fiber,
-  primaryChildren: $FlowFixMe,
-  fallbackChildren: $FlowFixMe,
-  renderLanes: Lanes,
-) {
-  const fiberMode = workInProgress.mode;
-  const primaryChildProps: OffscreenProps = {
-    mode: 'visible',
-    children: primaryChildren,
-  };
-  const primaryChildFragment = mountWorkInProgressOffscreenFiber(
-    primaryChildProps,
-    fiberMode,
-    NoLanes,
-  );
-  const fallbackChildFragment = createFiberFromFragment(
-    fallbackChildren,
-    fiberMode,
-    renderLanes,
-    null,
-  );
-  // Needs a placement effect because the parent (the Suspense
-  // boundary) already mounted but this is a new fiber.
-  fallbackChildFragment.flags |= Placement;
-
-  primaryChildFragment.return = workInProgress;
-  fallbackChildFragment.return = workInProgress;
-  primaryChildFragment.sibling = fallbackChildFragment;
-  workInProgress.child = primaryChildFragment;
-
-  // We will have dropped the effect list which contains the
-  // deletion. We need to reconcile to delete the current child.
-  reconcileChildFibers(workInProgress, current.child, null, renderLanes);
-
-  return fallbackChildFragment;
-}
-
-export function mountHydratingSuspenseComponent(
+// Takes a Suspense or an Activity from the server. Its content stays as it is and hydrates
+// later, so nothing in it renders now.
+export function mountHydratingBoundary(
   workInProgress: Fiber,
   showFallback: boolean,
   renderLanes: Lanes,
 ): null | Fiber {
-  // We must push the suspense handler context *before* attempting to
-  // hydrate, to avoid a mismatch in case it errors.
-  if (showFallback) {
-    pushPrimaryTreeSuspenseHandler(workInProgress);
-  } else {
-    pushFallbackTreeSuspenseHandler(workInProgress);
-  }
-  // This throws if we fail to hydrate.
-  const dehydrated: SuspenseInstance =
-    claimNextHydratableSuspenseInstance(workInProgress);
-  return mountDehydratedSuspenseComponent(
-    workInProgress,
-    dehydrated,
-    renderLanes,
-  );
-}
-
-function mountDehydratedSuspenseComponent(
-  workInProgress: Fiber,
-  suspenseInstance: SuspenseInstance,
-  renderLanes: Lanes,
-): null | Fiber {
-  // During the first pass, we'll bail out and not drill into the children.
-  // Instead, we'll leave the content in place and try to hydrate it later.
-  if (isSuspenseInstanceFallback(suspenseInstance)) {
-    // This is a client-only boundary. Since we won't get any content from the server
-    // for this, we need to schedule that at a higher priority based on when it would
-    // have timed out. In theory we could render it in this pass but it would have the
-    // wrong priority associated with it and will prevent hydration of parent path.
-    // Instead, we'll leave work left on it to render it in a separate commit.
-    // Schedule a normal pri update to render this content.
-    workInProgress.lanes = laneToLanes(DefaultLane);
-  } else {
-    // We'll continue hydrating the rest at offscreen priority since we'll already
-    // be showing the right content coming from the server, it is no rush.
+  const isActivity = workInProgress.tag === ActivityComponent;
+  if (isActivity && workInProgress.pendingProps.mode === 'hidden') {
+    // The server doesn't render these, so it renders on the client, at the same priority as
+    // everything that's hidden.
+    const primaryChildFragment = mountActivityChildren(
+      workInProgress,
+      workInProgress.pendingProps,
+      renderLanes,
+    );
     workInProgress.lanes = laneToLanes(OffscreenLane);
+    // This tree hasn't been mounted yet so there are no baseLanes to carry over.
+    const nextState: OffscreenState = {
+      baseLanes: NoLanes,
+      deferredLanes: null,
+      laneStorage: getHiddenLaneStorage(primaryChildFragment),
+    };
+    primaryChildFragment.memoizedState = nextState;
+    return bailoutOffscreenComponent(null, primaryChildFragment);
   }
+  // This throws if it isn't in the HTML. Then unwinding pops the handler of a Suspense, but
+  // not that of an Activity, because without its HTML there's nothing that could stay
+  // dehydrated. So a parent handles it.
+  if (!isActivity) {
+    if (showFallback) {
+      pushPrimaryTreeSuspenseHandler(workInProgress);
+    } else {
+      pushFallbackTreeSuspenseHandler(workInProgress);
+    }
+  }
+  const instance = claimHydratableBoundary(workInProgress);
+  if (isActivity) {
+    pushDehydratedActivitySuspenseHandler(workInProgress);
+  }
+  // What the server rendered is on the page already, so that's no rush. If it failed there,
+  // the content only comes from the client, and not in this render, because that would keep
+  // the parents from hydrating.
+  workInProgress.lanes = laneToLanes(
+    isSuspenseInstanceFallback(instance) ? DefaultLane : OffscreenLane,
+  );
   return null;
 }
 
-export function updateDehydratedSuspenseComponent(
+// Renders a Suspense or an Activity whose HTML didn't hydrate yet. If that can't work, it
+// renders on the client instead.
+export function updateDehydratedBoundary(
   current: Fiber,
   workInProgress: Fiber,
+  // The first try suspended or threw.
   didSuspend: boolean,
   didPrimaryChildrenDefer: boolean,
-  nextProps: SuspenseProps,
-  suspenseInstance: SuspenseInstance,
-  suspenseState: SuspenseState,
   renderLanes: Lanes,
 ): null | Fiber {
+  const isActivity = workInProgress.tag === ActivityComponent;
+  const nextProps = workInProgress.pendingProps;
+  // Of an Activity, this has the same fields.
+  const prevState: SuspenseState = current.memoizedState;
+  const instance: SuspenseInstance = prevState.dehydrated as any;
+  // Something threw. The error is already in the queue.
+  const isForced = (workInProgress.flags & ForceClientRender) !== NoFlags;
+
   markDehydratedBoundary(current, workInProgress);
-  if (!didSuspend) {
-    // This is the first render pass. Attempt to hydrate.
-    pushPrimaryTreeSuspenseHandler(workInProgress);
-
-    // We should never be hydrating at this point because it is the first pass,
-    // but after we've already committed once.
-    warnIfHydrating();
-
-    if (includesSomeLane(renderLanes, OffscreenLane as Lane)) {
-      // If we're rendering Offscreen and we're entering the activity then it's possible
-      // that the only reason we rendered was because this boundary left work. Provide
-      // it as a cause if another one doesn't already exist.
-      markRenderDerivedCause(workInProgress);
-    }
-
-    if (isSuspenseInstanceFallback(suspenseInstance)) {
-      // This boundary is in a permanent fallback state. In this case, we'll never
-      // get an update and we'll never be able to hydrate the final content. Let's just try the
-      // client side render instead.
-      let digest: ?string;
-      let message;
-      let stack = null;
-      let componentStack = null;
-      if (__DEV__) {
-        ({digest, message, stack, componentStack} =
-          getSuspenseInstanceFallbackErrorDetails(suspenseInstance));
-      } else {
-        ({digest} = getSuspenseInstanceFallbackErrorDetails(suspenseInstance));
-      }
-
-      // This is unreachable in renderers that do not support hydration.
-      // $FlowFixMe[invalid-compare]
-      if (digest !== REACT_RECOVERABLE_DIGEST) {
-        let error: Error;
-        if (__DEV__ && message) {
-          // eslint-disable-next-line react-internal/prod-error-codes
-          error = new Error(message);
-        } else {
-          error = new Error(
-            'The server could not finish this Suspense boundary, likely ' +
-              'due to an error during server rendering. ' +
-              'Switched to client rendering.',
-          );
-        }
-        // Replace the stack with the server stack
-        error.stack = (__DEV__ && stack) || '';
-        (error as any).digest = digest;
-        const capturedValue = createCapturedValueFromError(
-          error,
-          componentStack === undefined ? null : componentStack,
-        );
-        queueHydrationError(capturedValue);
-      }
-      return retrySuspenseComponentWithoutHydrating(
-        current,
-        workInProgress,
-        renderLanes,
-      );
-    }
-
-    if (
-      // TODO: Factoring is a little weird, since we check this right below, too.
-      !didReceiveUpdate
-    ) {
-      // We need to check if any children have context before we decide to bail
-      // out, so propagate the changes now.
-      lazilyPropagateParentContextChanges(current, workInProgress, renderLanes);
-    }
-
-    // We use lanes to indicate that a child might depend on context, so if
-    // any context has changed, we need to treat is as if the input might have changed.
-    const hasContextChanged = includesSomeLane(renderLanes, current.childLanes);
-    if (didReceiveUpdate || hasContextChanged) {
-      // This boundary has changed since the first render. This means that we are now unable to
-      // hydrate it. We might still be able to hydrate it using a higher priority lane.
-      if (isCurrentTreeHidden()) {
-        // This boundary is inside a hidden subtree, where all work is
-        // deferred until the tree is revealed. Selective hydration works by
-        // rendering the boundary at a higher priority before the update
-        // applies, so it can't make progress here; delaying the commit to
-        // wait for it would deadlock. Replacing hidden content isn't
-        // visible, so give up and client render.
-        return retrySuspenseComponentWithoutHydrating(
-          current,
-          workInProgress,
-          renderLanes,
-        );
-      }
-      const root = getWorkInProgressRoot();
-      if (root !== null) {
-        const attemptHydrationAtLane = getBumpedLaneForHydration(
-          root,
-          renderLanes,
-        );
-        if (
-          attemptHydrationAtLane !== NoLane &&
-          attemptHydrationAtLane !== suspenseState.retryLane
-        ) {
-          // Intentionally mutating since this render will get interrupted. This
-          // is one of the very rare times where we mutate the current tree
-          // during the render phase.
-          suspenseState.retryLane = attemptHydrationAtLane;
-          enqueueConcurrentRenderForLane(current, attemptHydrationAtLane);
-          scheduleUpdateOnFiber(root, current, attemptHydrationAtLane);
-
-          // Throw a special object that signals to the work loop that it should
-          // interrupt the current render.
-          //
-          // Because we're inside a React-only execution stack, we don't
-          // strictly need to throw here — we could instead modify some internal
-          // work loop state. But using an exception means we don't need to
-          // check for this case on every iteration of the work loop. So doing
-          // it this way moves the check out of the fast path.
-          throw SelectiveHydrationException;
-        } else {
-          // We have already tried to ping at a higher priority than we're rendering with
-          // so if we got here, we must have failed to hydrate at those levels. We must
-          // now give up. Instead, we're going to delete the whole subtree and instead inject
-          // a new real Suspense boundary to take its place, which may render content
-          // or fallback. This might suspend for a while and if it does we might still have
-          // an opportunity to hydrate before this pass commits.
-        }
-      }
-
-      // If we did not selectively hydrate, we'll continue rendering without
-      // hydrating. Mark this tree as suspended to prevent it from committing
-      // outside a transition.
-      //
-      // This path should only happen if the hydration lane already suspended.
-      if (isSuspenseInstancePending(suspenseInstance)) {
-        // This is a dehydrated suspense instance. We don't need to suspend
-        // because we're already showing a fallback.
-        // TODO: The Fizz runtime might still stream in completed HTML, out-of-
-        // band. Should we fix this? There's a version of this bug that happens
-        // during client rendering, too. Needs more consideration.
-      } else {
-        renderDidSuspendDelayIfPossible();
-      }
-      return retrySuspenseComponentWithoutHydrating(
-        current,
-        workInProgress,
-        renderLanes,
-      );
-    } else if (isSuspenseInstancePending(suspenseInstance)) {
-      // This component is still pending more data from the server, so we can't hydrate its
-      // content. We treat it as if this component suspended itself. It might seem as if
-      // we could just try to render it client-side instead. However, this will perform a
-      // lot of unnecessary work and is unlikely to complete since it often will suspend
-      // on missing data anyway. Additionally, the server might be able to render more
-      // than we can on the client yet. In that case we'd end up with more fallback states
-      // on the client than if we just leave it alone. If the server times out or errors
-      // these should update this boundary to the permanent Fallback state instead.
-      // Mark it as having captured (i.e. suspended).
-      // Also Mark it as requiring retry.
-      workInProgress.flags |= DidCapture | Callback;
-      // Leave the child in place. I.e. the dehydrated fragment.
-      workInProgress.child = current.child;
-      return null;
-    } else {
-      // This is the first attempt.
-      reenterHydrationStateFromDehydratedSuspenseInstance(
-        workInProgress,
-        suspenseInstance,
-        suspenseState.treeContext,
-      );
-      const primaryChildren = nextProps.children;
-      const primaryChildFragment = mountSuspensePrimaryChildren(
-        workInProgress,
-        primaryChildren,
-        renderLanes,
-      );
-      // Mark the children as hydrating. This is a fast path to know whether this
-      // tree is part of a hydrating tree. This is used to determine if a child
-      // node has fully mounted yet, and for scheduling event replaying.
-      // Conceptually this is similar to Placement in that a new subtree is
-      // inserted into the React tree here. It just happens to not need DOM
-      // mutations because it already exists.
-      // We should still treat it as a newly inserted Fiber to double invoke Strict Effects.
-      primaryChildFragment.flags |= Hydrating | PlacementDEV;
-      return primaryChildFragment;
-    }
+  if (isActivity) {
+    // Whatever suspends, it can stay dehydrated.
+    pushDehydratedActivitySuspenseHandler(workInProgress);
+  } else if (didSuspend && !isForced) {
+    pushFallbackTreeSuspenseHandler(workInProgress);
   } else {
-    // This is the second render pass. We already attempted to hydrated, but
-    // something either suspended or errored.
+    pushPrimaryTreeSuspenseHandler(workInProgress);
+  }
 
-    if (workInProgress.flags & ForceClientRender) {
-      // Something errored during hydration. Try again without hydrating.
-      // The error should've already been logged in throwException.
-      pushPrimaryTreeSuspenseHandler(workInProgress);
-      workInProgress.flags &= ~ForceClientRender;
-      return retrySuspenseComponentWithoutHydrating(
-        current,
+  if (didSuspend) {
+    workInProgress.flags &= ~ForceClientRender;
+    if (!isForced) {
+      if (workInProgress.memoizedState !== null) {
+        // It suspended while it hydrated, so it stays dehydrated.
+        workInProgress.child = current.child;
+        // The dehydrated completion pass expects this flag to be there
+        // but the normal suspense pass doesn't.
+        workInProgress.flags |= DidCapture;
+        return null;
+      }
+      // It suspended while it rendered on the client. An Activity can't get here, because
+      // it has no handler then.
+      const fallbackChildFragment = mountSuspenseFallbackChildren(
         workInProgress,
+        nextProps.children,
+        nextProps.fallback,
         renderLanes,
       );
-    } else if (
-      (workInProgress.memoizedState as null | SuspenseState) !== null
-    ) {
-      // Something suspended and we should still be in dehydrated mode.
-      // Leave the existing child in place.
-
-      // Push to avoid a mismatch
-      pushFallbackTreeSuspenseHandler(workInProgress);
-
-      workInProgress.child = current.child;
-      // The dehydrated completion pass expects this flag to be there
-      // but the normal suspense pass doesn't.
-      workInProgress.flags |= DidCapture;
-      return null;
-    } else {
-      // Suspended but we should no longer be in dehydrated mode.
-      // Therefore we now have to render the fallback.
-      pushFallbackTreeSuspenseHandler(workInProgress);
-
-      const nextPrimaryChildren = nextProps.children;
-      const nextFallbackChildren = nextProps.fallback;
-      mountSuspenseFallbackAfterRetryWithoutHydrating(
-        current,
-        workInProgress,
-        nextPrimaryChildren,
-        nextFallbackChildren,
-        renderLanes,
-      );
+      // The boundary has mounted, but this is new.
+      fallbackChildFragment.flags |= Placement;
+      reconcileChildFibers(workInProgress, current.child, null, renderLanes);
       const primaryChildFragment: Fiber = workInProgress.child as any;
       primaryChildFragment.memoizedState =
         mountSuspenseOffscreenState(renderLanes);
@@ -3113,10 +2587,146 @@ export function updateDehydratedSuspenseComponent(
       // for this fallback, so if it begins again, it's like every other one.
       workInProgress.memoizedState = {
         ...SUSPENDED_MARKER,
-        retryLane: suspenseState.retryLane,
+        retryLane: prevState.retryLane,
       };
       return bailoutOffscreenComponent(null, primaryChildFragment);
     }
+  } else {
+    // We should never be hydrating at this point because it is the first pass,
+    // but after we've already committed once.
+    warnIfHydrating();
+
+    if (includesSomeLane(renderLanes, OffscreenLane as Lane)) {
+      // If we're rendering Offscreen and we're entering the activity then it's possible
+      // that the only reason we rendered was because this boundary left work. Provide
+      // it as a cause if another one doesn't already exist.
+      markRenderDerivedCause(workInProgress);
+    }
+
+    // The next two are always false for an Activity.
+    const isPending = isSuspenseInstancePending(instance);
+    if (isSuspenseInstanceFallback(instance)) {
+      // The server gave up, so there will never be content to hydrate.
+      queueErrorOfServer(instance);
+    } else {
+      if (!didReceiveUpdate) {
+        // Children that read a context that changed get lanes.
+        lazilyPropagateParentContextChanges(
+          current,
+          workInProgress,
+          renderLanes,
+        );
+      }
+      if (
+        didReceiveUpdate ||
+        includesSomeLane(renderLanes, current.childLanes)
+      ) {
+        // The content may be different now than what the server rendered. So it has to
+        // hydrate first, in a render of its own at a higher priority.
+        //
+        // In a hidden tree, everything waits until that's shown, so that render would never
+        // happen. But there, nobody sees that the content is replaced.
+        if (!isCurrentTreeHidden()) {
+          const root: FiberRoot = getWorkInProgressRoot() as any;
+          const lane = getBumpedLaneForHydration(root, renderLanes);
+          if (lane !== NoLane && lane !== prevState.retryLane) {
+            // This is one of the very rare times where we mutate the current tree during
+            // the render phase. That's fine, because this interrupts the render.
+            prevState.retryLane = lane;
+            enqueueConcurrentRenderForLane(current, lane);
+            scheduleUpdateOnFiber(root, current, lane);
+            // The work loop knows this one. It's thrown so that the loop doesn't have to
+            // check for it each time.
+            throw SelectiveHydrationException;
+          }
+          // That was tried already, and something suspended.
+          if (!isPending) {
+            // Only commit without the content of the server if that's the last resort. If
+            // it's pending, the page shows a fallback anyway.
+            renderDidSuspendDelayIfPossible();
+          }
+        }
+      } else if (isPending) {
+        // The rest of its HTML is on the way, so it's as if it had suspended. Rendering it
+        // here would most likely suspend too, and be done after the server. If the server
+        // fails, it says so, and this becomes a fallback. The callback waits for either.
+        workInProgress.flags |= DidCapture | Callback;
+        workInProgress.child = current.child;
+        return null;
+      } else {
+        enterHydrationStateOfBoundary(
+          workInProgress,
+          instance,
+          prevState.treeContext,
+        );
+        const primaryChildFragment = isActivity
+          ? mountActivityChildren(workInProgress, nextProps, renderLanes)
+          : mountSuspensePrimaryChildren(
+              workInProgress,
+              nextProps.children,
+              renderLanes,
+            );
+        // Says that this isn't on the page yet as far as events are concerned. It's like
+        // Placement, but the nodes are there already. Strict Mode still treats it as new.
+        primaryChildFragment.flags |= Hydrating | PlacementDEV;
+        return primaryChildFragment;
+      }
+    }
+  }
+
+  // Render it on the client. First, this deletes the HTML.
+  reconcileChildFibers(workInProgress, current.child, null, renderLanes);
+  const primaryChildFragment = isActivity
+    ? mountActivityChildren(workInProgress, nextProps, renderLanes)
+    : mountSuspensePrimaryChildren(
+        workInProgress,
+        nextProps.children,
+        renderLanes,
+      );
+  // The boundary has mounted, but this is new.
+  primaryChildFragment.flags |= Placement;
+  if (isActivity) {
+    // It can't stay dehydrated anymore. So if something suspends, a parent handles it.
+    popSuspenseHandler(workInProgress);
+  }
+  workInProgress.memoizedState = null;
+  return primaryChildFragment;
+}
+
+function queueErrorOfServer(instance: SuspenseInstance): void {
+  let digest: ?string;
+  let message;
+  let stack = null;
+  let componentStack = null;
+  if (__DEV__) {
+    ({digest, message, stack, componentStack} =
+      getSuspenseInstanceFallbackErrorDetails(instance));
+  } else {
+    ({digest} = getSuspenseInstanceFallbackErrorDetails(instance));
+  }
+
+  // $FlowFixMe[invalid-compare]
+  if (digest !== REACT_RECOVERABLE_DIGEST) {
+    let error: Error;
+    if (__DEV__ && message) {
+      // eslint-disable-next-line react-internal/prod-error-codes
+      error = new Error(message);
+    } else {
+      error = new Error(
+        'The server could not finish this Suspense boundary, likely ' +
+          'due to an error during server rendering. ' +
+          'Switched to client rendering.',
+      );
+    }
+    // Replace the stack with the server stack
+    error.stack = (__DEV__ && stack) || '';
+    (error as any).digest = digest;
+    queueHydrationError(
+      createCapturedValueFromError(
+        error,
+        componentStack === undefined ? null : componentStack,
+      ),
+    );
   }
 }
 
@@ -4107,7 +3717,7 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
         // TODO: We use `childLanes` as a heuristic for whether there is
         // remaining work in a few places, including
         // `bailoutOnAlreadyFinishedWork` and
-        // `updateDehydratedSuspenseComponent`. We should maybe extract this
+        // `updateDehydratedBoundary`. We should maybe extract this
         // into a dedicated function.
         lazilyPropagateParentContextChanges(
           current,

@@ -132,8 +132,7 @@ import {getLaneStorageOfPosition} from './ReactFiberLaneStorage';
 import {findFirstSuspended, canBeLeftOut} from './ReactFiberSuspenseComponent';
 import {popProvider} from './ReactFiberNewContext';
 import {
-  prepareToHydrateHostActivityInstance,
-  prepareToHydrateHostSuspenseInstance,
+  prepareToHydrateBoundary,
   popHydrationState,
   resetHydrationState,
   getIsHydrating,
@@ -960,170 +959,59 @@ function bubbleProperties(completedWork: Fiber) {
   return didBailout;
 }
 
-export function completeDehydratedActivityBoundary(
+// Completes a Suspense or an Activity that is or was dehydrated. Returns true if it's like
+// any other one now.
+export function completeDehydratedBoundary(
   current: Fiber | null,
   workInProgress: Fiber,
-  nextState: ActivityState | null,
 ): boolean {
-  const wasHydrated = popHydrationState(workInProgress);
+  popHydrationState(workInProgress);
+  const nextState: null | ActivityState | SuspenseState =
+    workInProgress.memoizedState;
 
-  if (nextState !== null) {
-    // We might be inside a hydration state the first time we're picking up this
-    // Activity boundary, and also after we've reentered it for further hydration.
-    if (current === null) {
-      if (!wasHydrated) {
-        throw new Error(
-          'A dehydrated suspense component was completed without a hydrated node. ' +
-            'This is probably a bug in React.',
-        );
-      }
-      prepareToHydrateHostActivityInstance(workInProgress);
-      bubbleProperties(workInProgress);
-      if (enableProfilerTimer) {
-        if ((workInProgress.mode & ProfileMode) !== NoMode) {
-          // $FlowFixMe[invalid-compare]
-          const isTimedOutSuspense = nextState !== null;
-          if (isTimedOutSuspense) {
-            // Don't count time spent in a timed out Suspense subtree as part of the base duration.
-            const primaryChildFragment = workInProgress.child;
-            if (primaryChildFragment !== null) {
-              // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
-              workInProgress.treeBaseDuration -=
-                primaryChildFragment.treeBaseDuration as any as number;
-            }
-          }
-        }
-      }
-      return false;
-    } else {
-      emitPendingHydrationWarnings();
-      // We might have reentered this boundary to hydrate it. If so, we need to reset the hydration
-      // state since we're now exiting out of it. popHydrationState doesn't do that for us.
-      resetHydrationState();
-      if ((workInProgress.flags & DidCapture) === NoFlags) {
-        // This boundary did not suspend so it's now hydrated and unsuspended.
-        nextState = workInProgress.memoizedState = null;
-      }
-      // If nothing suspended, we need to schedule an effect to mark this boundary
-      // as having hydrated so events know that they're free to be invoked.
-      // It's also a signal to replay events and the suspense callback.
-      // If something suspended, schedule an effect to attach retry listeners.
-      // So we might as well always mark this.
-      workInProgress.flags |= Update;
-      bubbleProperties(workInProgress);
-      if (enableProfilerTimer) {
-        if ((workInProgress.mode & ProfileMode) !== NoMode) {
-          const isTimedOutSuspense = nextState !== null;
-          if (isTimedOutSuspense) {
-            // Don't count time spent in a timed out Suspense subtree as part of the base duration.
-            const primaryChildFragment = workInProgress.child;
-            if (primaryChildFragment !== null) {
-              // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
-              workInProgress.treeBaseDuration -=
-                primaryChildFragment.treeBaseDuration as any as number;
-            }
-          }
-        }
-      }
-      return false;
-    }
-  } else {
-    // Successfully completed this tree. If this was a forced client render,
-    // there may have been recoverable errors during first hydration
-    // attempt. If so, add them to a queue so we can log them in the
-    // commit phase. We also add them to prev state so we can get to them
-    // from the Suspense Boundary.
+  if (nextState === null || nextState.dehydrated === null) {
+    // It rendered on the client. If that's because something was wrong, report the errors
+    // once this commits. They're also in the state, so that a profiler finds them.
     const hydrationErrors = upgradeHydrationErrorsToRecoverable();
     if (current !== null && current.memoizedState !== null) {
-      const prevState: ActivityState = current.memoizedState;
-      prevState.hydrationErrors = hydrationErrors;
+      current.memoizedState.hydrationErrors = hydrationErrors;
     }
-    // Fall through to normal Offscreen path
     return true;
   }
-}
 
-export function completeDehydratedSuspenseBoundary(
-  current: Fiber | null,
-  workInProgress: Fiber,
-  nextState: SuspenseState | null,
-): boolean {
-  const wasHydrated = popHydrationState(workInProgress);
-
-  if (nextState !== null && nextState.dehydrated !== null) {
-    // We might be inside a hydration state the first time we're picking up this
-    // Suspense boundary, and also after we've reentered it for further hydration.
-    if (current === null) {
-      if (!wasHydrated) {
-        throw new Error(
-          'A dehydrated suspense component was completed without a hydrated node. ' +
-            'This is probably a bug in React.',
-        );
-      }
-      prepareToHydrateHostSuspenseInstance(workInProgress);
-      bubbleProperties(workInProgress);
-      if (enableProfilerTimer) {
-        if ((workInProgress.mode & ProfileMode) !== NoMode) {
-          // $FlowFixMe[invalid-compare]
-          const isTimedOutSuspense = nextState !== null;
-          if (isTimedOutSuspense) {
-            // Don't count time spent in a timed out Suspense subtree as part of the base duration.
-            const primaryChildFragment = workInProgress.child;
-            if (primaryChildFragment !== null) {
-              // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
-              workInProgress.treeBaseDuration -=
-                primaryChildFragment.treeBaseDuration as any as number;
-            }
-          }
-        }
-      }
-      return false;
-    } else {
-      emitPendingHydrationWarnings();
-      // We might have reentered this boundary to hydrate it. If so, we need to reset the hydration
-      // state since we're now exiting out of it. popHydrationState doesn't do that for us.
-      resetHydrationState();
-      if ((workInProgress.flags & DidCapture) === NoFlags) {
-        // This boundary did not suspend so it's now hydrated and unsuspended.
-        nextState = workInProgress.memoizedState = null;
-      }
-      // If nothing suspended, we need to schedule an effect to mark this boundary
-      // as having hydrated so events know that they're free to be invoked.
-      // It's also a signal to replay events and the suspense callback.
-      // If something suspended, schedule an effect to attach retry listeners.
-      // So we might as well always mark this.
-      workInProgress.flags |= Update;
-      bubbleProperties(workInProgress);
-      if (enableProfilerTimer) {
-        if ((workInProgress.mode & ProfileMode) !== NoMode) {
-          const isTimedOutSuspense = nextState !== null;
-          if (isTimedOutSuspense) {
-            // Don't count time spent in a timed out Suspense subtree as part of the base duration.
-            const primaryChildFragment = workInProgress.child;
-            if (primaryChildFragment !== null) {
-              // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
-              workInProgress.treeBaseDuration -=
-                primaryChildFragment.treeBaseDuration as any as number;
-            }
-          }
-        }
-      }
-      return false;
-    }
+  if (current === null) {
+    prepareToHydrateBoundary(workInProgress);
   } else {
-    // Successfully completed this tree. If this was a forced client render,
-    // there may have been recoverable errors during first hydration
-    // attempt. If so, add them to a queue so we can log them in the
-    // commit phase. We also add them to prev state so we can get to them
-    // from the Suspense Boundary.
-    const hydrationErrors = upgradeHydrationErrorsToRecoverable();
-    if (current !== null && current.memoizedState !== null) {
-      const prevState: SuspenseState = current.memoizedState;
-      prevState.hydrationErrors = hydrationErrors;
+    emitPendingHydrationWarnings();
+    // We might have reentered this boundary to hydrate it. If so, we need to reset the hydration
+    // state since we're now exiting out of it. popHydrationState doesn't do that for us.
+    resetHydrationState();
+    if ((workInProgress.flags & DidCapture) === NoFlags) {
+      // This boundary did not suspend so it's now hydrated and unsuspended.
+      workInProgress.memoizedState = null;
     }
-    // Fall through to normal Suspense path
-    return true;
+    // If nothing suspended, we need to schedule an effect to mark this boundary
+    // as having hydrated so events know that they're free to be invoked.
+    // It's also a signal to replay events and the suspense callback.
+    // If something suspended, schedule an effect to attach retry listeners.
+    // So we might as well always mark this.
+    workInProgress.flags |= Update;
   }
+  bubbleProperties(workInProgress);
+  if (
+    enableProfilerTimer &&
+    (workInProgress.mode & ProfileMode) !== NoMode &&
+    workInProgress.memoizedState !== null
+  ) {
+    // Don't count time spent in a timed out Suspense subtree as part of the base duration.
+    const primaryChildFragment = workInProgress.child;
+    if (primaryChildFragment !== null) {
+      // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
+      workInProgress.treeBaseDuration -=
+        primaryChildFragment.treeBaseDuration as any as number;
+    }
+  }
+  return false;
 }
 
 // This is rare. As a part of completeWork, it would be compiled in every app.
@@ -1393,6 +1281,402 @@ function completeSuspenseListComponent(
   return null;
 }
 
+/** @noinline */
+function completeHoistable(
+  current: Fiber | null,
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+): null {
+  const newProps = workInProgress.pendingProps;
+  // The branching here is more complicated than you might expect because
+  // a HostHoistable sometimes corresponds to a Resource and sometimes
+  // corresponds to an Instance. It can also switch during an update.
+
+  const type = workInProgress.type;
+  const nextResource: Resource | null = workInProgress.memoizedState;
+  if (current === null) {
+    // We are mounting and must Update this Hoistable in this commit
+    workInProgress.flags |= LayoutStatic;
+    // @TODO refactor this block to create the instance here in complete
+    // phase if we are not hydrating.
+    markUpdate(workInProgress);
+    if (nextResource !== null) {
+      // This is a Hoistable Resource
+
+      // This must come at the very end of the complete phase.
+      bubbleProperties(workInProgress);
+      preloadResourceAndSuspendIfNeeded(
+        workInProgress,
+        nextResource,
+        type,
+        newProps,
+        renderLanes,
+      );
+      return null;
+    } else {
+      // This is a Hoistable Instance
+      // This must come at the very end of the complete phase.
+      bubbleProperties(workInProgress);
+      preloadInstanceAndSuspendIfNeeded(
+        workInProgress,
+        type,
+        null,
+        newProps,
+        renderLanes,
+      );
+      return null;
+    }
+  } else {
+    // This is an update.
+    if (nextResource) {
+      // This is a Resource
+      if (nextResource !== current.memoizedState) {
+        // we have a new Resource. we need to update
+        markUpdate(workInProgress);
+        // This must come at the very end of the complete phase.
+        bubbleProperties(workInProgress);
+        // This must come at the very end of the complete phase, because it might
+        // throw to suspend, and if the resource immediately loads, the work loop
+        // will resume rendering as if the work-in-progress completed. So it must
+        // fully complete.
+        preloadResourceAndSuspendIfNeeded(
+          workInProgress,
+          nextResource,
+          type,
+          newProps,
+          renderLanes,
+        );
+        return null;
+      } else {
+        // This must come at the very end of the complete phase.
+        bubbleProperties(workInProgress);
+        workInProgress.flags &= ~MaySuspendCommit;
+        return null;
+      }
+    } else {
+      const oldProps = current.memoizedProps;
+      // This is an Instance
+      // We may have props to update on the Hoistable instance.
+      if (supportsMutation) {
+        if (oldProps !== newProps) {
+          markUpdate(workInProgress);
+        }
+      } else {
+        // We use the updateHostComponent path because it produces
+        // the update queue we need for Hoistables.
+        updateHostComponent(
+          current,
+          workInProgress,
+          type,
+          newProps,
+          renderLanes,
+        );
+      }
+      // This must come at the very end of the complete phase.
+      bubbleProperties(workInProgress);
+      preloadInstanceAndSuspendIfNeeded(
+        workInProgress,
+        type,
+        oldProps,
+        newProps,
+        renderLanes,
+      );
+      return null;
+    }
+  }
+}
+
+// See commitMutationEffectsOnRareFiber.
+/** @noinline */
+function completeRareWork(
+  current: Fiber | null,
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+): Fiber | null {
+  const newProps = workInProgress.pendingProps;
+  switch (workInProgress.tag) {
+    case HostHoistable: {
+      if (supportsResources) {
+        return completeHoistable(current, workInProgress, renderLanes);
+      }
+      break;
+    }
+    case HostSingleton: {
+      if (supportsSingletons) {
+        popHostContext(workInProgress);
+        const rootContainerInstance = getRootHostContainer();
+        const type = workInProgress.type;
+        if (current !== null && workInProgress.stateNode != null) {
+          if (supportsMutation) {
+            const oldProps = current.memoizedProps;
+            if (oldProps !== newProps) {
+              markUpdate(workInProgress);
+            }
+          } else {
+            updateHostComponent(
+              current,
+              workInProgress,
+              type,
+              newProps,
+              renderLanes,
+            );
+          }
+        } else {
+          if (!newProps) {
+            if (workInProgress.stateNode === null) {
+              throw new Error(
+                'We must have new props for new mounts. This error is likely ' +
+                  'caused by a bug in React. Please file an issue.',
+              );
+            }
+
+            // This can happen when we abort work.
+            bubbleProperties(workInProgress);
+            // Host Components act as their own View Transitions which doesn't run enter/exit animations.
+            // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
+            workInProgress.subtreeFlags &= ~ViewTransitionStatic;
+            return null;
+          }
+
+          const currentHostContext = getHostContext();
+          const wasHydrated = popHydrationState(workInProgress);
+          let instance: Instance;
+          if (wasHydrated) {
+            // We ignore the boolean indicating there is an updateQueue because
+            // it is used only to set text children and HostSingletons do not
+            // use them.
+            hydration.prepareToHydrateHostInstance(
+              workInProgress,
+              currentHostContext,
+            );
+            instance = workInProgress.stateNode;
+          } else {
+            instance = resolveSingletonInstance(
+              type,
+              newProps,
+              rootContainerInstance,
+              currentHostContext,
+              true,
+            );
+            workInProgress.stateNode = instance;
+            markUpdate(workInProgress);
+          }
+        }
+        bubbleProperties(workInProgress);
+        // Host Components act as their own View Transitions which doesn't run enter/exit animations.
+        // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
+        workInProgress.subtreeFlags &= ~ViewTransitionStatic;
+        return null;
+      }
+      break;
+    }
+    case ActivityComponent:
+    case SuspenseComponent: {
+      const nextState: null | SuspenseState = workInProgress.memoizedState;
+      if (nextState !== null) {
+        workInProgress.flags |= ContextStatic;
+      }
+
+      if (
+        (hydration as any) !== null &&
+        (current === null ||
+          (current.memoizedState !== null &&
+            current.memoizedState.dehydrated !== null)) &&
+        !hydration.completeDehydratedBoundary(current, workInProgress)
+      ) {
+        popSuspenseHandler(workInProgress);
+        // Either this is the initial render, or something suspended. If something was left
+        // in the HTML that didn't hydrate, it's a mismatch, and it renders on the client.
+        return workInProgress.flags & ForceClientRender ? workInProgress : null;
+      }
+
+      if (workInProgress.tag === ActivityComponent) {
+        if (
+          (hydration as any) !== null &&
+          current !== null &&
+          current.memoizedState !== null &&
+          (workInProgress.flags & DidCapture) !== NoFlags
+        ) {
+          // While it renders on the client, it has no handler. So a parent should have
+          // handled what suspended.
+          throw new Error(
+            'Client rendering an Activity suspended it again. This is a bug in React.',
+          );
+        }
+        bubbleProperties(workInProgress);
+        return null;
+      }
+
+      popSuspenseHandler(workInProgress);
+
+      if ((workInProgress.flags & DidCapture) !== NoFlags) {
+        // Something suspended. Re-render with the fallback children.
+        workInProgress.lanes = renderLanes;
+        if (
+          enableProfilerTimer &&
+          (workInProgress.mode & ProfileMode) !== NoMode
+        ) {
+          transferActualDuration(workInProgress);
+        }
+        // Don't bubble properties in this case.
+        return workInProgress;
+      }
+
+      const nextDidTimeout = nextState !== null;
+      const prevDidTimeout =
+        current !== null &&
+        (current.memoizedState as null | SuspenseState) !== null;
+
+      // If the suspended state of the boundary changes, we need to schedule
+      // a passive effect, which is when we process the transitions
+      if (nextDidTimeout !== prevDidTimeout) {
+        // If the suspended state of the boundary changes, we need to schedule
+        // an effect to toggle the subtree's visibility. When we switch from
+        // fallback -> primary, the inner Offscreen fiber schedules this effect
+        // as part of its normal complete phase. But when we switch from
+        // primary -> fallback, the inner Offscreen fiber does not have a complete
+        // phase. So we need to schedule its effect here.
+        //
+        // We also use this flag to connect/disconnect the effects, but the same
+        // logic applies: when re-connecting, the Offscreen fiber's complete
+        // phase will handle scheduling the effect. It's only when the fallback
+        // is active that we have to do anything special.
+        if (nextDidTimeout) {
+          const offscreenFiber: Fiber = workInProgress.child as any;
+          offscreenFiber.flags |= Visibility;
+        }
+      }
+      if (
+        enableSuspenseThrottleConfig &&
+        prevDidTimeout &&
+        current !== null &&
+        current.memoizedState.dehydrated === null &&
+        !isCurrentTreeHidden()
+      ) {
+        // Only visible fallbacks have an independent deadline. A hidden
+        // child cannot reveal until its parent does.
+        trackSuspenseBoundaryRetry(workInProgress, nextDidTimeout);
+      }
+
+      const retryQueue: RetryQueue | null = workInProgress.updateQueue as any;
+      scheduleRetryEffect(workInProgress, retryQueue);
+
+      bubbleProperties(workInProgress);
+      if (enableProfilerTimer) {
+        if ((workInProgress.mode & ProfileMode) !== NoMode) {
+          if (nextDidTimeout) {
+            // Don't count time spent in a timed out Suspense subtree as part of the base duration.
+            const primaryChildFragment = workInProgress.child;
+            if (primaryChildFragment !== null) {
+              // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
+              workInProgress.treeBaseDuration -=
+                primaryChildFragment.treeBaseDuration as any as number;
+            }
+          }
+        }
+      }
+      return null;
+    }
+    case HostPortal:
+      popHostContainer(workInProgress);
+      updateHostContainer(current, workInProgress);
+      if (current === null) {
+        preparePortalMount(workInProgress.stateNode.containerInfo);
+      }
+      workInProgress.flags |= PortalStatic;
+      bubbleProperties(workInProgress);
+      return null;
+    case SuspenseListComponent:
+      return completeSuspenseListComponent(
+        current,
+        workInProgress,
+        renderLanes,
+      );
+    case OffscreenComponent: {
+      popSuspenseHandler(workInProgress);
+      popHiddenContext(workInProgress);
+      const nextState: OffscreenState | null = workInProgress.memoizedState;
+      const nextIsHidden = nextState !== null;
+      if (nextIsHidden) {
+        // Its parent only knows what's in here after that has rendered.
+        workInProgress.flags |= ContextStatic;
+      }
+
+      // Schedule a Visibility effect if the visibility has changed
+      if (current !== null) {
+        const prevState: OffscreenState | null = current.memoizedState;
+        const prevIsHidden = prevState !== null;
+        if (prevIsHidden !== nextIsHidden) {
+          workInProgress.flags |= Visibility;
+        }
+      } else {
+        // On initial mount, we only need a Visibility effect if the tree
+        // is hidden.
+        if (nextIsHidden) {
+          workInProgress.flags |= Visibility;
+        }
+      }
+
+      if (!nextIsHidden) {
+        bubbleProperties(workInProgress);
+      } else {
+        // Don't bubble properties for hidden children unless we're rendering
+        // at offscreen priority.
+        if (
+          includesSomeLane(renderLanes, OffscreenLane as Lane) &&
+          // Also don't bubble if the tree suspended
+          (workInProgress.flags & DidCapture) === NoLanes
+        ) {
+          bubbleProperties(workInProgress);
+          // Check if there was an insertion or update in the hidden subtree.
+          // If so, we need to hide those nodes in the commit phase, so
+          // schedule a visibility effect.
+          if (workInProgress.subtreeFlags & (Placement | Update | HostUpdate)) {
+            workInProgress.flags |= Visibility;
+          }
+        }
+      }
+
+      const offscreenQueue: OffscreenQueue | null =
+        workInProgress.updateQueue as any;
+      // It also has to try again if only a stylesheet suspended. There's no queue then.
+      scheduleRetryEffect(
+        workInProgress,
+        offscreenQueue !== null ? offscreenQueue.retryQueue : null,
+      );
+
+      return null;
+    }
+    case ViewTransitionComponent: {
+      // We're a component that might need an exit transition. This flag will
+      // bubble up to the parent tree to indicate that there's a child that
+      // might need an exit View Transition upon unmount.
+      workInProgress.flags |= ViewTransitionStatic | LayoutStatic;
+      if (enableViewTransitionParentEnterExit) {
+        const props = workInProgress.pendingProps;
+        if (
+          props.parentEnter !== undefined ||
+          props.parentExit !== undefined ||
+          props.onParentEnter != null ||
+          props.onParentExit != null ||
+          props.onGestureParentEnter != null ||
+          props.onGestureParentExit != null
+        ) {
+          workInProgress.flags |= ViewTransitionStaticParent;
+        } else {
+          workInProgress.flags &= ~ViewTransitionStaticParent;
+        }
+      }
+      bubbleProperties(workInProgress);
+      return null;
+    }
+  }
+  throw new Error(
+    `Unknown unit of work tag (${workInProgress.tag}). This error is likely caused by a bug in ` +
+      'React. Please file an issue.',
+  );
+}
+
 function completeWork(
   current: Fiber | null,
   workInProgress: Fiber,
@@ -1462,176 +1746,6 @@ function completeWork(
       updateHostContainer(current, workInProgress);
       bubbleProperties(workInProgress);
       return null;
-    }
-    case HostHoistable: {
-      if (supportsResources) {
-        // The branching here is more complicated than you might expect because
-        // a HostHoistable sometimes corresponds to a Resource and sometimes
-        // corresponds to an Instance. It can also switch during an update.
-
-        const type = workInProgress.type;
-        const nextResource: Resource | null = workInProgress.memoizedState;
-        if (current === null) {
-          // We are mounting and must Update this Hoistable in this commit
-          workInProgress.flags |= LayoutStatic;
-          // @TODO refactor this block to create the instance here in complete
-          // phase if we are not hydrating.
-          markUpdate(workInProgress);
-          if (nextResource !== null) {
-            // This is a Hoistable Resource
-
-            // This must come at the very end of the complete phase.
-            bubbleProperties(workInProgress);
-            preloadResourceAndSuspendIfNeeded(
-              workInProgress,
-              nextResource,
-              type,
-              newProps,
-              renderLanes,
-            );
-            return null;
-          } else {
-            // This is a Hoistable Instance
-            // This must come at the very end of the complete phase.
-            bubbleProperties(workInProgress);
-            preloadInstanceAndSuspendIfNeeded(
-              workInProgress,
-              type,
-              null,
-              newProps,
-              renderLanes,
-            );
-            return null;
-          }
-        } else {
-          // This is an update.
-          if (nextResource) {
-            // This is a Resource
-            if (nextResource !== current.memoizedState) {
-              // we have a new Resource. we need to update
-              markUpdate(workInProgress);
-              // This must come at the very end of the complete phase.
-              bubbleProperties(workInProgress);
-              // This must come at the very end of the complete phase, because it might
-              // throw to suspend, and if the resource immediately loads, the work loop
-              // will resume rendering as if the work-in-progress completed. So it must
-              // fully complete.
-              preloadResourceAndSuspendIfNeeded(
-                workInProgress,
-                nextResource,
-                type,
-                newProps,
-                renderLanes,
-              );
-              return null;
-            } else {
-              // This must come at the very end of the complete phase.
-              bubbleProperties(workInProgress);
-              workInProgress.flags &= ~MaySuspendCommit;
-              return null;
-            }
-          } else {
-            const oldProps = current.memoizedProps;
-            // This is an Instance
-            // We may have props to update on the Hoistable instance.
-            if (supportsMutation) {
-              if (oldProps !== newProps) {
-                markUpdate(workInProgress);
-              }
-            } else {
-              // We use the updateHostComponent path because it produces
-              // the update queue we need for Hoistables.
-              updateHostComponent(
-                current,
-                workInProgress,
-                type,
-                newProps,
-                renderLanes,
-              );
-            }
-            // This must come at the very end of the complete phase.
-            bubbleProperties(workInProgress);
-            preloadInstanceAndSuspendIfNeeded(
-              workInProgress,
-              type,
-              oldProps,
-              newProps,
-              renderLanes,
-            );
-            return null;
-          }
-        }
-      }
-      // Fall through
-    }
-    case HostSingleton: {
-      if (supportsSingletons) {
-        popHostContext(workInProgress);
-        const rootContainerInstance = getRootHostContainer();
-        const type = workInProgress.type;
-        if (current !== null && workInProgress.stateNode != null) {
-          if (supportsMutation) {
-            const oldProps = current.memoizedProps;
-            if (oldProps !== newProps) {
-              markUpdate(workInProgress);
-            }
-          } else {
-            updateHostComponent(
-              current,
-              workInProgress,
-              type,
-              newProps,
-              renderLanes,
-            );
-          }
-        } else {
-          if (!newProps) {
-            if (workInProgress.stateNode === null) {
-              throw new Error(
-                'We must have new props for new mounts. This error is likely ' +
-                  'caused by a bug in React. Please file an issue.',
-              );
-            }
-
-            // This can happen when we abort work.
-            bubbleProperties(workInProgress);
-            // Host Components act as their own View Transitions which doesn't run enter/exit animations.
-            // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
-            workInProgress.subtreeFlags &= ~ViewTransitionStatic;
-            return null;
-          }
-
-          const currentHostContext = getHostContext();
-          const wasHydrated = popHydrationState(workInProgress);
-          let instance: Instance;
-          if (wasHydrated) {
-            // We ignore the boolean indicating there is an updateQueue because
-            // it is used only to set text children and HostSingletons do not
-            // use them.
-            hydration.prepareToHydrateHostInstance(
-              workInProgress,
-              currentHostContext,
-            );
-            instance = workInProgress.stateNode;
-          } else {
-            instance = resolveSingletonInstance(
-              type,
-              newProps,
-              rootContainerInstance,
-              currentHostContext,
-              true,
-            );
-            workInProgress.stateNode = instance;
-            markUpdate(workInProgress);
-          }
-        }
-        bubbleProperties(workInProgress);
-        // Host Components act as their own View Transitions which doesn't run enter/exit animations.
-        // We clear any ViewTransitionStatic flag bubbled from inner View Transitions.
-        workInProgress.subtreeFlags &= ~ViewTransitionStatic;
-        return null;
-      }
-      // Fall through
     }
     case HostComponent: {
       popHostContext(workInProgress);
@@ -1776,267 +1890,15 @@ function completeWork(
       bubbleProperties(workInProgress);
       return null;
     }
-    case ActivityComponent: {
-      const nextState: null | ActivityState = workInProgress.memoizedState;
-      if (nextState !== null) {
-        workInProgress.flags |= ContextStatic;
-      }
-
-      if (
-        (hydration as any) !== null &&
-        (current === null || current.memoizedState !== null)
-      ) {
-        const fallthroughToNormalOffscreenPath =
-          hydration.completeDehydratedActivityBoundary(
-            current,
-            workInProgress,
-            nextState,
-          );
-        if (!fallthroughToNormalOffscreenPath) {
-          if (workInProgress.flags & ForceClientRender) {
-            popSuspenseHandler(workInProgress);
-            // Special case. There were remaining unhydrated nodes. We treat
-            // this as a mismatch. Revert to client rendering.
-            return workInProgress;
-          } else {
-            popSuspenseHandler(workInProgress);
-            // Did not finish hydrating, either because this is the initial
-            // render or because something suspended.
-            return null;
-          }
-        }
-
-        if ((workInProgress.flags & DidCapture) !== NoFlags) {
-          // We called retryActivityComponentWithoutHydrating and tried client rendering
-          // but now we suspended again. We should never arrive here because we should
-          // not have pushed a suspense handler during that second pass and it should
-          // instead have suspended above.
-          throw new Error(
-            'Client rendering an Activity suspended it again. This is a bug in React.',
-          );
-        }
-
-        // Continue with the normal Activity path.
-      }
-
-      bubbleProperties(workInProgress);
-      return null;
-    }
-    case SuspenseComponent: {
-      const nextState: null | SuspenseState = workInProgress.memoizedState;
-      if (nextState !== null) {
-        workInProgress.flags |= ContextStatic;
-      }
-
-      // Special path for dehydrated boundaries. We may eventually move this
-      // to its own fiber type so that we can add other kinds of hydration
-      // boundaries that aren't associated with a Suspense tree. In anticipation
-      // of such a refactor, all the hydration logic is contained in
-      // this branch.
-      if (
-        (hydration as any) !== null &&
-        (current === null ||
-          (current.memoizedState !== null &&
-            current.memoizedState.dehydrated !== null))
-      ) {
-        const fallthroughToNormalSuspensePath =
-          hydration.completeDehydratedSuspenseBoundary(
-            current,
-            workInProgress,
-            nextState,
-          );
-        if (!fallthroughToNormalSuspensePath) {
-          if (workInProgress.flags & ForceClientRender) {
-            popSuspenseHandler(workInProgress);
-            // Special case. There were remaining unhydrated nodes. We treat
-            // this as a mismatch. Revert to client rendering.
-            return workInProgress;
-          } else {
-            popSuspenseHandler(workInProgress);
-            // Did not finish hydrating, either because this is the initial
-            // render or because something suspended.
-            return null;
-          }
-        }
-
-        // Continue with the normal Suspense path.
-      }
-
-      popSuspenseHandler(workInProgress);
-
-      if ((workInProgress.flags & DidCapture) !== NoFlags) {
-        // Something suspended. Re-render with the fallback children.
-        workInProgress.lanes = renderLanes;
-        if (
-          enableProfilerTimer &&
-          (workInProgress.mode & ProfileMode) !== NoMode
-        ) {
-          transferActualDuration(workInProgress);
-        }
-        // Don't bubble properties in this case.
-        return workInProgress;
-      }
-
-      const nextDidTimeout = nextState !== null;
-      const prevDidTimeout =
-        current !== null &&
-        (current.memoizedState as null | SuspenseState) !== null;
-
-      // If the suspended state of the boundary changes, we need to schedule
-      // a passive effect, which is when we process the transitions
-      if (nextDidTimeout !== prevDidTimeout) {
-        // If the suspended state of the boundary changes, we need to schedule
-        // an effect to toggle the subtree's visibility. When we switch from
-        // fallback -> primary, the inner Offscreen fiber schedules this effect
-        // as part of its normal complete phase. But when we switch from
-        // primary -> fallback, the inner Offscreen fiber does not have a complete
-        // phase. So we need to schedule its effect here.
-        //
-        // We also use this flag to connect/disconnect the effects, but the same
-        // logic applies: when re-connecting, the Offscreen fiber's complete
-        // phase will handle scheduling the effect. It's only when the fallback
-        // is active that we have to do anything special.
-        if (nextDidTimeout) {
-          const offscreenFiber: Fiber = workInProgress.child as any;
-          offscreenFiber.flags |= Visibility;
-        }
-      }
-      if (
-        enableSuspenseThrottleConfig &&
-        prevDidTimeout &&
-        current !== null &&
-        current.memoizedState.dehydrated === null &&
-        !isCurrentTreeHidden()
-      ) {
-        // Only visible fallbacks have an independent deadline. A hidden
-        // child cannot reveal until its parent does.
-        trackSuspenseBoundaryRetry(workInProgress, nextDidTimeout);
-      }
-
-      const retryQueue: RetryQueue | null = workInProgress.updateQueue as any;
-      scheduleRetryEffect(workInProgress, retryQueue);
-
-      bubbleProperties(workInProgress);
-      if (enableProfilerTimer) {
-        if ((workInProgress.mode & ProfileMode) !== NoMode) {
-          if (nextDidTimeout) {
-            // Don't count time spent in a timed out Suspense subtree as part of the base duration.
-            const primaryChildFragment = workInProgress.child;
-            if (primaryChildFragment !== null) {
-              // $FlowFixMe[unsafe-arithmetic] Flow doesn't support type casting in combination with the -= operator
-              workInProgress.treeBaseDuration -=
-                primaryChildFragment.treeBaseDuration as any as number;
-            }
-          }
-        }
-      }
-      return null;
-    }
-    case HostPortal:
-      popHostContainer(workInProgress);
-      updateHostContainer(current, workInProgress);
-      if (current === null) {
-        preparePortalMount(workInProgress.stateNode.containerInfo);
-      }
-      workInProgress.flags |= PortalStatic;
-      bubbleProperties(workInProgress);
-      return null;
     case ContextProvider:
       // Pop provider fiber
       const context: ReactContext<any> = workInProgress.type;
       popProvider(context, workInProgress);
       bubbleProperties(workInProgress);
       return null;
-    case SuspenseListComponent:
-      return completeSuspenseListComponent(
-        current,
-        workInProgress,
-        renderLanes,
-      );
-    case OffscreenComponent: {
-      popSuspenseHandler(workInProgress);
-      popHiddenContext(workInProgress);
-      const nextState: OffscreenState | null = workInProgress.memoizedState;
-      const nextIsHidden = nextState !== null;
-      if (nextIsHidden) {
-        // Its parent only knows what's in here after that has rendered.
-        workInProgress.flags |= ContextStatic;
-      }
-
-      // Schedule a Visibility effect if the visibility has changed
-      if (current !== null) {
-        const prevState: OffscreenState | null = current.memoizedState;
-        const prevIsHidden = prevState !== null;
-        if (prevIsHidden !== nextIsHidden) {
-          workInProgress.flags |= Visibility;
-        }
-      } else {
-        // On initial mount, we only need a Visibility effect if the tree
-        // is hidden.
-        if (nextIsHidden) {
-          workInProgress.flags |= Visibility;
-        }
-      }
-
-      if (!nextIsHidden) {
-        bubbleProperties(workInProgress);
-      } else {
-        // Don't bubble properties for hidden children unless we're rendering
-        // at offscreen priority.
-        if (
-          includesSomeLane(renderLanes, OffscreenLane as Lane) &&
-          // Also don't bubble if the tree suspended
-          (workInProgress.flags & DidCapture) === NoLanes
-        ) {
-          bubbleProperties(workInProgress);
-          // Check if there was an insertion or update in the hidden subtree.
-          // If so, we need to hide those nodes in the commit phase, so
-          // schedule a visibility effect.
-          if (workInProgress.subtreeFlags & (Placement | Update | HostUpdate)) {
-            workInProgress.flags |= Visibility;
-          }
-        }
-      }
-
-      const offscreenQueue: OffscreenQueue | null =
-        workInProgress.updateQueue as any;
-      // It also has to try again if only a stylesheet suspended. There's no queue then.
-      scheduleRetryEffect(
-        workInProgress,
-        offscreenQueue !== null ? offscreenQueue.retryQueue : null,
-      );
-
-      return null;
-    }
-    case ViewTransitionComponent: {
-      // We're a component that might need an exit transition. This flag will
-      // bubble up to the parent tree to indicate that there's a child that
-      // might need an exit View Transition upon unmount.
-      workInProgress.flags |= ViewTransitionStatic | LayoutStatic;
-      if (enableViewTransitionParentEnterExit) {
-        const props = workInProgress.pendingProps;
-        if (
-          props.parentEnter !== undefined ||
-          props.parentExit !== undefined ||
-          props.onParentEnter != null ||
-          props.onParentExit != null ||
-          props.onGestureParentEnter != null ||
-          props.onGestureParentExit != null
-        ) {
-          workInProgress.flags |= ViewTransitionStaticParent;
-        } else {
-          workInProgress.flags &= ~ViewTransitionStaticParent;
-        }
-      }
-      bubbleProperties(workInProgress);
-      return null;
-    }
+    default:
+      return completeRareWork(current, workInProgress, renderLanes);
   }
-
-  throw new Error(
-    `Unknown unit of work tag (${workInProgress.tag}). This error is likely caused by a bug in ` +
-      'React. Please file an issue.',
-  );
 }
 
 export {completeWork};

@@ -275,6 +275,26 @@ export function throwWhileHydrating(
 ): void {
   markDidThrowWhileHydratingDEV();
   const hydrationBoundary = getSuspenseHandler();
+  // Even though the user may not be affected by this error, we should
+  // still log it so it can be fixed.
+  if (value !== HydrationMismatchException) {
+    queueHydrationError(
+      createCapturedValueAtFiber(
+        hydrationBoundary !== null
+          ? new Error(
+              'There was an error while hydrating but React was able to recover by ' +
+                'instead client rendering from the nearest Suspense boundary.',
+              {cause: value},
+            )
+          : new Error(
+              'There was an error while hydrating but React was able to recover by ' +
+                'instead client rendering the entire root.',
+              {cause: value},
+            ),
+        sourceFiber,
+      ),
+    );
+  }
   // If the error was thrown during hydration, we may be able to recover by
   // discarding the dehydrated content and switching to a client render.
   // Instead of surfacing the error, find the nearest Suspense boundary
@@ -293,30 +313,7 @@ export function throwWhileHydrating(
       hydrationBoundary.flags |= ForceClientRender;
     }
     markSuspenseBoundaryShouldCapture(hydrationBoundary, rootRenderLanes);
-
-    // Even though the user may not be affected by this error, we should
-    // still log it so it can be fixed.
-    if (value !== HydrationMismatchException) {
-      const wrapperError = new Error(
-        'There was an error while hydrating but React was able to recover by ' +
-          'instead client rendering from the nearest Suspense boundary.',
-        {cause: value},
-      );
-      queueHydrationError(
-        createCapturedValueAtFiber(wrapperError, sourceFiber),
-      );
-    }
   } else {
-    if (value !== HydrationMismatchException) {
-      const wrapperError = new Error(
-        'There was an error while hydrating but React was able to recover by ' +
-          'instead client rendering the entire root.',
-        {cause: value},
-      );
-      queueHydrationError(
-        createCapturedValueAtFiber(wrapperError, sourceFiber),
-      );
-    }
     const workInProgress: Fiber = (root.current as any).alternate;
     // Schedule an update at the root to log the error but this shouldn't
     // actually happen because we should recover.
