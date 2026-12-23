@@ -2665,9 +2665,11 @@ const detachedOutputs: Map<Element, null | string> = new Map();
 export function detachOutputs(form: HTMLFormElement): void {
   // A field can have the name "elements", and form.elements would be that field.
   const fields: any = Reflect.get(HTMLFormElement.prototype, 'elements', form);
-  Array.from(fields).forEach((field: any) => {
+  // From the end, because the ones that leave the form aren't in the list anymore.
+  for (let i = fields.length - 1; i >= 0; i--) {
+    const field = fields[i];
     if (field.localName !== 'output') {
-      return;
+      continue;
     }
     const props: any = getFiberCurrentPropsFromNode(field);
     if (
@@ -2680,7 +2682,7 @@ export function detachOutputs(form: HTMLFormElement): void {
       detachedOutputs.set(field, field.getAttribute('form'));
       field.setAttribute('form', '');
     }
-  });
+  }
   if (detachedOutputs.size > 0) {
     // The browser resets the form after this event, and doesn't tell when it's done.
     setTimeout(attachOutputs);
