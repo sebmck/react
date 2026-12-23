@@ -7,7 +7,7 @@
 
 import {ATTRIBUTE_NAME_CHAR} from './isAttributeNameSafe';
 import validAriaProperties from './validAriaProperties';
-import hasOwnProperty from 'shared/hasOwnProperty';
+import hasOwn from 'shared/hasOwn';
 
 const warnedProperties = {};
 const rARIA = new RegExp('^(aria)-[' + ATTRIBUTE_NAME_CHAR + ']*$');
@@ -15,7 +15,7 @@ const rARIACamel = new RegExp('^(aria)[A-Z][' + ATTRIBUTE_NAME_CHAR + ']*$');
 
 function validateProperty(tagName, name) {
   if (__DEV__) {
-    if (hasOwnProperty.call(warnedProperties, name) && warnedProperties[name]) {
+    if (hasOwn(warnedProperties, name) && warnedProperties[name]) {
       return true;
     }
 

@@ -7,7 +7,7 @@
  * @flow
  */
 
-import hasOwnProperty from 'shared/hasOwnProperty';
+import hasOwn from 'shared/hasOwn';
 
 const ATTRIBUTE_NAME_START_CHAR =
   ':A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD';
@@ -22,10 +22,10 @@ const illegalAttributeNameCache: {[string]: boolean} = {};
 const validatedAttributeNameCache: {[string]: boolean} = {};
 
 export default function isAttributeNameSafe(attributeName: string): boolean {
-  if (hasOwnProperty.call(validatedAttributeNameCache, attributeName)) {
+  if (hasOwn(validatedAttributeNameCache, attributeName)) {
     return true;
   }
-  if (hasOwnProperty.call(illegalAttributeNameCache, attributeName)) {
+  if (hasOwn(illegalAttributeNameCache, attributeName)) {
     return false;
   }
   if (VALID_ATTRIBUTE_NAME_REGEX.test(attributeName)) {

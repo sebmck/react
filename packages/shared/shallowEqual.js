@@ -8,7 +8,7 @@
  */
 
 import is from './objectIs';
-import hasOwnProperty from './hasOwnProperty';
+import hasOwn from './hasOwn';
 
 /**
  * Performs equality by iterating through keys on an object and returning false
@@ -40,7 +40,7 @@ function shallowEqual(objA: mixed, objB: mixed): boolean {
   for (let i = 0; i < keysA.length; i++) {
     const currentKey = keysA[i];
     if (
-      !hasOwnProperty.call(objB, currentKey) ||
+      !hasOwn(objB, currentKey) ||
       // $FlowFixMe[incompatible-use] lost refinement of `objB`
       !is(objA[currentKey], objB[currentKey])
     ) {

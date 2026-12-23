@@ -12,7 +12,7 @@ import {
   isDebugValueGetter,
 } from 'shared/ReactFlightPropertyAccess';
 
-import hasOwnProperty from 'shared/hasOwnProperty';
+import hasOwn from 'shared/hasOwn';
 import isArray from 'shared/isArray';
 import {REACT_ELEMENT_TYPE} from './ReactSymbols';
 import getComponentNameFromType from './getComponentNameFromType';
@@ -99,7 +99,7 @@ export function addObjectToProperties(
   }
   let addedProperties = 0;
   for (const key in object) {
-    if (hasOwnProperty.call(object, key) && key[0] !== '_') {
+    if (hasOwn(object, key) && key[0] !== '_') {
       addedProperties++;
       const value = readPropertyWithoutGetter(object, key);
       addValueToProperties(key, value, properties, indent, prefix);
@@ -120,7 +120,7 @@ export function addObjectToProperties(
 
 function readReactElementTypeof(value: Object): mixed {
   // Prevents dotting into $$typeof in opaque origin windows.
-  return '$$typeof' in value && hasOwnProperty.call(value, '$$typeof')
+  return '$$typeof' in value && hasOwn(value, '$$typeof')
     ? value.$$typeof
     : undefined;
 }
@@ -176,10 +176,7 @@ export function addValueToProperties(
               ) {
                 hasChildren = true;
               }
-            } else if (
-              hasOwnProperty.call(props, propKey) &&
-              propKey[0] !== '_'
-            ) {
+            } else if (hasOwn(props, propKey) && propKey[0] !== '_') {
               addValueToProperties(
                 propKey,
                 readPropertyWithoutGetter(props, propKey),

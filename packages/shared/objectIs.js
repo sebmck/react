@@ -7,7 +7,9 @@
  * @flow
  */
 
-// $FlowFixMe[method-unbinding]
-const objectIs: (x: any, y: any) => boolean = Object.is;
+// See hasOwn.
+function objectIs(x: any, y: any): boolean {
+  return Object.is(x, y);
+}
 
 export default objectIs;

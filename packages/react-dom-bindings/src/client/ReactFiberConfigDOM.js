@@ -33,7 +33,7 @@ import {setSrcObject} from './ReactDOMSrcObject';
 import {getCurrentRootHostContainer} from 'react-reconciler/src/ReactFiberHostContext';
 import {runWithFiberInDEV} from 'react-reconciler/src/ReactCurrentFiber';
 
-import hasOwnProperty from 'shared/hasOwnProperty';
+import hasOwn from 'shared/hasOwn';
 import {checkAttributeStringCoercion} from 'shared/CheckStringCoercion';
 import {REACT_CONTEXT_TYPE} from 'shared/ReactSymbols';
 
@@ -573,7 +573,7 @@ export function createInstance(
           // $FlowFixMe[method-unbinding]
           Object.prototype.toString.call(domElement) ===
             '[object HTMLUnknownElement]' &&
-          !hasOwnProperty.call(warnedUnknownTags, type)
+          !hasOwn(warnedUnknownTags, type)
         ) {
           warnedUnknownTags[type] = true;
           console.error(
@@ -5403,7 +5403,7 @@ function describeLinkForResourceErrorDEV(props: any) {
     if (typeof props.rel === 'string') {
       describedProps++;
       description += ` rel="${props.rel}"`;
-    } else if (hasOwnProperty.call(props, 'rel')) {
+    } else if (hasOwn(props, 'rel')) {
       describedProps++;
       description += ` rel="${
         props.rel === null ? 'null' : 'invalid type ' + typeof props.rel
@@ -5412,7 +5412,7 @@ function describeLinkForResourceErrorDEV(props: any) {
     if (typeof props.href === 'string') {
       describedProps++;
       description += ` href="${props.href}"`;
-    } else if (hasOwnProperty.call(props, 'href')) {
+    } else if (hasOwn(props, 'href')) {
       describedProps++;
       description += ` href="${
         props.href === null ? 'null' : 'invalid type ' + typeof props.href
@@ -5421,7 +5421,7 @@ function describeLinkForResourceErrorDEV(props: any) {
     if (typeof props.precedence === 'string') {
       describedProps++;
       description += ` precedence="${props.precedence}"`;
-    } else if (hasOwnProperty.call(props, 'precedence')) {
+    } else if (hasOwn(props, 'precedence')) {
       describedProps++;
       description += ` precedence={${
         props.precedence === null

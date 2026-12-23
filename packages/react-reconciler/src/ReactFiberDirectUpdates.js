@@ -15,7 +15,7 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {EarlyRender} from './ReactFiberEarlyRender';
 
-import hasOwnProperty from 'shared/hasOwnProperty';
+import hasOwn from 'shared/hasOwn';
 import isArray from 'shared/isArray';
 import is from 'shared/objectIs';
 import {
@@ -26,9 +26,9 @@ import {
 import shallowEqual from 'shared/shallowEqual';
 import {
   REACT_ELEMENT_TYPE,
-  REACT_FRAGMENT_TYPE,
-  REACT_OPTIMISTIC_KEY,
   REACT_PORTAL_TYPE,
+  isOptimisticKey,
+  isFragmentType,
 } from 'shared/ReactSymbols';
 
 import {isLazyType} from './ReactFiberThenable';
@@ -239,26 +239,15 @@ export function hasSameAttributes(prevProps: any, nextProps: any): boolean {
   }
   let count = 0;
   for (const name in nextProps) {
-    if (
-      name !== 'children' &&
-      name !== 'ref' &&
-      hasOwnProperty.call(nextProps, name)
-    ) {
-      if (
-        !is(prevProps[name], nextProps[name]) ||
-        !hasOwnProperty.call(prevProps, name)
-      ) {
+    if (name !== 'children' && name !== 'ref' && hasOwn(nextProps, name)) {
+      if (!is(prevProps[name], nextProps[name]) || !hasOwn(prevProps, name)) {
         return false;
       }
       count++;
     }
   }
   for (const name in prevProps) {
-    if (
-      name !== 'children' &&
-      name !== 'ref' &&
-      hasOwnProperty.call(prevProps, name)
-    ) {
+    if (name !== 'children' && name !== 'ref' && hasOwn(prevProps, name)) {
       count--;
     }
   }
@@ -1228,7 +1217,7 @@ function isSameFragment(fiber: Fiber, nextChild: any): boolean {
   const element: any = nextChild;
   return (
     element.$$typeof === REACT_ELEMENT_TYPE &&
-    element.type === REACT_FRAGMENT_TYPE &&
+    isFragmentType(element.type) &&
     element.key === fiber.key &&
     element.props.ref === undefined
   );
@@ -1239,7 +1228,7 @@ function isSameFragment(fiber: Fiber, nextChild: any): boolean {
 export function unwrapTopLevelFragment(children: any): any {
   return typeof children === 'object' &&
     children !== null &&
-    children.type === REACT_FRAGMENT_TYPE &&
+    isFragmentType(children.type) &&
     children.key === null &&
     children.props.ref === undefined
     ? children.props.children
@@ -1345,7 +1334,7 @@ function isReplaced(child: Fiber, nextChild: any): boolean {
     ? child.tag !== HostText
     : nextChild.$$typeof === REACT_ELEMENT_TYPE &&
         child.elementType !== nextChild.type &&
-        nextChild.type !== REACT_FRAGMENT_TYPE &&
+        !isFragmentType(nextChild.type) &&
         // It can be the same once it's loaded.
         !isLazyType(nextChild.type) &&
         !isLazyType(child.elementType) &&
@@ -1366,7 +1355,7 @@ function findPlaces(firstChild: Fiber): Map<string | number, Fiber> | null {
     const place = getPlace(child.key, child.index);
     if (
       places.has(place) ||
-      (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY)
+      (enableOptimisticKey && isOptimisticKey(child.key))
     ) {
       return null;
     }
@@ -1402,7 +1391,7 @@ function canRemoveDirectly(removed: Fiber, parent: Fiber): boolean {
   if (
     !canChangeChildrenDirectly(parent) ||
     // It could be the same as one with another key.
-    (enableOptimisticKey && removed.key === REACT_OPTIMISTIC_KEY) ||
+    (enableOptimisticKey && isOptimisticKey(removed.key)) ||
     !canRemoveTree(removed)
   ) {
     return false;
@@ -1425,7 +1414,7 @@ function addChild(
 ): boolean {
   if (
     !canChangeChildrenDirectly(parent) ||
-    (enableOptimisticKey && getKey(nextChild) === REACT_OPTIMISTIC_KEY) ||
+    (enableOptimisticKey && isOptimisticKey(getKey(nextChild))) ||
     (__DEV__ && isList && needsKeyWarning(nextChild))
   ) {
     return false;
@@ -1527,7 +1516,7 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
       child !== null &&
       !isSamePlace(child, nextChild, i, isList)
     ) {
-      if (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) {
+      if (enableOptimisticKey && isOptimisticKey(child.key)) {
         // It's the same as the next one, whatever key that has.
         return NeedsFiber;
       }
@@ -1586,7 +1575,7 @@ function updateChildren(parent: Fiber, children: any): DirectUpdateStatus {
       status = UpdatedDirectly;
       continue;
     }
-    if (enableOptimisticKey && existing.key === REACT_OPTIMISTIC_KEY) {
+    if (enableOptimisticKey && isOptimisticKey(existing.key)) {
       return NeedsFiber;
     }
     if (existing.index !== i) {
