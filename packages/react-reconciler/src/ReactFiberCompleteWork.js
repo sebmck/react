@@ -627,7 +627,13 @@ function scheduleRetryEffect(
   // We also use this mechanism for Suspensey Resources (e.g. stylesheets),
   // because those don't actually block the render phase, only the commit phase.
   // So we can start rendering even before the resources are ready.
-  if (workInProgress.flags & ScheduleRetry) {
+  if (
+    (workInProgress.flags & ScheduleRetry) !== NoFlags &&
+    // It's the same flag as StoreConsistency, which an Offscreen has if a component that
+    // reads a store is in its list of updates.
+    (workInProgress.tag !== OffscreenComponent ||
+      (workInProgress.flags & DidCapture) !== NoFlags)
+  ) {
     const retryLane =
       // TODO: This check should probably be moved into claimNextRetryLane
       // I also suspect that we need some further consolidation of offscreen
