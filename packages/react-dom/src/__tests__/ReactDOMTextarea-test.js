@@ -488,11 +488,12 @@ describe('ReactDOMTextarea', () => {
     expect(node.title).toBe('b');
     expect(node.value).toBe('text');
 
-    // Until someone types, new children show too, like a new default value.
+    // New children are only a new default value, as for a field that was created here.
     await act(() => {
       root.render(<textarea title="b">{['new']}</textarea>);
     });
-    expect(node.value).toBe('new');
+    expect(node.value).toBe('text');
+    expect(node.defaultValue).toBe('new');
     node.value = 'typed';
     await act(() => {
       root.render(<textarea title="c">text</textarea>);
@@ -500,6 +501,79 @@ describe('ReactDOMTextarea', () => {
     expect(node.value).toBe('typed');
     expect(node.defaultValue).toBe('text');
   });
+
+  it.each(['created', 'hydrated'])(
+    'keeps its text if only its default value changes after it was %s',
+    async how => {
+      spyOnDev(console, 'error').mockImplementation(() => {});
+      const texts = async (...elements) => {
+        const form = document.createElement('form');
+        let root;
+        if (how === 'hydrated') {
+          form.innerHTML = ReactDOMServer.renderToString(elements[0]);
+          await act(() => {
+            root = ReactDOMClient.hydrateRoot(form, elements[0]);
+          });
+        } else {
+          root = ReactDOMClient.createRoot(form);
+          await act(() => root.render(elements[0]));
+        }
+        const node = form.firstChild;
+        const values = [node.value];
+        for (let i = 1; i < elements.length; i++) {
+          await act(() => root.render(elements[i]));
+          values.push(node.value);
+        }
+        expect(form.firstChild).toBe(node);
+        form.reset();
+        return [...values, node.value];
+      };
+      const noop = () => {};
+      expect(
+        await texts(
+          <textarea value="a" onChange={noop} />,
+          <textarea value={null} onChange={noop} />,
+          <textarea />,
+        ),
+      ).toEqual(['a', 'a', 'a', '']);
+      expect(
+        await texts(
+          <textarea defaultValue="a" />,
+          <textarea defaultValue="b" />,
+        ),
+      ).toEqual(['a', 'a', 'b']);
+      expect(
+        await texts(<textarea>a</textarea>, <textarea>b</textarea>),
+      ).toEqual(['a', 'a', 'b']);
+      // Numbers were never kept.
+      expect(
+        await texts(
+          <textarea defaultValue={1} />,
+          <textarea defaultValue={2} />,
+        ),
+      ).toEqual(['1', '2', '2']);
+      // An empty one shows a text that comes later.
+      expect(
+        await texts(
+          <textarea />,
+          <textarea defaultValue="b" />,
+          <textarea defaultValue="c" />,
+        ),
+      ).toEqual(['', 'b', 'c', 'c']);
+      expect(
+        await texts(
+          <textarea value="" onChange={noop} />,
+          <textarea defaultValue="b" onChange={noop} />,
+        ),
+      ).toEqual(['', 'b', 'b']);
+      expect(
+        await texts(
+          <textarea value="a" onChange={noop} />,
+          <textarea value="b" onChange={noop} />,
+        ),
+      ).toEqual(['a', 'b', 'b']);
+    },
+  );
 
   it('keeps what someone typed over its children before it hydrates', async () => {
     const form = document.createElement('form');

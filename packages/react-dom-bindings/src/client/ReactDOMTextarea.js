@@ -163,5 +163,9 @@ export function hydrateTextarea(
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.
     queueChangeEvent(node);
+  } else if (initialValue !== '' && node.textContent === initialValue) {
+    // As in initTextarea. Until something sets the value, each new default value also changes
+    // what the field shows, which is right for an empty one.
+    node.value = initialValue;
   }
 }

@@ -425,6 +425,10 @@ Everything that an app could notice when it changes from React today to this bra
 | If the element under the mouse is removed, `onMouseLeave` still runs | It doesn't in Safari | Nothing |
 | A `<button>` with `onClick` has no `onclick` of its own in the DOM | It has an empty function there, for a bug of Safari on iOS that buttons don't have. That also replaces an `onclick` that a script or the server's HTML gave the button before the page hydrated | If a script in the HTML sets `onclick` to catch early clicks, take it away once the page has started. It runs next to `onClick` now |
 | `onLoad` of an empty `<iframe>` runs, right after the commit | It's missed | Nothing |
+| If no option of a `<select>` with a `size` above 1 has its `value`, none is selected, because that's a list ([#24469](https://github.com/react/react/issues/24469)) | The first option that isn't disabled is selected, although the app has another value | Nothing |
+| A submit or reset button that's created with `defaultValue` shows that as its text ([#14785](https://github.com/react/react/issues/14785)), also if it's empty | It shows the browser's text, but the `defaultValue` in a page from a server | Leave out an empty `defaultValue` |
+| A `Blob`, `File` or `MediaStream` can be the `src` of an image, video or audio | It's turned into a text, such as `[object Blob]` | Nothing |
+| A `<script>` with data in it, such as JSON, keeps its `type` if the app changes it to one that runs | The type changes | Use another `key`, so that React creates a new one |
 | React listens to `mouseover` and `pointerover` on the document in every app, for `onMouseLeave` of an element that's removed under the mouse | It only listens to `selectionchange` there | Nothing. A test that checks which listeners the document gets needs these two |
 
 **Rendering**
