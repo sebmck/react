@@ -3227,4 +3227,63 @@ describe('ReactDOMServerPartialHydrationActivity', () => {
     }
     expect(container.textContent).toBe('ErrorAB');
   });
+
+  // @gate enableSuspenseList
+  it.each([
+    ['forwards', 'together'],
+    ['forwards', 'forwards'],
+    ['backwards', 'together'],
+    ['backwards', 'forwards'],
+  ])(
+    'hydrates an Activity in a SuspenseList once if another row waits (revealOrder="%s", with a list in it: "%s")',
+    async (revealOrder, innerOrder) => {
+      let isServer = true;
+      let resolve;
+      const data = new Promise(r => (resolve = r));
+      function Data() {
+        if (isServer) {
+          throw new Error('Not on the server');
+        }
+        return React.use(data);
+      }
+      const rows = [
+        <Suspense key="data" fallback="Loading">
+          <Data />
+        </Suspense>,
+        <Activity key="activity">
+          <React.SuspenseList revealOrder={innerOrder}>
+            <Suspense key="A" fallback="Loading">
+              <b>A</b>
+            </Suspense>
+            <b key="B">B</b>
+          </React.SuspenseList>
+        </Activity>,
+      ];
+      const app = (
+        <React.SuspenseList revealOrder={revealOrder} tail="visible">
+          {rows}
+        </React.SuspenseList>
+      );
+      const container = document.createElement('div');
+      container.innerHTML = ReactDOMServer.renderToString(app);
+      const elements = Array.from(container.querySelectorAll('b'));
+      isServer = false;
+      ReactDOMClient.hydrateRoot(container, app, {onRecoverableError() {}});
+      const flush = async () => {
+        for (let i = 0; i < 4; i++) {
+          await waitForAll([]);
+          Scheduler.unstable_advanceTime(1000);
+          jest.advanceTimersByTime(1000);
+        }
+      };
+      await flush();
+      expect(Array.from(container.querySelectorAll('b'))).toEqual(elements);
+      resolve('Data');
+      await flush();
+      expect(container.textContent).toBe(
+        revealOrder === 'backwards' ? 'ABData' : 'DataAB',
+      );
+      expect(Array.from(container.querySelectorAll('b'))).toEqual(elements);
+    },
+  );
 });
