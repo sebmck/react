@@ -3393,7 +3393,10 @@ describe('ReactFlightDOMNode', () => {
         // Reading __DEV__ throws a ReferenceError in Jest if the stack is full.
         return;
       }
-      const count = 1000;
+      // The stack has to overflow while one of these is read. Reading takes much more of it than
+      // the elements between two of them.
+      const count = 100;
+      const elementsBetween = 10;
       const items = [];
       async function Item({item}) {
         await 0;
@@ -3438,6 +3441,9 @@ describe('ReactFlightDOMNode', () => {
             {tree}
           </div>
         );
+        for (let j = 1; j < elementsBetween; j++) {
+          tree = <div>{tree}</div>;
+        }
       }
       const errors = [];
       const stream = await serverAct(() =>
