@@ -63,6 +63,9 @@ export function track(
     return;
   }
   const {get, set} = descriptor;
+  // The functions below must not use `node`, only `this`. V8 can keep the setter of a removed
+  // field for as long as there's another field, and with it everything that it knows: the
+  // field, and the page that it was in.
   let knownValue =
     serverValue === null
       ? // eslint-disable-next-line react-internal/safe-string-coercion
@@ -88,13 +91,13 @@ export function track(
       if (
         event &&
         !event._reactHandled &&
-        event.target === node &&
-        wasChanged(node)
+        event.target === this &&
+        wasChanged(this)
       ) {
         // A person changed the field, and a listener outside of React does it again
         // before React knows. So the event remembers the value from before both.
-        event._reactValueBefore = getKnownValue(node);
-        event._reactField = node;
+        event._reactValueBefore = getKnownValue(this);
+        event._reactField = this;
       }
       setValue(value);
       if (this === composingField && this.value !== knownValue) {

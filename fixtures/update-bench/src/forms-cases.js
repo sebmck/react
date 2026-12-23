@@ -133,7 +133,27 @@ function Status() {
   return null;
 }
 
+// The checkbox stays, and shares how it's built inside of the browser with the other field.
+function RemovedForm() {
+  const [isOpen, setIsOpen] = useState(true);
+  const [count, setCount] = useState(0);
+  window.closeForm = () => flushSync(() => setIsOpen(false));
+  window.update = () => flushSync(() => setCount(it => it + 1));
+  return (
+    <>
+      {isOpen ? (
+        <form>
+          <input defaultValue="text" />
+        </form>
+      ) : null}
+      <input key="stays" type="checkbox" />
+      <p>{count}</p>
+    </>
+  );
+}
+
 export const cases = {
+  removedForm: RemovedForm,
   resetByAction() {
     const [, action] = useActionState(async () => {
       log.push('action');

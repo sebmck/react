@@ -593,6 +593,23 @@ const checks = [
     false,
   ],
   [
+    'removedForm',
+    'is still in memory while another field stays',
+    async page => {
+      await page.evaluate(() => {
+        window.form = new WeakRef(document.querySelector('form'));
+        window.closeForm();
+        // React and the browser can still know what they changed last.
+        window.update();
+        window.update();
+      });
+      await settle(page);
+      await page.requestGC();
+      return page.evaluate(() => window.form.deref() !== undefined);
+    },
+    false,
+  ],
+  [
     'fieldNamedReset',
     '#38043',
     async page => {
