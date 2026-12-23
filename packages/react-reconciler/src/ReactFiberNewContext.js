@@ -521,7 +521,29 @@ export function prepareToReadContext(
   workInProgress.dependencies = null;
 }
 
-export function readContext<T>(context: ReactContext<T>): T {
+// The same for a component with hooks. Those know which one renders, so this doesn't have to
+// remember it as well.
+export function prepareHooksToReadContext(workInProgress: Fiber): void {
+  currentlyRenderingFiber = null;
+  lastContextDependency = null;
+  workInProgress.dependencies = null;
+}
+
+export function readContextOfHooks<T>(
+  // Null if it's a class that renders.
+  component: Fiber | null,
+  context: ReactContext<T>,
+): T {
+  if (__DEV__) {
+    warnIfReadIsDisallowed();
+  }
+  return readContextForConsumer(
+    component !== null ? component : currentlyRenderingFiber,
+    context,
+  );
+}
+
+function warnIfReadIsDisallowed(): void {
   if (__DEV__) {
     // This warning would fire if you read context inside a Hook like useMemo.
     // Unlike the class check below, it's not enforced in production for perf.
@@ -533,6 +555,12 @@ export function readContext<T>(context: ReactContext<T>): T {
           'inside Hooks like useReducer() or useMemo().',
       );
     }
+  }
+}
+
+export function readContext<T>(context: ReactContext<T>): T {
+  if (__DEV__) {
+    warnIfReadIsDisallowed();
   }
   return readContextForConsumer(currentlyRenderingFiber, context);
 }
