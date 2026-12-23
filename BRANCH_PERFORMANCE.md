@@ -140,7 +140,7 @@ This counts in how many tests, random apps and pages each feature is used. **The
 | `useInsertionEffect` | 16 | 21,334 | 5,103 | 70, 70, 70 | 🔴 0 |
 | View transitions | 75 | 11 | 1,089 | 1, 1, 1 | 🔴 0 |
 | `textarea` | 92 | 146 | 1,530 | 10, 15, 10 | 🔴 0 |
-| Typing with an IME | 15 | 37 | 1,057 | 7, 10, 7 | 🔴 0 |
+| Typing with an IME | 15 | 37 | 🔴 0, see below | 7, 10, 7 | 🔴 0 |
 | HTML that doesn’t match | 386 | 4 | 866 | 231, 186, 63 | 🔴 0 |
 | `useFormStatus` | 19 | 🔴 0 | 2,056 | 1, 1, 1 | 1 |
 
@@ -189,6 +189,7 @@ This counts in how many tests, random apps and pages each feature is used. **The
 - **In browsers, the random apps are too simple.** They have no `Suspense` that waits, no error boundaries and none of the newer hooks. The same apps run with all of that, but without a real browser.
 - **Until this table, no random app had** `forwardRef`, `Profiler`, a ref on a fragment, a custom element, `style`, `preload` or an IME. Now about 1,000 of 2,000 more use each of them, and they did the same as with React today.
 - **`useDebugValue` does nothing in production,** and random apps only run that here.
+- **The random apps with an IME didn't test it.** We counted 1,057, but they never focused the field, so React's code for it never ran. A review found that, and the next version does it.
 - **Code that breaks React's rules** isn't in the table either, and it was our largest gap. No random app changed an array in place, so we didn't notice that [all of our releases get it wrong](BRANCH.md#known-gaps). We're adding searches for that now.
 - **What isn't in the table:** the server and Server Components, see the files above. DevTools and the experimental channel have checks of their own, which aren't counted here. View transitions have 13 more pages for that channel.
 - **Safari:** nothing. WebKit from Playwright is close to it, but it isn't Safari.
