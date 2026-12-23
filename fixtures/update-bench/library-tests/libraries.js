@@ -455,8 +455,15 @@ module.exports = {
         // Both click, and expect that everything is done before data arrives 10 ms later.
         known: {
           'works with startTransition to change variables':
-            'The first fallback of a page takes longer, because 133 functions compile for' +
-            ' it instead of 60. It failed 35 of 35 times, and 21 of 36 with React today.',
+            'React today loses it less often: 36 of 208 times, and 114 of 208. On a server with' +
+            ' more to do, it was 107 and 174 of 216. The first fallback of a page takes longer,' +
+            ' because more functions compile for it.',
+          '`fetchMore` works with startTransition to allow React to show stale UI until finished suspending':
+            'React today loses it too: 31 of 208 times, and 33 of 208. On a server with more to' +
+            ' do, it was 44 and 78 of 216.',
+          '`refetch` works with startTransition to allow React to show stale UI until finished suspending':
+            'React today loses it too: 30 of 208 times, and 45 of 208. On a server with more to' +
+            ' do, it was 54 and 85 of 216.',
           'useSuspenseQuery `refetch` works with startTransition to allow React to show stale UI until finished suspending':
             'A race that React today loses as often: 6 of 36 times, and 6 of 37.',
         },
