@@ -14,6 +14,7 @@ let ReactDOM;
 let ReactDOMClient;
 let act;
 let container;
+let getFieldName;
 
 // Elements in an element get no fibers until something needs them. These check
 // that nobody can tell.
@@ -23,7 +24,7 @@ describe('ReactDOMPlainElements', () => {
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
-    ({act} = require('internal-test-utils'));
+    ({act, getFieldName} = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
   });
@@ -346,7 +347,7 @@ describe('ReactDOMPlainElements', () => {
     const NativeWeakMap = global.WeakMap;
     global.WeakMap = class extends NativeWeakMap {
       set(nodes, list) {
-        if (Array.isArray(nodes) && list.fibers) {
+        if (Array.isArray(nodes) && list[getFieldName(list, 'fibers')]) {
           if (!this.parents) {
             this.parents = new Set();
             maps.push(this);

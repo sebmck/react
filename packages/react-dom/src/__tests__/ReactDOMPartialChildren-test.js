@@ -76,8 +76,9 @@ describe('ReactDOMPartialChildren', () => {
     let reads = 0;
     let row = ul[key].child;
     while (row !== null) {
-      let dependencies = row.dependencies;
-      Object.defineProperty(row, 'dependencies', {
+      const name = getFieldName(row, 'dependencies');
+      let dependencies = row[name];
+      Object.defineProperty(row, name, {
         get() {
           reads++;
           return dependencies;
@@ -350,8 +351,9 @@ describe('ReactDOMPartialChildren', () => {
       const marks = {count: 0};
       let parent = node[key].return;
       while (parent !== null) {
-        let childLanes = parent.childLanes;
-        Object.defineProperty(parent, 'childLanes', {
+        const name = getFieldName(parent, 'childLanes');
+        let childLanes = parent[name];
+        Object.defineProperty(parent, name, {
           get() {
             return childLanes;
           },
