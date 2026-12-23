@@ -407,9 +407,7 @@ export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
       listenAtRoot(domEventName, rootContainerElement),
     );
     listenToSelection(rootContainerElement);
-    if (needsMouseOutsideOfRoots) {
-      listenToMouseOutsideOfRoots(rootContainerElement);
-    }
+    listenToMouseOutsideOfRoots(rootContainerElement);
     if (typeof WeakRef === 'function') {
       containers.push(new WeakRef(rootContainerElement));
       if (containers.length > containerLimit) {
@@ -428,11 +426,11 @@ export function listenToLateEvent(
 ): void {
   const domEventName = registrationNames[registrationName];
   if (domEventName === 'mouseoutside') {
+    // A container can have moved to another document in the meantime, such as a popup.
     if (!needsMouseOutsideOfRoots) {
       needsMouseOutsideOfRoots = true;
       forEachContainer(listenToMouseOutsideOfRoots);
     }
-    // The container can have moved to another document, such as a popup.
     listenToMouseOutsideOfRoots(domElement);
   } else if (typeof domEventName === 'string') {
     // Other elements with this prop don't have to look for anything.
@@ -488,7 +486,9 @@ function onSelectionChange(nativeEvent: AnyNativeEvent): void {
 }
 
 // If an element under the mouse was removed, the mouse can go out of all roots without an
-// event in one of them. Elements that can be entered or left need to know.
+// event in one of them. Elements that can be entered or left need to know. WebKit paints the
+// whole page again when it gets a listener for pointers, so this one comes with those of the
+// root, and not once such an element is there.
 function listenToMouseOutsideOfRoots(container: EventTarget): void {
   const ownerDocument: any = getDocument(container);
   if (ownerDocument !== null && !ownerDocument[mouseListeningMarker]) {
@@ -500,6 +500,7 @@ function listenToMouseOutsideOfRoots(container: EventTarget): void {
 
 function onMouseOverDocument(nativeEvent: AnyNativeEvent): void {
   if (
+    needsMouseOutsideOfRoots &&
     // Usually, a root got the event already.
     !EnterLeaveEventPlugin.isKnownOverEvent(nativeEvent) &&
     !(nativeEvent.currentTarget as any)[listeningMarker]

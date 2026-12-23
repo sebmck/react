@@ -527,6 +527,8 @@ describe('ReactDOMEventListener', () => {
     document.addEventListener = function (type) {
       switch (type) {
         case 'selectionchange':
+        case 'mouseover':
+        case 'pointerover':
           break;
         default:
           throw new Error(
@@ -1474,6 +1476,9 @@ describe('ReactDOMEventListener', () => {
         case 'selectionchange':
           log.push(options);
           break;
+        case 'mouseover':
+        case 'pointerover':
+          break;
         default:
           throw new Error(
             `Did not expect to add a document-level listener for the "${type}" event.`,
@@ -1800,7 +1805,27 @@ describe('ReactDOMEventListener', () => {
     }
   });
 
-  it('only listens to the mouse on the document if an element can be entered or left', async () => {
+  it('listens to the mouse in a popup that a portal moved to before it was needed', async () => {
+    const popup = document.implementation.createHTMLDocument();
+    const types = [];
+    popup.addEventListener = type => types.push(type);
+    const portalContainer = document.createElement('div');
+    const root = ReactDOMClient.createRoot(document.createElement('div'));
+    const render = onMouseEnter =>
+      act(() =>
+        root.render(
+          <div onMouseEnter={onMouseEnter}>
+            {ReactDOM.createPortal(<p />, portalContainer)}
+          </div>,
+        ),
+      );
+    await render(undefined);
+    popup.body.append(portalContainer);
+    await render(() => {});
+    expect(types).toEqual(['mouseover', 'pointerover']);
+  });
+
+  it('listens to the mouse on the document together with the root, and only once', async () => {
     const container = document.createElement('div');
     const addEventListener = document.addEventListener;
     let types = [];
@@ -1811,9 +1836,10 @@ describe('ReactDOMEventListener', () => {
       addEventListener.call(this, type, ...rest);
     };
     try {
+      // WebKit paints the page again for each one that's added later.
       const root = ReactDOMClient.createRoot(container);
+      expect(types).toEqual(['mouseover', 'pointerover']);
       await act(() => root.render(<p onMouseOver={() => {}} />));
-      expect(types).toEqual([]);
       await act(() => root.render(<p onMouseLeave={() => {}} />));
       await act(() => root.render(<p onPointerEnter={() => {}} />));
       expect(types).toEqual(['mouseover', 'pointerover']);
@@ -1828,6 +1854,8 @@ describe('ReactDOMEventListener', () => {
           hydratedContainer,
           <p onMouseEnter={() => {}} />,
         );
+        // It hasn't rendered yet.
+        expect(types).toEqual(['mouseover', 'pointerover']);
       });
       expect(types).toEqual(['mouseover', 'pointerover']);
     } finally {

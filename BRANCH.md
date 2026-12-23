@@ -419,6 +419,7 @@ Everything that an app could notice when it changes from React today to this bra
 | If the element under the mouse is removed, `onMouseLeave` still runs | It doesn't in Safari | Nothing |
 | A `<button>` with `onClick` has no `onclick` of its own in the DOM | It has an empty function there, for a bug of Safari on iOS that buttons don't have. That also replaces an `onclick` that a script or the server's HTML gave the button before the page hydrated | If a script in the HTML sets `onclick` to catch early clicks, take it away once the page has started. It runs next to `onClick` now |
 | `onLoad` of an empty `<iframe>` runs, right after the commit | It's missed | Nothing |
+| React listens to `mouseover` and `pointerover` on the document in every app, for `onMouseLeave` of an element that's removed under the mouse | It only listens to `selectionchange` there | Nothing. A test that checks which listeners the document gets needs these two |
 
 **Rendering**
 
