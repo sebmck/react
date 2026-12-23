@@ -1511,4 +1511,62 @@ describe('ReactDOMAsyncActions', () => {
       ]);
     });
   });
+
+  // Its update waits for the action. A lane for taking it back is only needed once it has been
+  // applied, so nothing is lost if none is scheduled until then.
+  it('shows an optimistic state that waited while a transition committed, and takes it back', async () => {
+    let resolve;
+    let run;
+    let setValue;
+    const request = new Promise(_resolve => (resolve = _resolve));
+    const Scheduler = require('scheduler');
+    const Row = ({value}) => {
+      Scheduler.log(value);
+      return null;
+    };
+    function App() {
+      const [value, _setValue] = React.useState('first');
+      setValue = _setValue;
+      const [shown, setShown] = React.useOptimistic(value);
+      const [count, _run] = React.useActionState(async previous => {
+        setShown('soon');
+        await request;
+        return previous + 1;
+      }, 0);
+      run = _run;
+      return (
+        <>
+          {`${shown} ${count}`}
+          <Row value={value} />
+          <Row value={value} />
+        </>
+      );
+    }
+    const optimisticContainer = document.createElement('div');
+    const optimisticRoot = ReactDOMClient.createRoot(optimisticContainer);
+    await act(() => optimisticRoot.render(<App />));
+    Scheduler.unstable_clearLog();
+    await act(async () => {
+      startTransition(() => setValue('second'));
+      await null;
+      await null;
+      Scheduler.unstable_flushNumberOfYields(1);
+      // Outside of a transition, so the component waits until the action is done.
+      flushSync(() => run());
+      Scheduler.unstable_clearLog();
+    });
+    Scheduler.unstable_clearLog();
+    assertConsoleErrorDev([
+      'An optimistic state update occurred outside a transition or action. ' +
+        'To fix, move the update to an action, or wrap with startTransition.',
+      'An async function with useActionState was called outside of a transition. ' +
+        'This is likely not what you intended (for example, isPending will not update ' +
+        'correctly). Either call the returned function inside startTransition, or pass it ' +
+        'to an `action` or `formAction` prop.',
+    ]);
+    expect(optimisticContainer.textContent).toBe('second 0');
+    await act(() => resolve());
+    Scheduler.unstable_clearLog();
+    expect(optimisticContainer.textContent).toBe('second 1');
+  });
 });

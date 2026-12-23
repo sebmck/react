@@ -133,11 +133,11 @@ function getLanesOfUpdates(updates, read) {
     (Array.isArray(updates) ? updates : [updates]).forEach(update => {
       // One that didn't change anything is only kept for later ones.
       // What a gesture shows for as long as it takes isn't scheduled.
-      if (
-        !read(update, 'hasEagerState') &&
-        read(update, 'lane') !== GestureLane
-      ) {
-        lanes |= read(update, 'lane') | read(update, 'revertLane');
+      const lane = read(update, 'lane');
+      if (!read(update, 'hasEagerState') && lane !== GestureLane) {
+        // An optimistic update only has to be taken back once it was applied. Until then, it
+        // waits for its own lane.
+        lanes |= lane !== 0 ? lane : read(update, 'revertLane');
       }
     });
   }
