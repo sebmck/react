@@ -204,21 +204,36 @@ function runInProcess(part) {
   });
 }
 
-async function runParts(parts) {
+// Parts of all searches that wait for a process, and how many run.
+const waitingParts = [];
+let runningCount = 0;
+
+function startNextPart() {
   const jobs = Number(
     process.env.JOBS || process.env.CORES || os.availableParallelism()
   );
-  const waiting = parts.map((part, index) => ({part, index}));
-  const results = [];
-  await Promise.all(
-    Array.from({length: Math.min(jobs, parts.length)}, async () => {
-      while (waiting.length > 0) {
-        const {part, index} = waiting.shift();
-        results[index] = await runInProcess(part);
-      }
+  if (runningCount === jobs || waitingParts.length === 0) {
+    return;
+  }
+  runningCount++;
+  const {part, resolve} = waitingParts.shift();
+  resolve(
+    runInProcess(part).finally(() => {
+      runningCount--;
+      startNextPart();
     })
   );
-  return results;
+}
+
+// Returns a promise for each of them.
+function runParts(parts) {
+  return parts.map(
+    part =>
+      new Promise(resolve => {
+        waitingParts.push({part, resolve});
+        startNextPart();
+      })
+  );
 }
 
 // Splits the apps of each search, so that all processors have something to do.
@@ -234,15 +249,18 @@ function createParts(name, folders, firstSeed, count) {
   return parts;
 }
 
-async function runSearches(names, folders, getCount) {
+// Returns a promise for the results of each search, so that each can be printed once it's done.
+// If something stops the others, that isn't lost.
+function runSearches(names, folders, getCount) {
   const firstSeed = Number(process.env.SEED || 1);
   const parts = names.flatMap(name =>
     createParts(name, folders, firstSeed, getCount(name))
   );
-  const results = await runParts(parts);
-  return names.map(name =>
-    results.filter((_, i) => parts[i].name === name).flat()
-  );
+  const results = runParts(parts);
+  return names.map(async name => {
+    const ofSearch = results.filter((_, i) => parts[i].name === name);
+    return (await Promise.all(ofSearch)).flat();
+  });
 }
 
 function getDefaultCount(name) {
@@ -273,13 +291,14 @@ async function compareBuilds(names, folders) {
   const start = Date.now();
   checkChannels(folders);
   checkLoadedFiles(await loadVersions(folders));
-  const all = await runSearches(names, folders, getDefaultCount);
+  const searches = runSearches(names, folders, getDefaultCount);
   const shown = Number(process.env.SHOW || 2);
   let hasFailed = false;
-  names.forEach((name, i) => {
-    const wrong = all[i].filter(result => result.wrong !== undefined);
-    const differences = all[i].filter(result => result.wrong === undefined);
-    hasFailed ||= all[i].length > 0;
+  for (const [i, name] of names.entries()) {
+    const results = await searches[i];
+    const wrong = results.filter(result => result.wrong !== undefined);
+    const differences = results.filter(result => result.wrong === undefined);
+    hasFailed ||= results.length > 0;
     console.log(
       `${name}: ${getDefaultCount(name)} apps, ` +
         `${differences.length} different, ${wrong.length} wrong. ` +
@@ -287,7 +306,7 @@ async function compareBuilds(names, folders) {
     );
     printDifferences(differences, shown);
     printWrong(wrong, shown);
-  });
+  }
   console.log(`\nTook ${Math.round((Date.now() - start) / 1000)} seconds.`);
   process.exitCode = hasFailed ? 1 : 0;
 }
@@ -308,10 +327,11 @@ async function compareWithToday(names, folders) {
       ),
     }))
   );
-  const all = await runParts(parts);
+  const all = runParts(parts);
   let hasFailed = false;
   for (const name of names) {
-    const results = all.filter((_, i) => parts[i].name === name).flat();
+    const ofSearch = all.filter((_, i) => parts[i].name === name);
+    const results = (await Promise.all(ofSearch)).flat();
     const withKind = kind => results.filter(result => result.kind === kind);
     const sum = key =>
       results.reduce((total, {renders}) => total + (renders?.[key] ?? 0), 0);
@@ -345,14 +365,16 @@ async function compareWithToday(names, folders) {
       console.log(`  Seeds: ${different.map(({seed}) => seed).join(', ')}`);
     }
     const seeds = different.slice(0, shown).map(({seed}) => seed);
-    const smallest = await runParts(
-      seeds.map(seed => ({
-        name,
-        folders,
-        isForToday: true,
-        isShrinking: true,
-        seeds: [seed],
-      }))
+    const smallest = await Promise.all(
+      runParts(
+        seeds.map(seed => ({
+          name,
+          folders,
+          isForToday: true,
+          isShrinking: true,
+          seeds: [seed],
+        }))
+      )
     );
     smallest.forEach(([description], i) => {
       console.log(`\nSeed ${seeds[i]}, as small as it gets:`);
@@ -371,7 +393,7 @@ function build(folder, patch) {
     [path.join(__dirname, 'build.js'), folder, 'HEAD'],
     {
       stdio: ['ignore', 'ignore', 'inherit'],
-      env: {...process.env, FAST: '1', SERVER: '1', PATCHES: patch ?? ''},
+      env: {...process.env, FAST: '1', PATCHES: patch ?? ''},
     }
   );
 }
@@ -388,8 +410,6 @@ async function checkMistakes(names) {
   try {
     const right = path.join(folder, 'right');
     build(right);
-    // Some mistakes only break pages that come from a server.
-    process.env.SERVER = right;
     let hasFailed = false;
     for (const name of names) {
       const mistakes = getMistakes(name);
@@ -407,11 +427,8 @@ async function checkMistakes(names) {
           continue;
         }
         const count = getDefaultCount(name);
-        const [results] = await runSearches(
-          [name],
-          [right, wrong],
-          () => count
-        );
+        const [search] = runSearches([name], [right, wrong], () => count);
+        const results = await search;
         // What's wrong without the mistake too doesn't count.
         const found = new Set(
           results.filter(({version}) => version !== 'a').map(({seed}) => seed)
