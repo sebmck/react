@@ -16,6 +16,7 @@ import {
   mergeLanes,
   getLanesForFiber,
   NoLanes,
+  includesDeferredWork,
   includesSomeLane,
   intersectLanes,
   removeLanes,
@@ -694,16 +695,19 @@ export function needsFiberAfterRender(
   laneToLeave: Lane,
 ): boolean {
   const permanent: Fiber = work.alternate as any;
+  const otherLanes = removeLanes(
+    permanent.lanes,
+    getRenderedLanes(work, render),
+  );
   return (
     (render !== null && render.failure !== null) ||
     // It scheduled a deferred render. What's around it has to know about that.
     removeLanes(
       getLanesOfRender(work, render),
-      mergeLanes(
-        removeLanes(permanent.lanes, getRenderedLanes(work, render)),
-        laneToLeave,
-      ),
+      mergeLanes(otherLanes, laneToLeave),
     ) !== NoLanes ||
+    // This render replaces an earlier deferred one. Without a fiber, it would render too.
+    includesDeferredWork(otherLanes) ||
     needsFiberForEffects(work)
   );
 }

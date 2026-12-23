@@ -5390,6 +5390,39 @@ describe('ReactDOMDirectUpdates', () => {
     await waitForAll([]);
   });
 
+  it('does not render again for a deferred value that was replaced', async () => {
+    let setValue;
+    const Shown = React.memo(function Shown({value}) {
+      Scheduler.log(`shown ${value}`);
+      return <b>{value}</b>;
+    });
+    function Field() {
+      const [value, set] = React.useState('');
+      setValue = set;
+      const deferred = React.useDeferredValue(value);
+      Scheduler.log(`field ${value} ${deferred}`);
+      return (
+        <p>
+          {value}
+          <Shown value={deferred} />
+        </p>
+      );
+    }
+    await render(<Field />);
+    Scheduler.unstable_clearLog();
+    ReactDOM.flushSync(() => setValue('a'));
+    ReactDOM.flushSync(() => setValue('b'));
+    ReactDOM.flushSync(() => setValue('c'));
+    assertLog(['field a ', 'field b ', 'field c ']);
+    await waitForAll(['field c c', 'shown c']);
+    // Also if there's nothing to defer anymore.
+    ReactDOM.flushSync(() => setValue('d'));
+    ReactDOM.flushSync(() => setValue('c'));
+    assertLog(['field d c', 'field c c']);
+    await waitForAll([]);
+    expect(container.textContent).toBe('cc');
+  });
+
   it('only puts small integers in the lanes of fibers', async () => {
     let list = null;
     const seen = [];
