@@ -602,14 +602,14 @@ Without the first three, an app would be 0.7 KB larger than with React today. So
 
 ### Slower than today, and what we do about it
 
-Nothing should be slower than in React today, so this comes before everything else. A change that makes one of [these](#whats-slower) even slower isn't merged.
+Nothing should be slower than in React today, so this comes before everything else. A change that makes one of [these](#whats-slower) even slower isn't merged. With everything together that's written but not merged yet, 13 of our 38 small cases are still 5 to 43% slower than today, and most others are faster:
 
 | What's slower | State |
 | --- | --- |
 | The first 500 small updates | 🔨 We compared every function that one update runs with a [tiny React](#-experiments). About a third of what ours does is for nothing, like asking whether something is paused, or setting up contexts for children that nobody visits. A prototype asks once at the start whether anything special is going on. With it, the first 500 updates with `flushSync` take 8 to 20% fewer instructions than in React today, instead of 13 to 24% more. It isn't correct in every case yet, and has no times |
 | Rows with their own comparison | 🧪 The fix makes them faster than today, and is being tested |
 | Another option of a `<select>` | 🧪 As fast as today with the fix, which is being tested |
-| `Activity` and `Suspense` | 🔨 `Activity` gets close to today with the [smaller core](#in-progress). For `Suspense`, we try to leave out a render that nobody needs |
+| `Activity` and `Suspense` | 🔨 `Activity` is only 5% slower than today with the [smaller core](#in-progress), instead of 33%. For `Suspense`, still 17% slower, we try to leave out a render that nobody needs |
 | Swap or move one of a few rows | 🔨 Moving rows without fibers works. Swapping two of 3 takes 11.2 µs instead of 11.8, and React today takes 10.6. With 100 rows it's 36 µs, and React today takes 44. Those have 8 µs of the benchmark itself in them |
 | `useTransition` and `startTransition` | 🔨 Each transition does the work for view transitions, even if the app has none. We're trying to leave that out |
 | A store or an own state in 10,000 components | 🔨 Being looked at. They're 8 to 9% slower |
