@@ -208,7 +208,12 @@ function limitOffset(node, offset) {
 let containerOfFocus = null;
 // Undefined until a commit asks for it. That's slow, and there can be many fields.
 let focusedElement = undefined;
+let focusDocument = null;
 let selectionInformation = null;
+
+function invalidateFocusedElement() {
+  focusedElement = undefined;
+}
 
 export function waitForFocusChange(containerInfo) {
   containerOfFocus = containerInfo;
@@ -230,6 +235,10 @@ export function restoreFocus(containerInfo) {
   const mayHaveRemovedElements = containerOfFocus === null;
   containerOfFocus = null;
   focusedElement = null;
+  if (focusDocument !== null) {
+    focusDocument.removeEventListener('focus', invalidateFocusedElement, true);
+    focusDocument = null;
+  }
   if (selectionInformation !== null) {
     const information = selectionInformation;
     selectionInformation = null;
@@ -244,12 +253,20 @@ export function restoreFocus(containerInfo) {
 export function rememberFocusOfEditor(field) {
   if (
     containerOfFocus === null ||
-    (focusedElement !== undefined && focusedElement !== field)
+    (focusedElement !== undefined &&
+      focusedElement !== field &&
+      (field === undefined || focusDocument !== null))
   ) {
     return;
   }
   const ownerDocument = containerOfFocus.ownerDocument || containerOfFocus;
   const element = (focusedElement = ownerDocument.activeElement);
+  if (field !== undefined && focusDocument === null && element !== field) {
+    // A setter can focus another field while React's events are disabled.
+    // Invalidate the cached lookup even if focusin never reaches the root.
+    focusDocument = ownerDocument;
+    ownerDocument.addEventListener('focus', invalidateFocusedElement, true);
+  }
   if (
     element === null ||
     (element === ownerDocument.body && element.contentEditable !== 'true')

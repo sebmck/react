@@ -431,6 +431,7 @@ const NumberProp = 14;
 const XlinkHrefProp = 15;
 const XlinkProp = 16;
 const XmlProp = 17;
+const KnownAttributeProp = 18;
 
 const propKinds: Map<string, number> = new Map();
 // In the order of the numbers above.
@@ -456,6 +457,7 @@ const propKinds: Map<string, number> = new Map();
   'xlinkHref',
   'xlinkActuate xlinkArcrole xlinkRole xlinkShow xlinkTitle xlinkType',
   'xmlBase xmlLang xmlSpace',
+  'id title role alt lang dir placeholder',
 ].forEach((names, kind) =>
   names.split(' ').forEach(name => propKinds.set(name, kind)),
 );
@@ -634,13 +636,7 @@ function setBuiltInProp(
       setValueForKnownAttribute(domElement, 'tabindex', value);
       trackHostMutation();
       return;
-    case 'id':
-    case 'title':
-    case 'role':
-    case 'alt':
-    case 'lang':
-    case 'dir':
-    case 'placeholder':
+    case KnownAttributeProp:
       // These names are already valid attributes and have no aliases.
       setValueForKnownAttribute(domElement, key, value);
       trackHostMutation();
@@ -648,11 +644,7 @@ function setBuiltInProp(
     // The functions for each kind of form control set these together, after all
     // other props.
     case ControlProp:
-      if (
-        tag === 'input' ||
-        ((tag === 'select' || tag === 'textarea') &&
-          (key === 'value' || key === 'defaultValue'))
-      ) {
+      if (isControlValue(tag, key)) {
         // If one was removed, the control keeps what it has.
         if (props.hasOwnProperty(key)) {
           trackHostMutation();
@@ -990,6 +982,14 @@ function validateNoContent(tag: string): void {
   }
 }
 
+// The functions for each kind of form control set these together, after all
+// other props.
+function isControlValue(tag: string, key: string): boolean {
+  return key === 'value' || key === 'defaultValue'
+    ? tag === 'input' || tag === 'textarea' || tag === 'select'
+    : tag === 'input' && (key === 'checked' || key === 'defaultChecked');
+}
+
 // Sets everything that's different from the last props.
 function setChangedProps(
   domElement: Element,
@@ -1000,7 +1000,11 @@ function setChangedProps(
   const isCustom = isCustomElement(tag, nextProps);
   for (const propKey in lastProps) {
     // Most props are still there. Read their values only in the loop below.
-    if (hasOwnProperty.call(nextProps, propKey)) {
+    if (
+      hasOwnProperty.call(nextProps, propKey) ||
+      // If a value was removed, the control keeps what it has.
+      isControlValue(tag, propKey)
+    ) {
       continue;
     }
     const lastProp = lastProps[propKey];
@@ -1028,6 +1032,18 @@ function setChangedProps(
       (isCustom || nextProp != null || lastProp != null) &&
       hasOwnProperty.call(nextProps, propKey)
     ) {
+      if (isControlValue(tag, propKey)) {
+        trackHostMutation();
+        continue;
+      }
+      // Existing React listeners read the latest handler from the props.
+      if (
+        typeof nextProp === 'function' &&
+        lastProp != null &&
+        registrationNames[propKey] === true
+      ) {
+        continue;
+      }
       setProp(
         domElement,
         tag,

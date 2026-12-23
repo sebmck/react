@@ -1661,6 +1661,32 @@ describe('ReactDOMFormFields', () => {
     expect(log).toEqual(['+1', '+12']);
   });
 
+  it('uses the latest change handler on each field sharing a value', async () => {
+    function App() {
+      const [value, setValue] = React.useState('a');
+      function change(event) {
+        log.push([value, event.target.value]);
+        setValue(event.target.value);
+      }
+      return (
+        <>
+          <input id="first" value={value} onChange={change} />
+          <textarea id="second" value={value} onChange={change} />
+        </>
+      );
+    }
+    await act(() => root.render(<App />));
+    await act(() => typeText(find('first'), 'b'));
+    expect(find('second').value).toBe('b');
+    await act(() => typeText(find('second'), 'c'));
+    expect(find('first').value).toBe('c');
+    expect(find('first').defaultValue).toBe('c');
+    expect(log).toEqual([
+      ['a', 'b'],
+      ['b', 'c'],
+    ]);
+  });
+
   it('does not ask other fields with the same state for the event or their value again', async () => {
     let setValue;
     function App() {

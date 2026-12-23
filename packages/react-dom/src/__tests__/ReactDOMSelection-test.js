@@ -103,9 +103,13 @@ describe('ReactDOMSelection', () => {
 
   // Browsers move the caret to the end when a field gets another value. The same for an
   // element that can be edited is in check-forms, because jsdom doesn't know those.
-  it.each(['input', 'textarea'])(
-    'keeps the selection in an %s that changes and moves at once',
-    async type => {
+  it.each([
+    ['input', 'before'],
+    ['textarea', 'before'],
+    ['input', 'during'],
+  ])(
+    'keeps the selection in an %s focused %s a commit that changes and moves it',
+    async (type, when) => {
       const container = document.createElement('div');
       document.body.appendChild(container);
       let move;
@@ -119,13 +123,37 @@ describe('ReactDOMSelection', () => {
           <Field key="field" value={isMoved ? 'abcde' : 'abcdef'} />
         );
         const line = <hr key="line" />;
-        return <div>{isMoved ? [line, field] : [field, line]}</div>;
+        return (
+          <div>
+            <input value={isMoved ? 'after' : 'before'} readOnly={true} />
+            {isMoved ? [line, field] : [field, line]}
+          </div>
+        );
       }
       const root = ReactDOMClient.createRoot(container);
       await act(() => root.render(<App />));
-      const field = container.firstChild.firstChild;
-      field.focus();
-      field.setSelectionRange(1, 3);
+      const field = container.firstChild.children[1];
+      function focus() {
+        field.focus();
+        field.setSelectionRange(1, 3);
+      }
+      if (when === 'before') {
+        focus();
+      } else {
+        // A native setter can move focus without React hearing about it.
+        document.addEventListener('focusin', event => event.stopPropagation(), {
+          capture: true,
+          once: true,
+        });
+        const first = container.firstChild.firstChild;
+        const {set} = Object.getOwnPropertyDescriptor(first, 'value');
+        Object.defineProperty(first, 'value', {
+          set(value) {
+            set.call(this, value);
+            focus();
+          },
+        });
+      }
       await act(() => ReactDOM.flushSync(move));
       expect(container.firstChild.lastChild).toBe(field);
       expect(field.value).toBe('abcde');
