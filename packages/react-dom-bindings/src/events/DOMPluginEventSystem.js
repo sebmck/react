@@ -123,30 +123,34 @@ function extractEvents(
   // that might cause other unknown side-effects that we
   // can't foresee right now.
   if (shouldProcessPolyfillPlugins) {
-    switch (domEventName) {
-      case 'mouseover':
-      case 'mouseout':
-      case 'pointerover':
-      case 'pointerout':
-        EnterLeaveEventPlugin.extractEvents(
-          dispatchQueue,
-          domEventName,
-          targetInst,
-          nativeEvent,
-          nativeEventTarget,
-          eventSystemFlags,
-          targetContainer,
-        );
+    // Keep the larger plugins out of the code compiled for a first event
+    // unless they have work to do.
+    if (isEnterLeaveEvent(domEventName)) {
+      EnterLeaveEventPlugin.extractEvents(
+        dispatchQueue,
+        domEventName,
+        targetInst,
+        nativeEvent,
+        nativeEventTarget,
+        eventSystemFlags,
+        targetContainer,
+      );
     }
-    ChangeEventPlugin.extractEvents(
-      dispatchQueue,
-      domEventName,
-      targetInst,
-      nativeEvent,
-      nativeEventTarget,
-      eventSystemFlags,
-      targetContainer,
-    );
+    // Only a checkbox or radio button can fire onChange on a click.
+    if (
+      domEventName !== 'click' ||
+      (targetInst !== null && targetInst.type === 'input')
+    ) {
+      ChangeEventPlugin.extractEvents(
+        dispatchQueue,
+        domEventName,
+        targetInst,
+        nativeEvent,
+        nativeEventTarget,
+        eventSystemFlags,
+        targetContainer,
+      );
+    }
     SelectEventPlugin.extractEvents(
       dispatchQueue,
       domEventName,
@@ -516,6 +520,15 @@ function getHostParentOfContainer(
   return null;
 }
 
+function isEnterLeaveEvent(domEventName: DOMEventName): boolean {
+  return (
+    domEventName === 'mouseout' ||
+    domEventName === 'mouseover' ||
+    domEventName === 'pointerout' ||
+    domEventName === 'pointerover'
+  );
+}
+
 // Outside of a shadow root, the target of an event from inside is the element that has
 // the shadow root. This finds where it really comes from, because if that's in a portal,
 // the event already went through all of the portal's parents.
@@ -524,14 +537,9 @@ function getInstanceInShadowRoot(
   nativeEvent: AnyNativeEvent,
   target: any,
 ): null | Fiber {
-  if (
-    // EnterLeaveEventPlugin compares these with their relatedTarget, which is also an
-    // element outside of the shadow root.
-    domEventName === 'mouseout' ||
-    domEventName === 'mouseover' ||
-    domEventName === 'pointerout' ||
-    domEventName === 'pointerover'
-  ) {
+  // EnterLeaveEventPlugin compares these with their relatedTarget, which is also an
+  // element outside of the shadow root.
+  if (isEnterLeaveEvent(domEventName)) {
     return null;
   }
   const innerTarget: any = nativeEvent.composedPath()[0];
