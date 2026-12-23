@@ -1009,6 +1009,40 @@ describe('FragmentRefs', () => {
         expect(hasClicked).toBe(true);
       });
 
+      it('moves a listener when a descendant replaces its host child', async () => {
+        const fragmentRef = React.createRef();
+        const root = ReactDOMClient.createRoot(container);
+        let setTag;
+        function Child() {
+          const [Tag, updateTag] = React.useState('div');
+          setTag = updateTag;
+          return (
+            <Tag>
+              <span />
+            </Tag>
+          );
+        }
+
+        await act(() =>
+          root.render(
+            <Fragment ref={fragmentRef}>
+              <Child />
+            </Fragment>,
+          ),
+        );
+        const onClick = jest.fn();
+        fragmentRef.current.addEventListener('click', onClick);
+        const oldChild = container.firstChild;
+        oldChild.click();
+        expect(onClick).toHaveBeenCalledTimes(1);
+
+        await act(() => setTag('section'));
+        oldChild.click();
+        expect(onClick).toHaveBeenCalledTimes(1);
+        container.firstChild.click();
+        expect(onClick).toHaveBeenCalledTimes(2);
+      });
+
       it('fires a once listener only once across existing children', async () => {
         const fragmentRef = React.createRef();
         const childARef = React.createRef();
