@@ -83,6 +83,431 @@ describe('ReactDOMResumingHydration', () => {
     Scheduler.unstable_clearLog();
   });
 
+  it.each(['Suspense', 'Activity'])(
+    'hydrates %s although something interrupts it all the time',
+    async kind => {
+      const Boundary = React[kind];
+      let setFrame;
+      let didHydrate = false;
+      function Animation() {
+        const [frame, _setFrame] = React.useState(0);
+        setFrame = _setFrame;
+        return <b>{frame}</b>;
+      }
+      function Row({name}) {
+        Scheduler.unstable_advanceTime(10);
+        Scheduler.log(name);
+        return <i>{name}</i>;
+      }
+      function Page() {
+        React.useEffect(() => {
+          didHydrate = true;
+        }, []);
+        return ['A', 'B', 'C'].map(name => <Row key={name} name={name} />);
+      }
+      function App() {
+        return (
+          <>
+            <Animation />
+            <Boundary>
+              <Page />
+            </Boundary>
+            <Boundary>
+              <Row name="D" />
+            </Boundary>
+          </>
+        );
+      }
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      Scheduler.unstable_clearLog();
+      const row = container.querySelector('i');
+      ReactDOMClient.hydrateRoot(container, <App />);
+
+      let frame = 0;
+      const interrupt = () => ReactDOM.flushSync(() => setFrame(++frame));
+      // It starts over each time.
+      await waitFor(['A', 'B']);
+      interrupt();
+      await waitFor(['A', 'B']);
+      interrupt();
+      expect(didHydrate).toBe(false);
+
+      Scheduler.unstable_advanceTime(5000);
+      // It still pauses before the next one.
+      await waitFor(['A'], {additionalLogsAfterAttemptingToYield: ['B', 'C']});
+      interrupt();
+      await waitForAll(['D']);
+      expect(didHydrate).toBe(true);
+      expect(container.querySelector('i')).toBe(row);
+      expect(container.querySelector('b').textContent).toBe('3');
+    },
+  );
+
+  it.each(['waits for data', 'throws', 'gets a click', 'arrives later'])(
+    'hydrates a boundary that %s while something interrupts it all the time',
+    async kind => {
+      let resolve;
+      const data = new Promise(r => (resolve = r));
+      let isClient = false;
+      let setFrame;
+      let didHydrate = false;
+      const errors = [];
+      function Animation() {
+        const [frame, _setFrame] = React.useState(0);
+        setFrame = _setFrame;
+        return <b>{frame}</b>;
+      }
+      function Row({name}) {
+        const [count, setCount] = React.useState(0);
+        const isHydrating = React.useSyncExternalStore(
+          () => () => {},
+          () => false,
+          () => true,
+        );
+        Scheduler.unstable_advanceTime(10);
+        Scheduler.log(name);
+        if (isClient && name === 'B') {
+          if (kind === 'waits for data') {
+            React.use(data);
+          } else if (kind === 'throws' && isHydrating) {
+            throw new Error('Only while it hydrates');
+          }
+        }
+        return <i onClick={() => setCount(count + 1)}>{name + count}</i>;
+      }
+      function Page() {
+        React.useEffect(() => {
+          didHydrate = true;
+        }, []);
+        return ['A', 'B', 'C'].map(name => <Row key={name} name={name} />);
+      }
+      const app = (
+        <>
+          <Animation />
+          <React.Suspense fallback={<u>loading</u>}>
+            <Page />
+          </React.Suspense>
+        </>
+      );
+      container.innerHTML = ReactDOMServer.renderToString(app);
+      Scheduler.unstable_clearLog();
+      const rows = Array.from(container.querySelectorAll('i'));
+      const start = Array.from(container.childNodes).find(
+        node => node.data === '$',
+      );
+      if (kind === 'arrives later') {
+        start.data = '$?';
+        rows.forEach(row => row.remove());
+      }
+      isClient = true;
+      ReactDOMClient.hydrateRoot(container, app, {
+        onRecoverableError: error => errors.push(error.message),
+      });
+
+      const runFrames = async count => {
+        for (let i = 0; i < count; i++) {
+          await null;
+          Scheduler.unstable_flushNumberOfYields(2);
+          Scheduler.unstable_clearLog();
+          Scheduler.unstable_advanceTime(100);
+          ReactDOM.flushSync(() => setFrame(frame => frame + 1));
+          Scheduler.unstable_clearLog();
+        }
+      };
+      await runFrames(20);
+      if (kind === 'arrives later') {
+        start.data = '$';
+        const end = start.nextSibling;
+        rows.forEach(row => end.before(row));
+        start._reactRetry();
+      }
+      await runFrames(10);
+      expect(didHydrate).toBe(false);
+      if (kind === 'gets a click') {
+        // That hydrates it right away.
+        rows[1].click();
+        for (let i = 0; i < 10; i++) {
+          await null;
+        }
+        Scheduler.unstable_clearLog();
+        expect(rows[1].textContent).toBe('B1');
+        expect(didHydrate).toBe(true);
+      }
+      await runFrames(60);
+      resolve();
+      await runFrames(60);
+      expect(didHydrate).toBe(true);
+      expect(errors.length).toBe(kind === 'throws' ? 1 : 0);
+      const nextRows = Array.from(container.querySelectorAll('i'));
+      expect(nextRows.length).toBe(3);
+      if (kind !== 'throws') {
+        expect(new Set(nextRows)).toEqual(new Set(rows));
+      }
+      expect(container.querySelector('u')).toBe(null);
+      await act(() => nextRows[2].click());
+      Scheduler.unstable_clearLog();
+      expect(nextRows[2].textContent).toMatch(/1$/);
+    },
+  );
+
+  it.each(['nothing', 'a context', 'a click'])(
+    'keeps the boundaries that hydrated before an interruption, unless %s changed them',
+    async change => {
+      const Context = React.createContext('light');
+      let setTheme;
+      let setFrame;
+      function Animation() {
+        const [frame, _setFrame] = React.useState(0);
+        setFrame = _setFrame;
+        return <b>{frame}</b>;
+      }
+      function Row({name}) {
+        const id = React.useId();
+        const theme = React.useContext(Context);
+        const [count, setCount] = React.useState(0);
+        Scheduler.log(name + theme);
+        return (
+          <button id={id} onClick={() => setCount(count + 1)}>
+            {name + theme + count}
+          </button>
+        );
+      }
+      const boundaries = ['A', 'B', 'C'].map(name => (
+        <React.Suspense key={name}>
+          <p>
+            <Row name={name} />
+          </p>
+          <Row name={name.toLowerCase()} />
+        </React.Suspense>
+      ));
+      function App() {
+        const [theme, _setTheme] = React.useState('light');
+        setTheme = _setTheme;
+        return (
+          <Context value={theme}>
+            <Animation />
+            {boundaries}
+          </Context>
+        );
+      }
+      const errors = [];
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      Scheduler.unstable_clearLog();
+      const buttons = Array.from(container.querySelectorAll('button'));
+      const ids = buttons.map(button => button.id);
+      ReactDOMClient.hydrateRoot(container, <App />, {
+        onRecoverableError: error => errors.push(error.message),
+      });
+
+      await waitFor(['Alight', 'alight', 'Blight']);
+      if (change === 'nothing') {
+        ReactDOM.flushSync(() => setFrame(1));
+        // B was in the middle of it, so it starts over. A doesn't.
+        await waitForAll(['Blight', 'blight', 'Clight', 'clight']);
+      } else if (change === 'a context') {
+        React.startTransition(() => setTheme('dark'));
+        await act(() => {});
+        Scheduler.unstable_clearLog();
+        const text = Array.from(
+          container.querySelectorAll('button'),
+          button => button.textContent,
+        );
+        expect(text).toEqual(
+          ['A', 'a', 'B', 'b', 'C', 'c'].map(name => name + 'dark0'),
+        );
+      } else {
+        await act(() => buttons[0].click());
+        Scheduler.unstable_clearLog();
+        expect(buttons[0].textContent).toBe('Alight1');
+      }
+      expect(errors).toEqual([]);
+      const nextButtons = Array.from(container.querySelectorAll('button'));
+      expect(nextButtons).toEqual(buttons);
+      expect(nextButtons.map(button => button.id)).toEqual(ids);
+      await act(() => buttons[3].click());
+      Scheduler.unstable_clearLog();
+      expect(buttons[3].textContent).toMatch(/^b.*1$/);
+    },
+  );
+
+  it.each([
+    ['Suspense', 'Suspense'],
+    ['Suspense', 'Activity'],
+    ['Activity', 'Suspense'],
+    ['Activity', 'Activity'],
+  ])(
+    'keeps %s with %s in it if that hydrated before an interruption',
+    async (outer, inner) => {
+      const Outer = React[outer];
+      const Inner = React[inner];
+      const Context = React.createContext('light');
+      let setTheme;
+      let setFrame;
+      function Animation() {
+        const [frame, _setFrame] = React.useState(0);
+        setFrame = _setFrame;
+        return <b>{frame}</b>;
+      }
+      function Row({name}) {
+        const theme = React.useContext(Context);
+        Scheduler.log(name);
+        return <i>{name + theme}</i>;
+      }
+      const boundaries = ['A', 'B', 'C'].map(name => (
+        <Outer key={name}>
+          <p>
+            <Row name={name} />
+            <Inner>
+              <Row name={'in ' + name} />
+            </Inner>
+            <Row name={name.toLowerCase()} />
+          </p>
+        </Outer>
+      ));
+      function App() {
+        const [theme, _setTheme] = React.useState('light');
+        setTheme = _setTheme;
+        return (
+          <Context value={theme}>
+            <Animation />
+            {boundaries}
+          </Context>
+        );
+      }
+      const errors = [];
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      Scheduler.unstable_clearLog();
+      const rows = Array.from(container.querySelectorAll('i'));
+      ReactDOMClient.hydrateRoot(container, <App />, {
+        onRecoverableError: error => errors.push(error.message),
+      });
+
+      await waitFor(['A', 'a', 'B']);
+      ReactDOM.flushSync(() => setFrame(1));
+      await waitFor(['B', 'b', 'C']);
+      ReactDOM.flushSync(() => setFrame(2));
+      await waitForAll(['C', 'c', 'in A', 'in B', 'in C']);
+      expect(Array.from(container.querySelectorAll('i'))).toEqual(rows);
+
+      await act(() => setTheme('dark'));
+      Scheduler.unstable_clearLog();
+      expect(rows.map(row => row.textContent)).toEqual(
+        ['A', 'in A', 'a', 'B', 'in B', 'b', 'C', 'in C', 'c'].map(
+          name => name + 'dark',
+        ),
+      );
+      expect(errors).toEqual([]);
+    },
+  );
+
+  it.each(['nothing', 'a context', 'a click'])(
+    'keeps a boundary that failed to hydrate before an interruption, unless %s changed it',
+    async change => {
+      const Context = React.createContext('light');
+      let setTheme;
+      let setFrame;
+      function Animation() {
+        const [frame, _setFrame] = React.useState(0);
+        setFrame = _setFrame;
+        return <b>{frame}</b>;
+      }
+      function Row({name}) {
+        const theme = React.useContext(Context);
+        const [count, setCount] = React.useState(0);
+        const isHydrating = React.useSyncExternalStore(
+          () => () => {},
+          () => false,
+          () => true,
+        );
+        Scheduler.log(name);
+        if (isClient && isHydrating && name !== 'C') {
+          throw new Error('Only while it hydrates ' + name);
+        }
+        return (
+          <button onClick={() => setCount(count + 1)}>
+            {name + theme + count}
+          </button>
+        );
+      }
+      const boundaries = ['A', 'B', 'C'].map(name => (
+        <React.Suspense key={name}>
+          <Row name={name} />
+        </React.Suspense>
+      ));
+      function App() {
+        const [theme, _setTheme] = React.useState('light');
+        setTheme = _setTheme;
+        return (
+          <Context value={theme}>
+            <Animation />
+            {boundaries}
+          </Context>
+        );
+      }
+      let isClient = false;
+      const errors = [];
+      container.innerHTML = ReactDOMServer.renderToString(<App />);
+      Scheduler.unstable_clearLog();
+      isClient = true;
+      ReactDOMClient.hydrateRoot(container, <App />, {
+        onRecoverableError: error => errors.push(error.cause.message),
+      });
+
+      // The second time, it renders on the client.
+      await waitFor(['A', 'A', 'B']);
+      let theme = 'light';
+      let count = 0;
+      if (change === 'nothing') {
+        ReactDOM.flushSync(() => setFrame(1));
+        // C renders again because it knows by then that it doesn't hydrate anymore.
+        await waitForAll(['B', 'B', 'C', 'C']);
+      } else if (change === 'a context') {
+        theme = 'dark';
+        await act(() => setTheme('dark'));
+      } else {
+        count = 1;
+        await act(() => container.querySelector('button').click());
+        Scheduler.unstable_clearLog();
+        // It wasn't on the page yet, so this only hydrated it.
+        await act(() => container.querySelector('button').click());
+      }
+      Scheduler.unstable_clearLog();
+      const text = Array.from(
+        container.querySelectorAll('button'),
+        button => button.textContent,
+      );
+      expect(text.slice(1)).toEqual(['B' + theme + 0, 'C' + theme + 0]);
+      expect(text[0]).toMatch(new RegExp('^A' + theme + '[' + count + '-9]$'));
+      expect(errors.sort()).toEqual([
+        'Only while it hydrates A',
+        'Only while it hydrates B',
+      ]);
+    },
+  );
+
+  it('renders something new that reads a store after a page was hydrated', async () => {
+    function Reader() {
+      return React.useSyncExternalStore(
+        () => () => {},
+        () => 'store',
+        () => 'store',
+      );
+    }
+    container.innerHTML = ReactDOMServer.renderToString(<Reader />);
+    await act(() => ReactDOMClient.hydrateRoot(container, <Reader />));
+
+    let show;
+    function App() {
+      const [isShown, setIsShown] = React.useState(false);
+      show = setIsShown;
+      return isShown ? <Reader /> : null;
+    }
+    const other = document.createElement('div');
+    await act(() => ReactDOMClient.createRoot(other).render(<App />));
+    await act(() => React.startTransition(() => show(true)));
+    expect(other.textContent).toBe('store');
+  });
+
   it('retries a boundary like every other one if its fallback rendered again', async () => {
     let resolve;
     const data = new Promise(r => (resolve = r));

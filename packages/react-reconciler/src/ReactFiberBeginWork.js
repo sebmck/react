@@ -1083,7 +1083,7 @@ export function updateDehydratedActivityComponent(
   activityState: ActivityState,
   renderLanes: Lanes,
 ): null | Fiber {
-  markDehydratedBoundary(workInProgress);
+  markDehydratedBoundary(current, workInProgress);
   // We'll handle suspending since if something suspends we can just leave
   // it dehydrated. We push early and then pop if we enter non-dehydrated attempts.
   pushDehydratedActivitySuspenseHandler(workInProgress);
@@ -2837,7 +2837,7 @@ export function updateDehydratedSuspenseComponent(
   suspenseState: SuspenseState,
   renderLanes: Lanes,
 ): null | Fiber {
-  markDehydratedBoundary(workInProgress);
+  markDehydratedBoundary(current, workInProgress);
   if (!didSuspend) {
     // This is the first render pass. Attempt to hydrate.
     pushPrimaryTreeSuspenseHandler(workInProgress);
