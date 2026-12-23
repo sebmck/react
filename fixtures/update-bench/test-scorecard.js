@@ -118,6 +118,19 @@ const FIFTY = {expected: 50};
   }
 }
 {
+  // A row with a long title has to count too.
+  const {checks, padTitle} = require('./check-forms');
+  const rows = checks.map(
+    ([app, issue]) => padTitle(`${app} ${issue}`) + 'yes         yes         '
+  );
+  const [job] = findCheck('forms').getJobs({today: {}, build: {}});
+  check(
+    'forms: each real title',
+    getResult('forms', rows.join('\n'), 0, job),
+    'passed'
+  );
+}
+{
   const repeated = getResult(
     'browsers',
     'mouse   same\n1 needed more than one try, 1 of them only with our build\n',
