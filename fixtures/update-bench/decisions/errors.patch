@@ -1,8 +1,6 @@
-diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
-index 2e042f34fc..fc8b973c9d 100644
 --- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
 +++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
-@@ -1269,6 +1269,22 @@ export function performWorkOnRoot(
+@@ -1269,6 +1269,25 @@
              lanesThatJustErrored,
              errorRetryLanes,
            );
@@ -10,12 +8,15 @@ index 2e042f34fc..fc8b973c9d 100644
 +            exitStatus === RootSuspendedWithDelay &&
 +            errorRetryLanes !== lanesThatJustErrored
 +          ) {
-+            const didFixError = workInProgressRootConcurrentErrors === null;
++            const errorsTogether = workInProgressRootConcurrentErrors;
 +            const recoverableErrors = workInProgressRootRecoverableErrors;
 +            const interleavedLanes = workInProgressRootInterleavedUpdatedLanes;
 +            lanes = lanesThatJustErrored;
 +            exitStatus = recoverFromConcurrentError(root, lanes, lanes);
-+            if (exitStatus === RootErrored && didFixError) {
++            if (
++              exitStatus === RootErrored &&
++              hasOtherErrors(workInProgressRootConcurrentErrors, errorsTogether)
++            ) {
 +              lanes = errorRetryLanes;
 +              exitStatus = renderRootSync(root, lanes, false);
 +              workInProgressRootRecoverableErrors = recoverableErrors;
@@ -25,3 +26,45 @@ index 2e042f34fc..fc8b973c9d 100644
            renderWasConcurrent = false;
            // Need to check the exit status again.
            if (exitStatus !== RootErrored) {
+@@ -1321,6 +1340,41 @@
+   } while (true);
+ 
+   ensureRootIsScheduled(root);
++}
++
++// The nearest component around an error that's already on the page. New ones aren't the
++// same in the next render.
++function getMountedSource(error: CapturedValue<mixed>): Fiber | null {
++  let fiber = error.source;
++  while (fiber !== null && fiber.alternate === null) {
++    fiber = fiber.return;
++  }
++  return fiber;
++}
++
++// Whether an update has errors on its own that it didn't have together with others.
++function hasOtherErrors(
++  errorsAlone: Array<CapturedValue<mixed>> | null,
++  errorsTogether: Array<CapturedValue<mixed>> | null,
++): boolean {
++  if (errorsTogether === null) {
++    return true;
++  }
++  if (errorsAlone === null) {
++    return false;
++  }
++  const expected = errorsTogether.map(getMountedSource);
++  for (let i = 0; i < errorsAlone.length; i++) {
++    const source = getMountedSource(errorsAlone[i]);
++    const index = expected.findIndex(
++      other => other === source || (other !== null && other.alternate === source),
++    );
++    if (index === -1) {
++      return true;
++    }
++    expected.splice(index, 1);
++  }
++  return false;
+ }
+ 
+ function recoverFromConcurrentError(

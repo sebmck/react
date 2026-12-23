@@ -33,6 +33,7 @@
     "scenarios": "node scenarios.js",
     "compare-apps": "node compare-apps.js",
     "compare-apps-in-browser": "node compare-apps-in-browser.js",
+    "search": "node search.js",
     "compare-props": "node compare-props.js",
     "check-fixtures": "node check-fixtures.js",
     "check-loading": "node check-loading.js",
