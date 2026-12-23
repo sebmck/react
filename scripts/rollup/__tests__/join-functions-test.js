@@ -258,9 +258,9 @@ function rare(value) {
   return value;
 }`;
     const joined = expectSameResult(code);
-    for (const name of ['keepsVariable', 'usesArguments', 'rare']) {
+    ['keepsVariable', 'usesArguments', 'rare'].forEach(name => {
       expect(countCalls(joined, name)).toBe(1);
-    }
+    });
   });
 
   it('leaves recursive functions alone', () => {
@@ -325,8 +325,8 @@ function odd(n) {
   });
 
   it('does not change what random functions do', () => {
-    const programs = Number(process.env.PROGRAMS || 300);
-    const first = Number(process.env.FIRST_PROGRAM || 1);
+    const programs = +(process.env.PROGRAMS || 300);
+    const first = +(process.env.FIRST_PROGRAM || 1);
     for (let seed = first; seed < first + programs; seed++) {
       expectSameResult(createProgram(seed), 5000);
     }

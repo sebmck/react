@@ -121,7 +121,7 @@ function getObstacle(functionPath) {
       // `finally` can throw, and something around it can catch that. Or it leaves a loop with
       // `break`. Then the function goes on, and must not return the value from before.
       const canGoOn =
-        path.findParent(({node}) => node.handler) !== null ||
+        path.findParent(parent => parent.node.handler) !== null ||
         contains(finalizer, /^(Break|Continue)Statement$/);
       if (finalizer !== null && hasReturn(path.node) && canGoOn) {
         obstacle = 'it can go on after a `return` because of a `finally`';
