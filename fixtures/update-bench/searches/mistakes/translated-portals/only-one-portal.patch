@@ -1,0 +1,13 @@
+diff --git a/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js b/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
+index cc16f9f49b..e6e181fb46 100644
+--- a/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
++++ b/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
+@@ -251,7 +251,7 @@ function collectNodesOfContainer(
+   if (root !== null && root.tag === HostRoot) {
+     parents.add(getPermanentFiber(root));
+   }
+-  if (hasPortals) {
++  if (false) {
+     let portals = portalsByContainer;
+     if (portals === null) {
+       const found: Map<Element, Array<Fiber>> = new Map();

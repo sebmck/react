@@ -1,0 +1,12 @@
+diff --git a/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js b/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
+index cc16f9f49b..2a05df5a21 100644
+--- a/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
++++ b/packages/react-dom-bindings/src/client/ReactDOMChangedOutside.js
+@@ -140,7 +140,6 @@ export function checkText(
+     didFindTranslation ||
+     // It can have been empty until now, so nothing translated it. Then it says nothing about
+     // the others.
+-    isShownOrHidden ||
+     checkedTexts++ < 10
+   ) {
+     if (node.parentNode === null) {
