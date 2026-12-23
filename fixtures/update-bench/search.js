@@ -399,6 +399,9 @@ function build(folder, patch) {
   );
 }
 
+// If fewer find a mistake, it's chance.
+const FEW_APPS = 0.005;
+
 // Each is the name of a search, or of one of its mistakes, like `portals/container-of-the-root`.
 async function checkMistakes(items) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'mistakes-'));
@@ -452,6 +455,12 @@ async function checkMistakes(items) {
           `${name}: ${found === 0 ? "didn't find" : 'found'} ${mistake} ` +
             `(${found} of ${count} apps)`
         );
+        if (found > 0 && found < count * FEW_APPS) {
+          console.log(
+            '  WARNING: only a few apps find it, so a small change to the search can lose it.' +
+              ' Add a kind of app that does what it needs.'
+          );
+        }
       }
     }
     process.exitCode = hasFailed ? 1 : 0;
