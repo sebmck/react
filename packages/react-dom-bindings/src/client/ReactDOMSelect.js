@@ -10,7 +10,7 @@
 // TODO: direct imports like some-package/src/* are bad. Fix me.
 import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCurrentFiber';
 
-import {getToStringValue, toString} from './ToStringValue';
+import {toFieldString} from './ToStringValue';
 import isArray from 'shared/isArray';
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {isChanging} from './inputValueTracking';
@@ -70,30 +70,22 @@ function getExpectedOptions(
 ): Set<HTMLOptionElement> {
   const expected: Set<HTMLOptionElement> = new Set();
   const options = node.options;
-  if (multiple) {
+  if (propValue != null) {
     const values = new Set(
-      (propValue == null ? [] : Array.from(propValue)).map(value =>
-        toString(getToStringValue(value)),
-      ),
+      (multiple ? Array.from(propValue) : [propValue]).map(toFieldString),
     );
     for (let i = 0; i < options.length; i++) {
       if (values.has(options[i].value)) {
         expected.add(options[i]);
-      }
-    }
-    return expected;
-  }
-  if (propValue != null) {
-    const value = toString(getToStringValue(propValue));
-    for (let i = 0; i < options.length; i++) {
-      if (options[i].value === value) {
-        return expected.add(options[i]);
+        if (!multiple) {
+          return expected;
+        }
       }
     }
   }
   // A dropdown always shows an option. A list, which is what a select with a size
   // looks like, can have none that's selected.
-  if (!(node.size > 1)) {
+  if (!multiple && !(node.size > 1)) {
     for (let i = 0; i < options.length; i++) {
       if (!options[i].disabled) {
         return expected.add(options[i]);
@@ -149,8 +141,7 @@ function updateDefaultOptions(
     option.defaultSelected =
       expected.has(option) &&
       (multiple ||
-        (defaultValue != null &&
-          option.value === toString(getToStringValue(defaultValue))));
+        (defaultValue != null && option.value === toFieldString(defaultValue)));
   });
   selectOptions(node, selection);
 }
@@ -204,23 +195,23 @@ function observeOptions(node: HTMLSelectElement) {
         ? MutationObserver
         : (node.ownerDocument.defaultView as any).MutationObserver;
     optionObserver = new Observer(records => {
-      const changedSelects: Map<any, Set<Node>> = new Map();
+      const changedSelects: Set<any> = new Set();
+      const allAddedNodes: Set<Node> = new Set();
       records.forEach(({target, addedNodes}: any) => {
         // It's null for a text that was removed after it changed.
         const element = target.closest ? target : target.parentNode;
         const select = element && element.closest('select');
         if (select) {
-          const allAddedNodes = changedSelects.get(select) || new Set();
-          addedNodes.forEach(addedNode => allAddedNodes.add(addedNode));
-          changedSelects.set(select, allAddedNodes);
+          changedSelects.add(select);
         }
+        addedNodes.forEach(addedNode => allAddedNodes.add(addedNode));
       });
-      changedSelects.forEach((addedNodes, select) => {
+      changedSelects.forEach(select => {
         const props = getFiberCurrentPropsFromNode(select);
         // React doesn't know yet what a person chose before the `change` event, but the
         // options can change by then. In Chrome they always do if the select has a
         // <selectedcontent>, because it copies the option into that.
-        if (props && !hasOtherChoice(select, addedNodes)) {
+        if (props && !hasOtherChoice(select, allAddedNodes)) {
           updateSelect(select, props, null);
         }
       });
@@ -329,8 +320,7 @@ export function updateSelect(
   if (value != null) {
     const hasNewValue =
       lastProps === null ||
-      toString(getToStringValue(value)) !==
-        toString(getToStringValue(lastProps.value));
+      toFieldString(value) !== toFieldString(lastProps.value);
     if (!isChanging(node, hasNewValue)) {
       selectOptions(node, getExpectedOptions(node, !!multiple, value));
     }
@@ -341,8 +331,7 @@ export function updateSelect(
     const hasNewMultiple = !!lastProps.multiple !== !!multiple;
     if (
       hasNewMultiple ||
-      toString(getToStringValue(defaultValue)) !==
-        toString(getToStringValue(lastProps.defaultValue))
+      toFieldString(defaultValue) !== toFieldString(lastProps.defaultValue)
     ) {
       // A new default is what a reset of the form gives. It's not selected before
       // that, unless `multiple` is toggled.

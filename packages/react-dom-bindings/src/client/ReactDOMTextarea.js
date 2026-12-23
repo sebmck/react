@@ -10,7 +10,7 @@
 import isArray from 'shared/isArray';
 
 import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCurrentFiber';
-import {getToStringValue, toString} from './ToStringValue';
+import {getToStringValue, toFieldString} from './ToStringValue';
 
 import {
   isChanging,
@@ -76,7 +76,7 @@ export function updateTextarea(
   lastProps: Object,
 ): void {
   const node: HTMLTextAreaElement = element as any;
-  const stringValue = value != null ? toString(getToStringValue(value)) : null;
+  const stringValue = value != null ? toFieldString(value) : null;
   // To avoid side effects (such as losing text selection), only set value if changed
   if (
     stringValue !== null &&
@@ -158,7 +158,7 @@ export function hydrateTextarea(
   // Track the value that we last observed which is the hydrated value so
   // that any change event that fires will trigger onChange on the actual
   // current value.
-  const stringValue = toString(getToStringValue(initialValue));
+  const stringValue = toFieldString(initialValue);
   if (trackHydrated(node as any, stringValue, stringValue)) {
     // If the current value is different, that suggests that the user
     // changed it before hydration. Queue a replay of the change event.

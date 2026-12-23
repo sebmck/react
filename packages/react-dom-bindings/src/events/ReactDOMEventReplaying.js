@@ -40,7 +40,7 @@ import {
 } from '../client/ReactDOMComponentTree';
 import {HostRoot} from 'react-reconciler/src/ReactWorkTags';
 import {isHigherEventPriority} from 'react-reconciler/src/ReactEventPriorities';
-import {dispatchReplayedFormAction} from './plugins/FormActionEventPlugin';
+import {startFormAction} from './plugins/FormActionEventPlugin';
 import {
   resolveUpdatePriority,
   runWithPriority as attemptHydrationAtPriority,
@@ -416,7 +416,7 @@ export function retryIfBlockedOn(
         }
         if (typeof action === 'function') {
           // Another copy of React can read the queue, too. It skips functions.
-          formReplayingQueue[i + 1] = dispatchReplayedFormAction.bind(
+          formReplayingQueue[i + 1] = startFormAction.bind(
             null,
             form,
             submitter,

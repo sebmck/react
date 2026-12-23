@@ -47,29 +47,20 @@ function isChangeEvent(
   targetInst: Fiber,
   target: any,
 ): boolean {
-  switch (targetInst.type) {
-    case 'select':
-      return domEventName === 'change';
-    case 'input':
-      if (target.type === 'file') {
-        return domEventName === 'change';
-      }
-      if (isCheckable(target)) {
-        return domEventName === 'click' && updateValueIfChanged(target);
-      }
-    // Fallthrough
-    case 'textarea':
-      return (
-        domEventName !== 'click' &&
-        isTextInputElement(target) &&
-        updateValueIfChanged(target)
-      );
-    default:
-      return (
-        domEventName === 'change' &&
-        isCustomElement(targetInst.type, targetInst.memoizedProps)
-      );
+  const {type} = targetInst;
+  if (
+    type === 'select' ||
+    (type === 'input' && target.type === 'file') ||
+    isCustomElement(type, targetInst.memoizedProps)
+  ) {
+    return domEventName === 'change';
   }
+  const isClick = domEventName === 'click';
+  return (
+    (type === 'input' && isCheckable(target)
+      ? isClick
+      : !isClick && isTextInputElement(target)) && updateValueIfChanged(target)
+  );
 }
 
 /**

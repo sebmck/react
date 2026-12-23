@@ -82,11 +82,7 @@ export function hasSelectionCapabilities(elem) {
   return (
     nodeName &&
     ((nodeName === 'input' &&
-      (elem.type === 'text' ||
-        elem.type === 'search' ||
-        elem.type === 'tel' ||
-        elem.type === 'url' ||
-        elem.type === 'password')) ||
+      /^(text|search|tel|url|password)$/.test(elem.type)) ||
       nodeName === 'textarea' ||
       isEditingHost(elem))
   );
@@ -132,16 +128,16 @@ export function restoreSelection(priorSelectionInformation, containerInfo) {
     }
 
     // Focusing a node can change the scroll position, which is undesirable
-    const ancestors = [];
+    const scrollPositions = [];
     let ancestor = priorFocusedElem;
     // The parent of a shadow root is the element that has it.
     while ((ancestor = ancestor.parentNode || ancestor.host)) {
       if (ancestor.nodeType === ELEMENT_NODE) {
-        ancestors.push({
-          element: ancestor,
-          left: ancestor.scrollLeft,
-          top: ancestor.scrollTop,
-        });
+        scrollPositions.push([
+          ancestor,
+          ancestor.scrollLeft,
+          ancestor.scrollTop,
+        ]);
       }
     }
 
@@ -149,24 +145,26 @@ export function restoreSelection(priorSelectionInformation, containerInfo) {
       priorFocusedElem.focus();
     }
 
-    for (let i = 0; i < ancestors.length; i++) {
-      const info = ancestors[i];
-      info.element.scrollLeft = info.left;
-      info.element.scrollTop = info.top;
-    }
+    scrollPositions.forEach(position => {
+      position[0].scrollLeft = position[1];
+      position[0].scrollTop = position[2];
+    });
   }
 }
 
 /**
  * Gets the selection of a field, or of an element that can be edited.
  */
-export function getSelection(input) {
-  if ('selectionStart' in input) {
-    return {start: input.selectionStart, end: input.selectionEnd};
+export function getSelection(elem) {
+  if ('selectionStart' in elem && hasSelectionCapabilities(elem)) {
+    return {start: elem.selectionStart, end: elem.selectionEnd};
   }
+  const root = elem.getRootNode();
   // An update keeps the nodes that are still needed, so the selection can go back to the
-  // same ones.
-  const selection = input.ownerDocument.getSelection();
+  // same ones. In Chromium, the document doesn't know what's selected in a shadow root.
+  const selection = (
+    typeof root.getSelection === 'function' ? root : elem.ownerDocument
+  ).getSelection();
   if (!selection) {
     // Firefox has none in an iframe that isn't displayed.
     return null;
@@ -258,16 +256,9 @@ export function rememberFocusOfEditor(field) {
     rememberFocus();
     return;
   }
-  switch (getNodeName(element)) {
-    case 'input':
-    case 'textarea':
-    case 'select':
-    case 'button':
-    case 'a':
-      // Their selection isn't in a text, and only lost when they change.
-      return;
-    default:
-      // It can also have a shadow root or be an iframe, with the editor in it.
-      rememberFocus();
+  // The selection of these isn't in a text, and only lost when they change. Everything else can
+  // also have a shadow root or be an iframe, with the editor in it.
+  if (!/^(input|textarea|select|button|a)$/.test(getNodeName(element))) {
+    rememberFocus();
   }
 }

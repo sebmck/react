@@ -19,10 +19,7 @@ import shallowEqual from 'shared/shallowEqual';
 
 import {registerTwoPhaseEvent} from '../EventRegistry';
 import {getNodeFromInstance} from '../../client/ReactDOMComponentTree';
-import {
-  hasSelectionCapabilities,
-  isEditingHost,
-} from '../../client/ReactInputSelection';
+import {getSelection, isEditingHost} from '../../client/ReactInputSelection';
 import {DOCUMENT_NODE} from '../../client/HTMLNodeType';
 import {queueTwoPhaseEvent} from '../DOMPluginEventSystem';
 
@@ -36,37 +33,6 @@ let lastSelection = null;
 let mouseDown = false;
 
 const modifierKeys: Set<string> = new Set(['Alt', 'Control', 'Meta', 'Shift']);
-
-/**
- * Get an object which is a unique representation of the current selection.
- *
- * The return value will not be consistent across nodes or browsers, but
- * two identical selections on the same node will return identical objects.
- */
-/** @noinline */
-function getSelection(node: any) {
-  if ('selectionStart' in node && hasSelectionCapabilities(node)) {
-    return {
-      start: node.selectionStart,
-      end: node.selectionEnd,
-    };
-  } else {
-    const win =
-      (node.ownerDocument && node.ownerDocument.defaultView) || window;
-    const root = node.getRootNode();
-    // In Chromium, the window doesn't know what's selected in a shadow root.
-    const selection =
-      typeof root.getSelection === 'function'
-        ? root.getSelection()
-        : win.getSelection();
-    return {
-      anchorNode: selection.anchorNode,
-      anchorOffset: selection.anchorOffset,
-      focusNode: selection.focusNode,
-      focusOffset: selection.focusOffset,
-    };
-  }
-}
 
 // Whether something that can be selected has the focus.
 function isTracking(): boolean {

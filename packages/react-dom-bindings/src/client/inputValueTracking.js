@@ -8,7 +8,7 @@
  */
 
 import {checkFormFieldValueStringCoercion} from 'shared/CheckStringCoercion';
-import {getToStringValue, toString} from './ToStringValue';
+import {toFieldString} from './ToStringValue';
 import wasChangedBeforeHydration from './wasChangedBeforeHydration';
 import {
   hasMissedChange,
@@ -171,6 +171,13 @@ export function isSameField(target: any, node: any): boolean {
   );
 }
 
+export function hasSameField(fields: Set<any>, node: any): boolean {
+  return (
+    fields.size > 0 &&
+    Array.from(fields).some(field => isSameField(field, node))
+  );
+}
+
 function getKnownValue(node: any): string {
   const event: any = window.event;
   return event && event._reactField === node
@@ -288,14 +295,13 @@ export function isChanging(
  */
 export function updateDefaultValue(
   node: ElementWithValueTracker,
-  // Null removes it.
+  // Without one, it's removed.
   value: any,
   // Whether the value is written already, so that this doesn't change it. There can be many
   // of these in a commit, and reading the value from each is slow.
   isWritten: boolean,
 ): void {
-  const defaultValue =
-    value === null ? null : toString(getToStringValue(value));
+  const defaultValue = value == null ? null : toFieldString(value);
   if (node.defaultValue === defaultValue) {
     return;
   }

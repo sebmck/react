@@ -106,25 +106,16 @@ function ignorePreventedOutsideOfPortal(
   formInst: Fiber,
   nativeEvent: any,
 ): void {
-  if (
-    // Usually, only the form itself has a listener.
-    dispatchQueue.every(({listeners}) =>
-      listeners.every(({instance}) => instance === formInst),
-    )
-  ) {
-    return;
-  }
-  let parent: null | Fiber = formInst;
-  while (parent !== null && parent.tag !== HostPortal) {
-    parent = parent.return;
-  }
-  if (parent === null) {
-    return;
-  }
   const outside: Set<null | Fiber> = new Set();
+  let parent: null | Fiber = formInst;
   while (parent !== null) {
-    outside.add(parent);
+    if (outside.size > 0 || parent.tag === HostPortal) {
+      outside.add(parent);
+    }
     parent = parent.return;
+  }
+  if (outside.size === 0) {
+    return;
   }
   dispatchQueue.forEach(({listeners}) =>
     listeners.forEach(dispatchListener => {
@@ -213,43 +204,26 @@ function extractEvents(
   );
 
   function submitForm() {
-    if (isActionPrevented(nativeEvent)) {
-      // An earlier event prevented form submission. If a transition update was
-      // also scheduled, we should trigger a pending form status — even if
-      // no action function was provided.
-      if (didCurrentEventScheduleTransition()) {
-        // We're going to set the pending form status, but because the submission
-        // was prevented, we should not fire the action function.
-        const formData = createFormData(form, submitter);
-        startHostTransition(
-          formInst,
-          createPendingStatus(form, clickedButton, formData, action),
-          // Pass `null` as the action
-          // TODO: Consider splitting up startHostTransition into two separate
-          // functions, one that sets the form status and one that invokes
-          // the action.
-          null,
-          formData,
-        );
-      } else {
-        // No earlier event scheduled a transition. Exit without setting a
-        // pending form status.
+    const isPrevented = isActionPrevented(nativeEvent);
+    if (
+      isPrevented
+        ? // If a transition was also scheduled, there's a pending form status, even if no
+          // action function was provided. The function isn't called.
+          didCurrentEventScheduleTransition()
+        : typeof action === 'function'
+    ) {
+      if (!isPrevented) {
+        // Prevent native navigation.
+        event.preventDefault();
       }
-    } else if (typeof action === 'function') {
-      // A form action was provided. Prevent native navigation.
-      event.preventDefault();
-
-      // Dispatch the action and set a pending form status.
-      const formData = createFormData(form, submitter);
-      startHostTransition(
+      startFormAction(
+        form,
+        clickedButton,
+        action as any,
+        createFormData(form, submitter),
         formInst,
-        createPendingStatus(form, clickedButton, formData, action),
-        action,
-        formData,
+        isPrevented,
       );
-    } else {
-      // No earlier event prevented the default submission, and no action was
-      // provided. Exit without setting a pending form status.
     }
   }
 
@@ -267,17 +241,21 @@ function extractEvents(
 
 export {extractEvents};
 
-export function dispatchReplayedFormAction(
+export function startFormAction(
   form: HTMLFormElement,
   clickedButton: null | void | HTMLInputElement | HTMLButtonElement,
   action: FormData => void | Promise<void>,
   formData: FormData,
   formInst: Fiber,
+  // Then the form is only pending.
+  isPrevented?: boolean,
 ): void {
   startHostTransition(
     formInst,
     createPendingStatus(form, clickedButton, formData, action),
-    action,
+    // TODO: Consider splitting up startHostTransition into two separate functions, one that
+    // sets the form status and one that invokes the action.
+    isPrevented ? null : action,
     formData,
   );
 }

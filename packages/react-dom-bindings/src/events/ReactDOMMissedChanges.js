@@ -9,6 +9,7 @@
 
 import {getFiberCurrentPropsFromNode} from '../client/ReactDOMComponentTree';
 import {
+  hasSameField,
   isCheckable,
   isSameField,
   wasChanged,
@@ -82,34 +83,27 @@ export function queueChangeEvent(field: any): void {
 
 // Whether the app still has to hear about a change of this field.
 export function hasMissedChange(node: any): boolean {
-  return (
-    isChangingNow(node) ||
-    (missedChanges.size > 0 &&
-      Array.from(missedChanges).some(field => isSameField(field, node)))
-  );
+  return isChangingNow(node) || hasSameField(missedChanges, node);
 }
 
 function dispatchChangeEvent(field: any): void {
   // An element only takes events of its own window.
-  const {Event, InputEvent, PointerEvent, MouseEvent}: any =
-    field.ownerDocument.defaultView || window;
-  if (field.type === 'checkbox' || field.type === 'radio') {
+  const view: any = field.ownerDocument.defaultView || window;
+  const dispatch = (type: string, Constructor: any, cancelable: boolean) => {
+    field.dispatchEvent(new Constructor(type, {bubbles: true, cancelable}));
+  };
+  if (isCheckable(field)) {
     // Checkboxes always fire a click event regardless of how the change was made.
     // The browser also changes the checkbox then, and fires the other events. So
     // first go back to how it was, or that would undo what the user did.
     field.checked = !field.checked;
-    field.dispatchEvent(
-      new (PointerEvent || MouseEvent)('click', {
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    dispatch('click', view.PointerEvent || view.MouseEvent, true);
     return;
   }
   if (field.nodeName !== 'SELECT') {
-    field.dispatchEvent(new InputEvent('input', {bubbles: true}));
+    dispatch('input', view.InputEvent, false);
   }
-  field.dispatchEvent(new Event('change', {bubbles: true}));
+  dispatch('change', view.Event, false);
 }
 
 let isReplaying = false;

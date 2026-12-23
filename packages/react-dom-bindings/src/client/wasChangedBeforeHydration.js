@@ -25,12 +25,9 @@ export default function wasChangedBeforeHydration(
   form.reset();
   const {options, value, checked} = node as any;
   if (options !== undefined) {
-    for (let i = 0; i < options.length; i++) {
-      if (options[i].selected !== initial.options[i].selected) {
-        return true;
-      }
-    }
-    return false;
+    return Array.from(options).some(
+      (option: any, i) => option.selected !== initial.options[i].selected,
+    );
   }
   return value !== initial.value || checked !== initial.checked;
 }

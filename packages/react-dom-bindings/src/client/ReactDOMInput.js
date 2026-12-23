@@ -12,7 +12,7 @@ import {getCurrentFiberOwnerNameInDevOrNull} from 'react-reconciler/src/ReactCur
 
 import {getFiberCurrentPropsFromNode} from './ReactDOMComponentTree';
 import {isAttributeValue} from './DOMPropertyOperations';
-import {getToStringValue, toString} from './ToStringValue';
+import {toFieldString} from './ToStringValue';
 import {
   isCheckable,
   isChanging,
@@ -143,14 +143,13 @@ export function updateInput(
   }
 
   if (value != null) {
-    if (currentType === 'number') {
-      canWrite = canWrite && !isChanging(node, hasNewValue, value);
-      if (
-        canWrite &&
-        // "" == 0, so a cleared field wouldn't otherwise be restored to 0.
-        // $FlowFixMe[incompatible-type]
-        // $FlowFixMe[invalid-compare]
-        ((value === 0 && node.value === '') ||
+    const nextValue = toFieldString(value);
+    if (
+      currentType === 'number'
+        ? // "" == 0, so a cleared field wouldn't otherwise be restored to 0.
+          // $FlowFixMe[incompatible-type]
+          // $FlowFixMe[invalid-compare]
+          (value === 0 && node.value === '') ||
           // We explicitly want to coerce to number here if possible, so that
           // other spellings of the same number (e.g. "0.0" mid-edit) aren't
           // clobbered while the user types.
@@ -159,19 +158,14 @@ export function updateInput(
             // NaN is what Number(event.target.value) gives for unfinished text in
             // some browsers. The field has no valid number either, but writing NaN
             // would remove the text.
-            (!Number.isNaN(value) || node.value !== '')))
-      ) {
-        node.value = toString(getToStringValue(value));
-      }
-    } else {
-      const nextValue = toString(getToStringValue(value));
-      if (node.value !== nextValue) {
-        // This needs the current event, which is slow to read. Most fields of a form show
-        // their value already.
-        canWrite = canWrite && !isChanging(node, hasNewValue, value);
-        if (canWrite) {
-          node.value = nextValue;
-        }
+            (!Number.isNaN(value) || node.value !== ''))
+        : node.value !== nextValue
+    ) {
+      // This needs the current event, which is slow to read. Most fields of a form show
+      // their value already.
+      canWrite = canWrite && !isChanging(node, hasNewValue, value);
+      if (canWrite) {
+        node.value = nextValue;
       }
     }
   } else if (currentType === 'submit' || currentType === 'reset') {
@@ -185,28 +179,26 @@ export function updateInput(
   //  1. The value React property
   //  2. The defaultValue React property
   //  3. Otherwise there should be no change
-  if (value != null) {
-    // Then the default doesn't change the value anymore. It does for a range in WebKit,
-    // because its steps start at the default.
-    const isWritten = canWrite && currentType !== 'range';
-    if (
-      currentType === 'number' &&
-      // We explicitly want to coerce to number here if possible.
-      // eslint-disable-next-line
-      node.value == (value as any)
-    ) {
-      // node.value may be a different spelling of the same number (e.g.
-      // "0.0" for 0). Mirror what's displayed, like the value setter does.
-      // Not redundant with the assignment above: browsers sanitize invalid
-      // assigned values to "", in which case we sync the React value below.
-      updateDefaultValue(node, node.value, isWritten);
-    } else {
-      updateDefaultValue(node, value, isWritten);
-    }
-  } else if (defaultValue != null) {
-    updateDefaultValue(node, defaultValue, false);
-  } else if (lastProps.defaultValue != null) {
-    updateDefaultValue(node, null, false);
+  const nextDefault =
+    value == null
+      ? defaultValue
+      : // We explicitly want to coerce to number here if possible.
+        // eslint-disable-next-line
+        currentType === 'number' && node.value == (value as any)
+        ? // node.value may be a different spelling of the same number (e.g.
+          // "0.0" for 0). Mirror what's displayed, like the value setter does.
+          // Not redundant with the assignment above: browsers sanitize invalid
+          // assigned values to "", in which case we sync the React value below.
+          node.value
+        : value;
+  if (nextDefault != null || lastProps.defaultValue != null) {
+    updateDefaultValue(
+      node,
+      nextDefault,
+      // Then the default doesn't change the value anymore. It does for a range in WebKit,
+      // because its steps start at the default.
+      value != null && canWrite && currentType !== 'range',
+    );
   }
 
   // The checked attribute only changes when it needs
@@ -240,10 +232,7 @@ export function initInput(
   setOrRemoveAttribute(node, 'type', type, !isHydrating);
 
   if (value != null || defaultValue != null) {
-    const defaultValueStr =
-      defaultValue != null ? toString(getToStringValue(defaultValue)) : '';
-    const initialValue =
-      value != null ? toString(getToStringValue(value)) : defaultValueStr;
+    const initialValue = toFieldString(value ?? defaultValue);
 
     // Do not assign value if it is already set. This prevents user text input
     // from being lost during SSR hydration.
@@ -271,10 +260,9 @@ export function initInput(
   // Reference: https://bugs.chromium.org/p/chromium/issues/detail?id=608416
   // We need to temporarily unset name to avoid disrupting radio button groups.
 
-  const checkedOrDefault = checked != null ? checked : defaultChecked;
   // TODO: This 'function' or 'symbol' check isn't replicated in other places
   // so this semantic is inconsistent.
-  const initialChecked = toChecked(checkedOrDefault);
+  const initialChecked = toChecked(checked ?? defaultChecked);
 
   if (isHydrating && !enableHydrationChangeEvent) {
     // Detach .checked from .defaultChecked but leave user input alone
@@ -306,15 +294,12 @@ export function hydrateInput(
 ): void {
   const node: HTMLInputElement = element as any;
 
-  const defaultValueStr =
-    defaultValue != null ? toString(getToStringValue(defaultValue)) : '';
-  const initialValue =
-    value != null ? toString(getToStringValue(value)) : defaultValueStr;
+  const defaultOrValue = value ?? defaultValue;
+  const initialValue = toFieldString(defaultOrValue ?? '');
 
-  const checkedOrDefault = checked != null ? checked : defaultChecked;
   // TODO: This 'function' or 'symbol' check isn't replicated in other places
   // so this semantic is inconsistent.
-  const initialChecked = toChecked(checkedOrDefault);
+  const initialChecked = toChecked(checked ?? defaultChecked);
 
   // Detach .checked from .defaultChecked but leave user input alone
   node.checked = node.checked;
@@ -328,7 +313,7 @@ export function hydrateInput(
   const changed = trackHydrated(
     node,
     knownValue,
-    value != null || defaultValue != null ? initialValue : null,
+    defaultOrValue != null ? initialValue : null,
   );
   if (node.defaultChecked !== initialChecked) {
     node.defaultChecked = initialChecked;
@@ -350,44 +335,38 @@ export function restoreControlledInputState(element: Element, props: Object) {
     if (__DEV__) {
       checkAttributeStringCoercion(name, 'name');
     }
-    const group = (rootNode.getRootNode() as any).querySelectorAll(
-      'input[name="' +
-        escapeSelectorAttributeValueInsideDoubleQuotes('' + name) +
-        '"][type="radio"]',
-    );
+    const group: Array<any> = Array.from(
+      (rootNode.getRootNode() as any).querySelectorAll(
+        'input[name="' +
+          escapeSelectorAttributeValueInsideDoubleQuotes('' + name) +
+          '"][type="radio"]',
+      ),
+    ).filter((node: any) => node.form === rootNode.form);
 
-    for (let i = 0; i < group.length; i++) {
-      const otherNode = group[i] as any as HTMLInputElement;
-      if (otherNode === rootNode || otherNode.form !== rootNode.form) {
-        continue;
+    group.forEach(otherNode => {
+      if (otherNode !== rootNode) {
+        // This will throw if radio buttons rendered by different copies of React
+        // and the same name are rendered into the same form (same as #1939).
+        // That's probably okay; we don't support it just as we don't support
+        // mixing React radio buttons with non-React ones.
+        const otherProps: any = getFiberCurrentPropsFromNode(otherNode);
+
+        if (!otherProps) {
+          throw new Error(
+            'ReactDOMInput: Mixing React and non-React radio inputs with the ' +
+              'same `name` is not supported.',
+          );
+        }
+
+        // If this is a controlled radio button group, forcing the input that
+        // was previously checked to update will cause it to be come re-checked
+        // as appropriate.
+        updateInput(otherNode, otherProps, otherProps);
       }
-      // This will throw if radio buttons rendered by different copies of React
-      // and the same name are rendered into the same form (same as #1939).
-      // That's probably okay; we don't support it just as we don't support
-      // mixing React radio buttons with non-React ones.
-      const otherProps: any = getFiberCurrentPropsFromNode(otherNode);
-
-      if (!otherProps) {
-        throw new Error(
-          'ReactDOMInput: Mixing React and non-React radio inputs with the ' +
-            'same `name` is not supported.',
-        );
-      }
-
-      // If this is a controlled radio button group, forcing the input that
-      // was previously checked to update will cause it to be come re-checked
-      // as appropriate.
-      updateInput(otherNode, otherProps, otherProps);
-    }
+    });
 
     // If any updateInput() call set .checked to true, an input in this group
     // (often, `rootNode` itself) may have become unchecked
-    for (let i = 0; i < group.length; i++) {
-      const otherNode = group[i] as any as HTMLInputElement;
-      if (otherNode.form !== rootNode.form) {
-        continue;
-      }
-      updateValueIfChanged(otherNode);
-    }
+    group.forEach(updateValueIfChanged);
   }
 }

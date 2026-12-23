@@ -21,27 +21,25 @@ export opaque type ToStringValue =
 // Flow does not allow string concatenation of most non-string types. To work
 // around this limitation, we use an opaque type that can only be obtained by
 // passing the value through getToStringValue first.
-export function toString(value: ToStringValue): string {
+function toString(value: ToStringValue): string {
   // The coercion safety check is performed in getToStringValue().
   // eslint-disable-next-line react-internal/safe-string-coercion
   return '' + (value as any);
 }
 
 export function getToStringValue(value: mixed): ToStringValue {
-  switch (typeof value) {
-    case 'bigint':
-    case 'boolean':
-    case 'number':
-    case 'string':
-    case 'undefined':
-      return value;
-    case 'object':
-      if (__DEV__) {
-        checkFormFieldValueStringCoercion(value);
-      }
-      return value;
-    default:
-      // function, symbol are assigned as empty strings
-      return '';
+  if (__DEV__) {
+    if (typeof value === 'object') {
+      checkFormFieldValueStringCoercion(value);
+    }
   }
+  // Functions and symbols are assigned as empty strings.
+  return typeof value === 'function' || typeof value === 'symbol'
+    ? ''
+    : (value as any);
+}
+
+// What a field shows for the value of a prop.
+export function toFieldString(value: mixed): string {
+  return toString(getToStringValue(value));
 }

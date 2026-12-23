@@ -837,6 +837,30 @@ const checks = [
     [true, ' tw', 3, 'one', 1],
   ],
   [
+    'movedEditor',
+    'the selection of a person in a shadow root stays',
+    async page => {
+      await page.evaluate(() =>
+        window.mountInShadowRoot('movedEditor').querySelector('#editor').focus()
+      );
+      // With real keys. Chromium tells the document about a selection in a shadow root
+      // only if a script made it.
+      for (let i = 0; i < 3; i++) {
+        await page.keyboard.press('Shift+ArrowRight');
+      }
+      await page.evaluate(() => window.move());
+      await page.keyboard.type('Z');
+      const text = await page.evaluate(
+        () =>
+          document.querySelector('#root').shadowRoot.querySelector('#editor')
+            .textContent
+      );
+      // Firefox also removes the space.
+      return text.replace(' ', '');
+    },
+    'Ztw',
+  ],
+  [
     'hydrated',
     '#10657 #21801',
     async page => {
