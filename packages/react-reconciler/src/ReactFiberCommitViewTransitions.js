@@ -9,7 +9,7 @@
 
 import type {ViewTransitionProps} from 'shared/ReactTypes';
 import type {Instance, InstanceMeasurement, Props} from './ReactFiberConfig';
-import type {Fiber} from './ReactInternalTypes';
+import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 import type {ViewTransitionState} from './ReactFiberViewTransitionComponent';
 
@@ -61,9 +61,11 @@ function isHiddenOffscreen(fiber: Fiber): boolean {
 // nothing has to look for them, and a commit in a transition is like every other one.
 export let canAnimateCommit: boolean = false;
 
-export function mayAnimateCommit(finishedWork: Fiber, lanes: Lanes): boolean {
+export function mayAnimateCommit(root: FiberRoot, lanes: Lanes): boolean {
   return (
-    (finishedWork.mode & HasViewTransitionMode) !== NoMode &&
+    // The finished tree doesn't always know. If its render was paused, a ViewTransition can
+    // have mounted since.
+    (root.current.mode & HasViewTransitionMode) !== NoMode &&
     includesOnlyViewTransitionEligibleLanes(lanes)
   );
 }

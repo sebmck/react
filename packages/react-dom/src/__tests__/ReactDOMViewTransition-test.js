@@ -2341,6 +2341,60 @@ describe('ReactDOMViewTransition', () => {
       expect(startViewTransition).not.toHaveBeenCalled();
     });
 
+    // The root knows whether it has a ViewTransition, but this one mounts after the
+    // transition has started to render.
+    it('animates a ViewTransition that mounts while a transition is paused', async () => {
+      const {waitFor} = require('internal-test-utils');
+      const startViewTransition = jest.fn(document.startViewTransition);
+      document.startViewTransition = startViewTransition;
+      const onUpdate = jest.fn();
+      const Value = React.createContext(0);
+      let setValue;
+      let setIsShown;
+      function App({children}) {
+        const [value, _setValue] = React.useState(0);
+        setValue = _setValue;
+        return <Value value={value}>{children}</Value>;
+      }
+      function Slow() {
+        Scheduler.log('Slow ' + React.useContext(Value));
+        return null;
+      }
+      function ValueText() {
+        return <p>{React.useContext(Value)}</p>;
+      }
+      function Content() {
+        const [isShown, _setIsShown] = React.useState(false);
+        setIsShown = _setIsShown;
+        return isShown ? (
+          <ViewTransition onUpdate={onUpdate}>
+            <ValueText />
+          </ViewTransition>
+        ) : null;
+      }
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <App>
+            <Slow />
+            <Slow />
+            <Content />
+          </App>,
+        ),
+      );
+      Scheduler.unstable_clearLog();
+      await act(async () => {
+        React.startTransition(() => setValue(1));
+        await waitFor(['Slow 1']);
+        ReactDOM.flushSync(() => setIsShown(true));
+        expect(container.innerHTML).toBe('<p>0</p>');
+      });
+      Scheduler.unstable_clearLog();
+      expect(container.textContent).toBe('1');
+      expect(startViewTransition).toHaveBeenCalledTimes(1);
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+    });
+
     it('does not start a view transition if only the state of a component changed', async () => {
       const start = jest.fn(document.startViewTransition);
       document.startViewTransition = start;
