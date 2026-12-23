@@ -573,45 +573,61 @@ describe('ReactDOMCustomElementProperties', () => {
     });
   });
 
-  ['getter', 'setter'].forEach(kind => {
-    it(`shows the error boundary if a ${kind} throws, like when mounting`, async () => {
-      const Tag = define(['after']);
-      Object.defineProperty(
-        customElements.get(Tag).prototype,
-        'data',
-        kind === 'getter'
-          ? {get: () => 1}
-          : {
-              set() {
-                throw new Error('setter');
-              },
-            },
-      );
-      class Boundary extends React.Component {
-        state = {error: null};
-        static getDerivedStateFromError(error) {
-          return {error};
-        }
-        render() {
-          return this.state.error !== null ? (
-            <p>{this.state.error.name}</p>
-          ) : (
-            this.props.children
-          );
-        }
-      }
-      const element = (
-        <Boundary>
-          <Tag data={{}} after={{}} />
-        </Boundary>
-      );
-      expect(await mount(element)).toEqual([]);
-      await hydrate(element);
-      expect(log).toEqual([]);
-      expect(container.innerHTML).toBe(
-        kind === 'getter' ? '<p>TypeError</p>' : '<p>Error</p>',
-      );
+  it('#34663: sets the attribute if a property has no setter', async () => {
+    const Tag = define(['after']);
+    Object.defineProperty(customElements.get(Tag).prototype, 'form', {
+      get() {
+        return document.getElementById(this.getAttribute('form'));
+      },
     });
+    const App = ({form}) => (
+      <div>
+        <form id="one" />
+        <form id="two" />
+        <Tag form={form} after={1n} />
+      </div>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App form="one" />));
+    const node = container.querySelector(Tag);
+    expect(node.getAttribute('form')).toBe('one');
+    expect(log).toEqual([['', 'after', 1n]]);
+
+    await act(() => root.render(<App form="two" />));
+    expect(node.getAttribute('form')).toBe('two');
+    await act(() => root.render(<App form={null} />));
+    expect(node.hasAttribute('form')).toBe(false);
+  });
+
+  it('shows the error boundary if a setter throws, like when mounting', async () => {
+    const Tag = define(['after']);
+    Object.defineProperty(customElements.get(Tag).prototype, 'data', {
+      set() {
+        throw new Error('setter');
+      },
+    });
+    class Boundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error !== null ? (
+          <p>{this.state.error.name}</p>
+        ) : (
+          this.props.children
+        );
+      }
+    }
+    const element = (
+      <Boundary>
+        <Tag data={{}} after={{}} />
+      </Boundary>
+    );
+    expect(await mount(element)).toEqual([]);
+    await hydrate(element);
+    expect(log).toEqual([]);
+    expect(container.innerHTML).toBe('<p>Error</p>');
   });
 
   it('works if a setter changes the elements around it', async () => {

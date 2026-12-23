@@ -229,7 +229,7 @@ Fixing these changes how React behaves, or adds an API. This branch [doesn't do 
 | [#38119](https://github.com/react/react/issues/38119) | With temporaryReferences, encodeReply turns an object without a prototype into an opaque reference instead of throwing, so the server silently loses its data. | 3 | 1 | Fixed |
 | [#34217](https://github.com/react/react/issues/34217) | Server rendering adds a preload link for every \<img> that isn't lazy, which makes the HTML larger and surprises people. | 3 | 1 | Open |
 | [#10389](https://github.com/react/react/issues/10389) | \<video muted> gets no muted attribute on the client, only the property. | 3 | 1 | Open |
-| [#34663](https://github.com/react/react/issues/34663) | On custom elements, aria-invalid={true} becomes an empty attribute, and setting a property that only has a getter, like form, throws. | 3 | 2 | Open |
+| [#34663](https://github.com/react/react/issues/34663) | On custom elements, aria-invalid={true} becomes an empty attribute, and setting a property that only has a getter, like form, throws. | 3 | 2 | The property without a setter is fixed. aria-invalid is open |
 | [#34142](https://github.com/react/react/issues/34142) | Temporal objects cannot be passed to Client Components. | 3 | 2 | Open |
 | [#33341](https://github.com/react/react/issues/33341) | \<title>{name} \| Page\</title> gives an empty title, and on the client there's not even a warning. | 3 | 2 | Fixed in [`57bcdce`](https://github.com/sebmck/react/commit/57bcdce389) |
 | [#32251](https://github.com/react/react/issues/32251) | aria-disabled={true} on a custom element becomes an empty attribute, which doesn't mean true to screen readers. | 3 | 2 | Open |

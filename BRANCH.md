@@ -456,6 +456,7 @@ Everything that an app could notice when it changes from React today to this bra
 | A Server Component can send an object under a name with `:` or `%` only once, and it's written differently for that | It's sent twice | Use the same version on the server and in the browser |
 | `{a: undefined}` arrives from a Server Component with its property | The property is missing | Nothing |
 | If an object without a prototype is passed to a Server Function, it throws. Editors like Tiptap make such objects | With temporary references, which Next.js always uses, the server gets something that it can't read, and saving it loses the data without an error | Copy it first, for example with `{...object}` |
+| If a property of a custom element has no setter, such as `form` in many of them, React sets the attribute | It throws, and the page is gone if there's no error boundary | Nothing |
 
 **Builds**
 
