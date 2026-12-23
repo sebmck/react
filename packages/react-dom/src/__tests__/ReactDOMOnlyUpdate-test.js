@@ -1133,6 +1133,162 @@ describe('ReactDOMOnlyUpdate', () => {
     expectNoCommitOfRoot();
   });
 
+  describe('if several components update at once', () => {
+    let setters;
+    let ThemeContext;
+
+    beforeEach(() => {
+      setters = {};
+      ThemeContext = React.createContext('none');
+    });
+
+    function Part({name, render}) {
+      const [state, set] = React.useState(0);
+      const theme = React.useContext(ThemeContext);
+      setters[name] = set;
+      log.push(`render ${name}`);
+      React.useLayoutEffect(() => {
+        log.push(`layout ${name}`);
+      }, [name, state]);
+      React.useEffect(() => {
+        log.push(`effect ${name}`);
+      }, [name, state]);
+      return render ? render(state) : <i>{`${name} ${state} ${theme}`}</i>;
+    }
+
+    it('does not commit the root, and goes in the order of the page', async () => {
+      await mount(
+        <>
+          <ThemeContext value="light">
+            <Part name="a" />
+          </ThemeContext>
+          <section>
+            <ThemeContext value="dark">
+              <Part name="b" />
+            </ThemeContext>
+          </section>
+          <Part name="c" />
+        </>,
+      );
+      await act(() => {
+        setters.c(1);
+        setters.a(1);
+        setters.b(1);
+      });
+      expect(getHTML()).toBe(
+        '<i>a 1 light</i><section><i>b 1 dark</i></section><i>c 1 none</i>',
+      );
+      expect(log).toEqual([
+        'render a',
+        'render b',
+        'render c',
+        'layout a',
+        'layout b',
+        'layout c',
+        'effect a',
+        'effect b',
+        'effect c',
+      ]);
+      expectNoCommitOfRoot();
+      expectNothingPending();
+    });
+
+    it('renders one that is in another one only once', async () => {
+      await mount(
+        <>
+          <Part name="outer" render={s => (s < 2 ? <Part name="in" /> : s)} />
+          <Part name="next" />
+        </>,
+      );
+      await act(() => {
+        setters.in(1);
+        setters.next(1);
+        setters.outer(1);
+      });
+      expect(getHTML()).toBe('<i>in 1 none</i><i>next 1 none</i>');
+      expect(log.filter(entry => entry.startsWith('render'))).toEqual([
+        'render outer',
+        'render in',
+        'render next',
+      ]);
+      expectNoCommitOfRoot();
+
+      // This one removes the one in it, which has an update too.
+      log = [];
+      await act(() => {
+        setters.in(2);
+        setters.next(2);
+        setters.outer(2);
+      });
+      expect(getHTML()).toBe('2<i>next 2 none</i>');
+      expect(log.filter(entry => entry.startsWith('render'))).toEqual([
+        'render outer',
+        'render next',
+      ]);
+      expectNothingPending();
+    });
+
+    it('adds and removes children where they belong if the root is around all of them', async () => {
+      const rows = {a: ['', '12', '2'], b: ['', '3', ''], c: ['4', '', '54']};
+      const Rows = ({name}) => (
+        <Part
+          name={name}
+          render={s =>
+            rows[name][s].split('').map(row => <b key={row}>{row}</b>)
+          }
+        />
+      );
+      const App = () =>
+        ['a', 'b', 'c'].map(name => <Rows key={name} name={name} />);
+      await mountAtRoot(<App />);
+      expect(container.textContent).toBe('4');
+      const steps = [
+        [1, '123'],
+        [2, '254'],
+        [0, '4'],
+        [2, '254'],
+        [1, '123'],
+      ];
+      for (let i = 0; i < steps.length; i++) {
+        const [state, text] = steps[i];
+        ReactDOM.flushSync(() => {
+          setters.c(state);
+          setters.b(state);
+          setters.a(state);
+        });
+        expect(container.textContent).toBe(text);
+      }
+      expectNoCommitOfRoot();
+      expectNothingPending();
+    });
+
+    it('keeps what rendered if one of them suspends', async () => {
+      let resolve;
+      const promise = new Promise(r => {
+        resolve = r;
+      });
+      await mount(
+        <>
+          <Part name="a" />
+          <React.Suspense fallback="loading">
+            <Part name="b" render={s => (s === 1 ? React.use(promise) : s)} />
+          </React.Suspense>
+          <Part name="c" />
+        </>,
+      );
+      await act(() => {
+        setters.a(1);
+        setters.b(1);
+        setters.c(1);
+      });
+      expect(getHTML()).toBe('<i>a 1 none</i>loading<i>c 1 none</i>');
+      expect(log.filter(entry => entry === 'render a').length).toBe(1);
+      await act(() => resolve('done'));
+      expect(getHTML()).toBe('<i>a 1 none</i>done<i>c 1 none</i>');
+      expectNothingPending();
+    });
+  });
+
   it('renders once if there are effects and refs', async () => {
     await mount(
       <Updated

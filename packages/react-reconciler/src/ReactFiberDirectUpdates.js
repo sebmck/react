@@ -425,8 +425,9 @@ function expectFibersUpTo(first: Fiber, root: Fiber): void {
 let comparedComponent: Fiber | null = null;
 let comparedStatus: DirectUpdateStatus = Unchanged;
 
-// Renders the only component that was updated, and compares its children, before the root
-// has a fiber. What's between them stays as it is. Returns false if it can't, and then
+// Renders everything that was updated, and compares its children, before the root has a
+// fiber. `updated` is the component, or if there are several, the closest one around all of
+// them. What's between that and the root stays as it is. Returns false if it can't, and then
 // nothing rendered. After it returned true, takeOnlyUpdates or giveOnlyUpdates has to
 // be next.
 export function compareOnlyComponent(
@@ -502,7 +503,9 @@ export function compareOnlyComponent(
     while (entered > 0) {
       enterUnchanged((providers as any)[--entered]);
     }
-    comparedStatus = compareUnchanged(updated);
+    // Like updateUnchanged, which is only called in one place so that it's compiled with it.
+    const status = compareUnchanged(updated);
+    comparedStatus = status === GoInside ? updateInside(updated, true) : status;
   } catch {
     // The value of a provider around it throws now. It throws again when it renders from the
     // root, so that the right boundary handles it.
@@ -1408,7 +1411,9 @@ function isSamePortal(fiber: Fiber, nextChild: any): boolean {
 
 // Whether the permanent tree has everything around the DOM nodes of these children, so that's
 // where to find what comes after them. That's the case in an element that has no fiber.
-// Further up, this commit may have changed it, unless it's only for one component.
+// Further up, a fiber may change it in the same commit, unless the root has none. Then all
+// changes are in the list, in the order of the tree, and each is done before the next one
+// looks for its place.
 function canChangeChildrenDirectly(parent: Fiber): boolean {
   let node: Fiber | null = parent;
   while (node !== null && node !== ownerOfList && node.tag !== HostPortal) {

@@ -500,7 +500,6 @@ import {
 import {
   getEarlyRender,
   getEarlyRenderedWork,
-  isEarlyRenderedType,
   takeEarlyRender,
   keepFailure,
   hasUsableFailure,
@@ -2274,7 +2273,7 @@ let rootAfterOnlyUpdate: FiberRoot | null = null;
 let componentWithOtherWork: Fiber | null = null;
 let rootWithOtherWork: FiberRoot | null = null;
 
-// If one component was updated and nothing else is going on, this renders it, and if only
+// If components were updated and nothing else is going on, this renders them, and if only
 // attributes and texts change, it commits them as well. There's no fiber for the root then,
 // and none of what a render and a commit prepare for everything else. Returns false if the
 // caller has to find out what to do.
@@ -2309,7 +2308,7 @@ export function performOnlyUpdate(root: FiberRoot): boolean {
   const fiber = getOnlyUpdatedFiber(root, otherWork);
   return (
     fiber !== null &&
-    isEarlyRenderedType(fiber) &&
+    fiber !== current &&
     !(includesTransitionLane(lanes) && mayHaveToAnimateOrWait(root)) &&
     performUpdateOfComponent(
       root,

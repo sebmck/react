@@ -91,28 +91,31 @@ function forgetMarkedParents(): void {
   didFindHiddenTree = false;
 }
 
-function isInside(inner: Fiber, outer: Fiber): boolean {
-  let node: Fiber | null = inner;
-  while (node !== null) {
-    const permanent = getPermanentFiber(node);
-    if (permanent === outer) {
-      return true;
-    }
-    node = permanent.return;
+// Returns the closest one that contains both, or null if that's only the root. If a render
+// that was given up left other parents, it can also be null, or one further up.
+function getCommonParent(a: Fiber, b: Fiber): Fiber | null {
+  let node: Fiber | null = b;
+  while (node !== null && node !== a) {
+    node = node.return;
   }
-  return false;
+  if (node === null) {
+    // Both go up, and then once more from where the other one began. So they have come equally
+    // far when they get to the same parent.
+    node = a;
+    let other: Fiber | null = b;
+    while (node !== other) {
+      node = node === null ? b : node.return;
+      other = other === null ? a : other.return;
+    }
+  }
+  return node === null || node.return === null ? null : getPermanentFiber(node);
 }
 
-// Returns the one that contains the other, or null.
-/** @noinline */
-function getOuterFiber(a: Fiber, b: Fiber): Fiber | null {
-  return isInside(b, a) ? a : isInside(a, b) ? b : null;
-}
-
-// If only one node of this root was updated, this returns it.
+// Returns the closest one that contains everything that was updated in this root. If that's
+// one component, it's the component itself.
 export function getOnlyUpdatedFiber(
   root: FiberRoot,
-  // If all other work is in one component, that one.
+  // If all other work is in here.
   otherWork: Fiber | null,
 ): Fiber | null {
   let updatedFiber: Fiber | null = otherWork;
@@ -123,10 +126,7 @@ export function getOnlyUpdatedFiber(
       if (updatedFiber === null) {
         updatedFiber = fiber;
       } else if (updatedFiber !== fiber) {
-        if (otherWork === null) {
-          return null;
-        }
-        updatedFiber = getOuterFiber(updatedFiber, fiber);
+        updatedFiber = getCommonParent(updatedFiber, fiber);
         if (updatedFiber === null) {
           return null;
         }

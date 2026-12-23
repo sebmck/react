@@ -1623,7 +1623,7 @@ function pushHostRootContext(workInProgress: Fiber) {
   pushHostContainer(workInProgress, root.containerInfo);
 }
 
-// Only one component below the root was updated, and it has rendered. See
+// Only components below the root were updated, and they have rendered. See
 // compareOnlyComponent. Returns whether the root doesn't have to begin anymore.
 export function updateRootForOnlyComponent(
   workInProgress: Fiber,
