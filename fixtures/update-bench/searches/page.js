@@ -35,7 +35,10 @@ function createPage(version, options) {
     }));
   }
   const {document} = window;
+  const {isDocument} = options;
   document.head.innerHTML = document.body.innerHTML = '';
+  // Without what the app before it had next to these.
+  document.documentElement.replaceChildren(document.head, document.body);
 
   let Scheduler = null;
   const clock = createClock(() =>
@@ -107,28 +110,50 @@ function createPage(version, options) {
 
     createContainer() {
       const container = document.createElement('div');
-      document.body.append(container);
+      // In a document, <body> is only for the app that's in it.
+      (isDocument ? document.documentElement : document.body).append(container);
       containers.push(container);
       return container;
     },
 
-    createRoot(container = page.createContainer(), rootOptions) {
-      const root = ReactDOMClient.createRoot(container, {
-        ...rootOptions,
-        onCaughtError: error => page.log(`caught ${error.message}`),
-        onUncaughtError: error => page.log(`uncaught ${error.message}`),
-        onRecoverableError: error => page.log(`recovered ${error.message}`),
-      });
+    createRoot(givenContainer, rootOptions) {
+      // Many apps render <html> too. Only one can.
+      const isWholeDocument =
+        isDocument && givenContainer === undefined && roots.length === 0;
+      if (isWholeDocument) {
+        containers.push(document.body);
+      }
+      const container = isWholeDocument
+        ? document.body
+        : (givenContainer ?? page.createContainer());
+      const root = ReactDOMClient.createRoot(
+        isWholeDocument ? document : container,
+        {
+          ...rootOptions,
+          onCaughtError: error => page.log(`caught ${error.message}`),
+          onUncaughtError: error => page.log(`uncaught ${error.message}`),
+          onRecoverableError: error => page.log(`recovered ${error.message}`),
+        }
+      );
       roots.push(root);
       return {
         container,
         unmount: () => root.unmount(),
-        render: element =>
+        render(element) {
+          const app = isWholeDocument
+            ? React.createElement(
+                'html',
+                null,
+                React.createElement('head', null),
+                React.createElement('body', null, element)
+              )
+            : element;
           root.render(
             options.isStrict
-              ? React.createElement(React.StrictMode, null, element)
-              : element
-          ),
+              ? React.createElement(React.StrictMode, null, app)
+              : app
+          );
+        },
       };
     },
 
@@ -209,6 +234,12 @@ function createPage(version, options) {
     },
 
     step(description) {
+      for (const container of containers) {
+        if (!container.isConnected) {
+          // React removes what's in a document when it mounts there.
+          document.documentElement.append(container);
+        }
+      }
       steps.push({
         description,
         html: [document.head, ...containers].map(getHTML).join('\n'),

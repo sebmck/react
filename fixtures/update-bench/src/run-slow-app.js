@@ -29,7 +29,8 @@ async function finishAllWork(Scheduler, clock, scheduleTask) {
 
 function dispatchEvent(window, {name, at}) {
   const elements = window.document.querySelectorAll('main, main *, #portal *');
-  const element = elements[at % elements.length];
+  // A whole document is empty before it mounts and after it unmounts.
+  const element = elements[at % elements.length] ?? window.document.body;
   if (name === 'input' && typeof element.value === 'string') {
     // React ignores the event if it knows the value already.
     const {set} = Object.getOwnPropertyDescriptor(
@@ -78,7 +79,9 @@ function startApp(
     document,
     () => isHydrating
   );
-  const container = document.querySelector('main');
+  const isDocument = tree.kind === 'document';
+  const container = isDocument ? document : document.querySelector('main');
+  const portal = document.getElementById('portal');
   const rootOptions = {
     onCaughtError: ignoreError,
     onUncaughtError: ignoreError,
@@ -152,7 +155,11 @@ function startApp(
     roots() {
       for (let i = 0; i < 5; i++) {
         const element = document.createElement('div');
-        container.after(element);
+        if (isDocument) {
+          document.body.append(element);
+        } else {
+          container.after(element);
+        }
         createRoot(element).render(h('p', null, h('b', null, i)));
       }
     },
@@ -166,6 +173,10 @@ function startApp(
   return async step => {
     actions[step.do](step);
     await finishAllWork(Scheduler, clock, scheduleTask);
+    if (!portal.isConnected) {
+      // React removes what's in a document when it mounts there.
+      document.body.append(portal);
+    }
     isHydrating = false;
   };
 }

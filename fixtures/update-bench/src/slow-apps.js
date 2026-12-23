@@ -205,7 +205,14 @@ function createApp(seed) {
     }
   });
   const start = {do: random(4) === 0 ? 'hydrate' : 'mount'};
-  return {tree, steps: [start, ...steps]};
+  // Many apps render <html> too. The server only makes HTML for an element here.
+  const isDocument = seed % 4 === 0 && start.do === 'mount';
+  return {
+    tree: isDocument
+      ? {id: 'document', kind: 'document', children: [tree]}
+      : tree,
+    steps: [start, ...steps],
+  };
 }
 
 function getNodes(node) {
@@ -249,6 +256,9 @@ function* getSmallerApps({tree, steps}) {
   }
   if (steps.length > 1 && steps[0].do === 'hydrate') {
     yield {tree, steps: [{do: 'mount'}, ...steps.slice(1)]};
+  }
+  if (tree.kind === 'document' && tree.children.length === 1) {
+    yield {tree: tree.children[0], steps};
   }
   const variants = [];
   const visit = (node, replace) => {
@@ -643,6 +653,13 @@ function createComponents({React, ReactDOM}, document, isHydrating) {
       );
     },
     list: List,
+    document: ({node, value}) =>
+      h(
+        'html',
+        null,
+        h('head', null),
+        h('body', null, h('main', null, renderChildren(node, value)))
+      ),
     element: ({node, value}) =>
       h('div', {title: value}, renderChildren(node, value)),
     plain: ({node, value}) =>

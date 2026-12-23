@@ -4,8 +4,9 @@
 //
 //   yarn find-slow <build of React today> <build> [seeds, 1-400]
 //
-// Random apps do the same steps with both builds, and what React does in
-// each is counted. The steps with many more operations are made smaller until only what
+// Random apps do the same steps with both builds, and what React does in each is counted.
+// Every fourth random app renders the whole document, unless it hydrates. Those are shown
+// as document(...). The steps with many more operations are made smaller until only what
 // causes them is left. Those are grouped by step and by the function with most of the
 // extra operations. There's no time in it, so it says the same on each computer.
 //

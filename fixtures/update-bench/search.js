@@ -15,6 +15,8 @@
 //
 // It exits with 1 if anything is different, or wrong in one of them.
 //
+// Every fourth app renders the whole document, with <html>, if it has a root of its own.
+//
 // The builds can be those that FAST=1 makes. Don't use React today as the first one if you
 // only want to know about bugs: some differences are on purpose, see Decisions in BRANCH.md.
 //
@@ -61,7 +63,10 @@ async function runPart({name, folders, seeds}) {
   const results = [];
   const run = (version, seed) => {
     process.send({seed, version: version.name});
-    return runApp(search, version, createRandom(seed), options);
+    return runApp(search, version, createRandom(seed), {
+      ...options,
+      isDocument: seed % 4 === 0,
+    });
   };
   for (const seed of seeds) {
     const runA = await run(a, seed);
