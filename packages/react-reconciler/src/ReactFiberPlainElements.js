@@ -658,8 +658,12 @@ export function commitPlainChildren(
       if ((before as any).standIns !== undefined) {
         (after as any).standIns = kept;
       } else {
-        // The list before goes away, so this doesn't add one.
-        recentStandIns.set(after, kept);
+        // It's as old as the list before. Otherwise those of elements that commit often would
+        // never go away.
+        (recentStandIns.has(before) ? recentStandIns : olderStandIns).set(
+          after,
+          kept,
+        );
       }
     }
   }

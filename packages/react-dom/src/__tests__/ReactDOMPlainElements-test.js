@@ -316,6 +316,67 @@ describe('ReactDOMPlainElements', () => {
     expect(log).toEqual(['click']);
   });
 
+  it('only keeps fibers of the last elements that had events', async () => {
+    // The nodes of each element that has a list of fibers, for each map of lists.
+    const maps = [];
+    const NativeWeakMap = global.WeakMap;
+    global.WeakMap = class extends NativeWeakMap {
+      set(nodes, list) {
+        if (Array.isArray(nodes) && list.fibers) {
+          if (!this.parents) {
+            this.parents = new Set();
+            maps.push(this);
+          }
+          this.parents.add(nodes[0].parentNode);
+        }
+        return super.set(nodes, list);
+      }
+    };
+    try {
+      jest.resetModules();
+      React = require('react');
+      ReactDOMClient = require('react-dom/client');
+      act = require('internal-test-utils').act;
+      const updates = [];
+      const Row = ({index}) => {
+        const [isLive, setLive] = React.useState(false);
+        updates[index] = setLive;
+        return (
+          <p>
+            <b>{index}</b>
+            {isLive ? <u /> : null}
+            <i>text</i>
+          </p>
+        );
+      };
+      const root = ReactDOMClient.createRoot(container);
+      await act(() =>
+        root.render(
+          <div onClick={() => {}}>
+            {Array.from({length: 100}, (_, i) => (
+              <Row key={i} index={i} />
+            ))}
+          </div>,
+        ),
+      );
+      const targets = container.querySelectorAll('b');
+      for (let i = 0; i < targets.length; i++) {
+        targets[i].dispatchEvent(new MouseEvent('click', {bubbles: true}));
+        if (i % 5 === 4) {
+          await act(() => updates.forEach(setLive => setLive(i % 2 === 0)));
+        }
+      }
+      const parents = new Set();
+      maps.slice(-2).forEach(map => {
+        map.parents.forEach(parent => parents.add(parent));
+      });
+      expect(parents.size).toBeGreaterThan(1);
+      expect(parents.size).toBeLessThan(20);
+    } finally {
+      global.WeakMap = NativeWeakMap;
+    }
+  });
+
   it('does not go through all elements again for each event', async () => {
     let reads = 0;
     const counts = [];
