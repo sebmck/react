@@ -49,6 +49,7 @@ import {clearSrcObject, setSrcObject} from './ReactDOMSrcObject';
 import {validateTextNesting} from './validateDOMNesting';
 import {isTranslation} from './ReactDOMChangedOutside';
 import {waitForDefinition} from './ReactDOMLateCustomElements';
+import {rememberFocusOfEditor} from './ReactInputSelection';
 import setTextContent, {setScriptText} from './setTextContent';
 import {
   createDangerousStringForStyles,
@@ -442,6 +443,7 @@ function setProp(
         if (tag === 'script') {
           setScriptText(domElement, text);
         } else if (tag !== 'body') {
+          rememberFocusOfEditor();
           setTextContent(domElement, text);
         }
         break;

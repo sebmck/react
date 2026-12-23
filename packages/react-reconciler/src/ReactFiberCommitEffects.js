@@ -57,6 +57,7 @@ import {
   getPublicInstance,
   createViewTransitionInstance,
   createFragmentInstance,
+  prepareForCallback,
 } from './ReactFiberConfig';
 import {
   captureCommitPhaseError,
@@ -145,6 +146,14 @@ export function commitHookLayoutUnmountEffects(
   recordDuration(finishedWork);
 }
 
+// Tells the renderer that a commit is about to run code of the app. While the tree changes,
+// it can want to know that before.
+function willRunCallback(): void {
+  if (prepareForCallback != null) {
+    prepareForCallback();
+  }
+}
+
 export function commitHookEffectListMount(
   flags: HookFlags,
   finishedWork: Fiber,
@@ -168,6 +177,9 @@ export function commitHookEffectListMount(
 
           // Mount
           let destroy;
+          if ((flags & HookInsertion) !== NoHookEffect) {
+            willRunCallback();
+          }
           if ((effect.tag & HookStore) !== NoHookEffect) {
             if (__DEV__) {
               runWithFiberInDEV(
@@ -597,6 +609,7 @@ function callGetSnapshotBeforeUpdates(
 }
 
 export function commitClassSnapshot(finishedWork: Fiber, current: Fiber) {
+  willRunCallback();
   const prevProps = current.memoizedProps;
   const prevState = current.memoizedState;
   const instance = finishedWork.stateNode;
@@ -681,6 +694,7 @@ export function safelyCallComponentWillUnmount(
     current.memoizedProps,
   );
   instance.state = current.memoizedState;
+  willRunCallback();
   startTimer(current);
   if (__DEV__) {
     runWithFiberInDEV(
@@ -806,6 +820,7 @@ export function safelyDetachRef(
   const ref = current.ref;
 
   if (ref !== null) {
+    willRunCallback();
     const refCleanup = getRefCleanup(current);
     if (typeof refCleanup === 'function') {
       try {
@@ -879,6 +894,7 @@ function safelyCallDestroy(
 ) {
   // $FlowFixMe[extra-arg] @poteto this is safe either way because the extra arg is ignored if it's not a CRUD effect
   const destroy_ = resource == null ? destroy : destroy.bind(null, resource);
+  willRunCallback();
   if (__DEV__) {
     runWithFiberInDEV(
       current,
