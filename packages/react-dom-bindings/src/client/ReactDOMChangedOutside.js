@@ -186,52 +186,29 @@ export function markPortalMounted(): void {
   hasPortals = true;
 }
 
-// The roots and portals in each element, and whether they're hidden, once a commit has to repair
-// one of those. A translator doesn't know who a text belongs to, and translates them together.
-let hostContainers: null | Map<Element, Map<Fiber, boolean>> = null;
+// The roots and portals in each element, once a commit has to repair one of those. A translator
+// doesn't know who a text belongs to, and translates them together.
+let hostContainers: null | Map<Element, Set<Fiber>> = null;
 
-function addHostContainer(
-  fiber: Fiber,
-  isHidden: boolean,
-  found: Map<Element, Map<Fiber, boolean>>,
-): void {
+function addHostContainer(fiber: Fiber): Set<Fiber> {
+  const found: Map<Element, Set<Fiber>> = hostContainers as any;
   const element = getElement(fiber);
-  const fibers = found.get(element) || new Map();
-  found.set(element, fibers.set(getPermanentFiber(fiber), isHidden));
+  const fibers: Set<Fiber> = found.get(element) || new Set();
+  found.set(element, fibers.add(getPermanentFiber(fiber)));
+  return fibers;
 }
 
-function collectHostContainers(
-  fiber: Fiber,
-  isHidden: boolean,
-  found: Map<Element, Map<Fiber, boolean>>,
-): void {
+function collectHostContainers(fiber: Fiber): void {
   if (isHostContainer(fiber)) {
-    addHostContainer(fiber, isHidden, found);
+    addHostContainer(fiber);
   }
   if ((fiber.subtreeFlags & PortalStatic) !== NoFlags) {
     let child = getCurrentFirstChild(fiber);
     while (child !== null) {
-      collectHostContainers(child, isHidden || isHiddenBoundary(child), found);
+      collectHostContainers(child);
       child = getCurrentSibling(child);
     }
   }
-}
-
-function getHostContainers(): Map<Element, Map<Fiber, boolean>> {
-  if (hostContainers !== null) {
-    return hostContainers;
-  }
-  const found: Map<Element, Map<Fiber, boolean>> = new Map();
-  hostContainers = found;
-  if (hasPortals) {
-    forEachInWeakNodeList(containers, target => {
-      const root = getInstanceFromNode(target as any);
-      if (root !== null && root.tag === HostRoot) {
-        collectHostContainers(getCurrentFiber(root), false, found);
-      }
-    });
-  }
-  return found;
 }
 
 // Whether this is what Chrome or Edge put in the place of a text from the server, before
@@ -254,55 +231,58 @@ function repairParent(
 ): boolean {
   const fiber = getCurrentFiber(hostParent);
   const isContainer = isHostContainer(fiber);
-  // Only the topmost fiber of what's removed has lost its parent, and that can be far above.
-  let top: Fiber = fiber;
-  let isHidden = false;
-  while (top.return !== null) {
-    top = getCurrentFiber(top.return);
-    isHidden = isHidden || isHiddenBoundary(top);
-  }
-  const isRemoved = top.tag !== HostRoot;
   const all: Array<Nodes> = [];
-  const collect = (from: Fiber, isFromHidden: boolean) => {
-    const nodes: Nodes = new Map();
-    collectNodes(from, isFromHidden, nodes);
-    all.push(nodes);
+  const ours: Nodes = new Map();
+  const collect = (permanent: Fiber) => {
+    const from = getCurrentFiber(permanent);
+    let top: Fiber = from;
+    let isHidden = false;
+    while (top.return !== null) {
+      top = getCurrentFiber(top.return);
+      isHidden = isHidden || isHiddenBoundary(top);
+    }
+    // Only the topmost fiber of what's removed has lost its parent, and that can be far above.
+    if (top.tag === HostRoot) {
+      const nodes: Nodes = new Map();
+      // In an element, a hidden boundary around it doesn't change the texts.
+      collectNodes(from, isContainer && isHidden, nodes);
+      nodes.forEach((text, node) => ours.set(node, text));
+      all.push(nodes);
+    }
   };
   if (isContainer) {
-    const found = getHostContainers();
-    if (!isRemoved) {
-      // It isn't found in something hidden, or if the browser has no WeakRef.
-      addHostContainer(fiber, isHidden, found);
+    if (hostContainers === null) {
+      hostContainers = new Map();
+      if (hasPortals) {
+        forEachInWeakNodeList(containers, target => {
+          const root = getInstanceFromNode(target as any);
+          if (root !== null && root.tag === HostRoot) {
+            collectHostContainers(getCurrentFiber(root));
+          }
+        });
+      }
     }
-    const fibers = found.get(parent);
-    if (fibers) {
-      fibers.forEach((isFoundHidden, permanent) =>
-        collect(getCurrentFiber(permanent), isFoundHidden),
-      );
-    }
+    // It isn't found in something hidden, or if the browser has no WeakRef.
+    addHostContainer(fiber).forEach(collect);
   } else if (shouldSetTextContent(fiber.type, fiber.memoizedProps)) {
     // Its only text isn't a node of ours, and is already right.
     return false;
-  } else if (!isRemoved) {
-    collect(fiber, false);
+  } else {
+    collect(fiber);
   }
-  const ours: Nodes = new Map();
-  all.forEach(nodes => nodes.forEach((text, node) => ours.set(node, text)));
   const children: Array<any> = Array.from(parent.childNodes);
-  const others = children.filter(
-    node => !ours.has(node) && !isOwnedInstance(node),
+  const isOther = (node: any) => !ours.has(node) && !isOwnedInstance(node);
+  const hasFont = children.some(
+    node => node.nodeName === 'FONT' && isOther(node),
   );
-  const hasFont = others.some(node => node.nodeName === 'FONT');
   startCheckingTexts(parent);
   const isMarkedPage = isMarkedAsTranslated(parent);
   if (
     !hasFailed &&
     !isMarkedPage &&
-    others.length > 0 &&
-    others.length === children.length &&
-    others.every(
-      node => node.nodeType !== TEXT_NODE && node.nodeName !== 'FONT',
-    )
+    !hasFont &&
+    children.length > 0 &&
+    children.every(node => node.nodeType !== TEXT_NODE && isOther(node))
   ) {
     // This isn't a translation, because that leaves a text. Something else has replaced all
     // of our children by its own, for example a chart. Like the app, we leave that alone.
@@ -315,7 +295,7 @@ function repairParent(
     const text = ours.get(node);
     if (
       text === undefined
-        ? !isOwnedInstance(node) &&
+        ? isOther(node) &&
           (node.nodeName === 'FONT' ||
             (!isContainer && node.nodeType === TEXT_NODE))
         : // Firefox puts translations into texts of ours, but into others than before. So
@@ -339,7 +319,7 @@ function repairParent(
           next = next.nextSibling;
         }
       }
-      if (next !== node || node.parentNode !== parent) {
+      if (next !== node) {
         if (text !== null) {
           node.nodeValue = text;
         }
