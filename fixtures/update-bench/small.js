@@ -17,7 +17,7 @@ const {
 
 const ROUNDS = Number(process.env.ROUNDS || 7);
 // With a library that requires React, bundlers can put React into a function that runs later.
-// V8 can compile less into the code then. 8 of the 32 libraries in library-tests need one.
+// V8 can compile less into the code then. 8 of the 33 libraries in library-tests need one.
 const APP =
   process.env.LIBRARY === '0'
     ? 'src/small-app.js'

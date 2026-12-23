@@ -235,6 +235,16 @@ module.exports = {
       },
     },
   },
+  'user-event': {
+    repository: 'testing-library/user-event',
+    tag: 'v14.6.1',
+    commit: 'd42954be66484bcf78486a298cc37f8a7c9e4bea',
+    edits: [['pnpm-workspace.yaml', null, 'overrides:\n  rollup: 2.79.2\n']],
+    install: AUBE,
+    suites: {
+      'user-event': {command: `kcd-scripts test --watch=false ${JEST}`},
+    },
+  },
   'testing-library': {
     repository: 'testing-library/react-testing-library',
     tag: 'v16.3.3',

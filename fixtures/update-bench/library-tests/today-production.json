@@ -1189,6 +1189,10 @@
       "src/__tests__/rerender.js > rerender API re-renders twice when reactStrictMode is true"
     ]
   },
+  "user-event": {
+    "tests": 495,
+    "failed": []
+  },
   "vaul in Chromium": {
     "tests": 20,
     "failed": [

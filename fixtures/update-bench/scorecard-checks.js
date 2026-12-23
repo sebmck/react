@@ -847,7 +847,7 @@ const CHECKS = [
   {
     id: 'libraries',
     axis: 'Libraries',
-    what: 'The tests of 32 libraries, such as MUI, React Router and React Query',
+    what: 'The tests of 33 libraries, such as MUI, React Router and React Query',
     file: 'development',
     against: TODAY,
     unit: 'tests',

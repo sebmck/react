@@ -228,6 +228,10 @@
     "tests": 251,
     "failed": []
   },
+  "user-event": {
+    "tests": 495,
+    "failed": []
+  },
   "vaul in Chromium": {
     "tests": 20,
     "failed": [
