@@ -1,0 +1,14 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
+index d9cb12f730..50337444aa 100644
+--- a/packages/react-reconciler/src/ReactFiberPausedRender.js
++++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
+@@ -928,9 +928,6 @@ export function markLanesOfHiddenTree(offscreen: Fiber, lanes: Lanes): void {
+   const permanent = getPermanentFiber(offscreen);
+   const prevLanes = lanesOfHiddenTrees.get(permanent);
+   lanesOfHiddenTrees.set(permanent, lanes);
+-  if (prevLanes !== undefined && prevLanes !== lanes) {
+-    markDifferentUpdates(root, permanent, prevLanes ^ lanes);
+-  }
+ }
+ 
+ function forgetAttempt(): void {

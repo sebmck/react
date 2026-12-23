@@ -5,10 +5,13 @@
 // content. An update in there has a lane, and so does what waits to be rendered later. If one
 // of them is lost, or taken for another one, the content stays old until something else
 // changes it. So this looks at it while it's still hidden, because showing it can repair that.
+//
+// Some of the data never comes, but a later update makes it unneeded. If that's lost, the page
+// waits for the old data, and stays hidden forever.
 
 const kinds = [
   ...['state', 'state', 'transition', 'transition', 'form'],
-  ...['deferred', 'context'],
+  ...['deferred', 'context', 'waits', 'waits'],
 ];
 const wrappers = ['element', 'title', 'component', 'memo', 'title and memo'];
 
@@ -24,6 +27,15 @@ module.exports = {
     const expected = new Map();
     const setters = new Map();
     let updateCount = 0;
+
+    // Everything else that something has asked for.
+    const names = new Set();
+    const load = name => {
+      names.add(name);
+      return page.load(name);
+    };
+    const resolveAll = () => names.forEach(name => page.resolveName(name));
+    const needsOldData = value => value % 3 === 1;
 
     const useSetter = (id, set) =>
       React.useState(() => setters.set(id, set) && null);
@@ -43,7 +55,7 @@ module.exports = {
         useSetter(id, next =>
           startTransition(async () => {
             setValue(next);
-            await page.load(`action ${next}`);
+            await load(`action ${next}`);
           })
         );
         return show(id, value, isPending);
@@ -51,7 +63,7 @@ module.exports = {
       form({id}) {
         const [value, submit, isPending] = React.useActionState(
           async (_, next) => {
-            await page.load(`action ${next}`);
+            await load(`action ${next}`);
             return next;
           },
           0
@@ -65,7 +77,22 @@ module.exports = {
         return show(id, React.useDeferredValue(value));
       },
       context: ({id}) => show(id, React.use(Theme)),
+      waits({id}) {
+        const [value, setValue] = React.useState(0);
+        // This has nothing to do with the data, but it's in the same component.
+        const [, setOther] = React.useState(0);
+        useSetter(id, setValue);
+        useSetter(`other ${id}`, setOther);
+        // The data is needed below, so this one is done, and React keeps it.
+        return h(OldData, {id, value});
+      },
     };
+    function OldData({id, value}) {
+      if (needsOldData(value)) {
+        React.use(page.load(`never ${id} ${value}`));
+      }
+      return show(id, value);
+    }
     const Section = ({children}) => h('section', null, children);
     const MemoSection = React.memo(Section);
     const wrap = (wrapper, version, children) => {
@@ -82,7 +109,7 @@ module.exports = {
           return h(MemoSection, {version}, h('p', {title: version}, children));
       }
     };
-    const Data = ({name}) => React.use(page.load(name));
+    const Data = ({name}) => React.use(load(name));
 
     const boxes = [];
     function createBox(depth) {
@@ -107,8 +134,10 @@ module.exports = {
       return box;
     }
 
-    // The newest state of the app. Each update sets all of it.
+    // The newest state of the app, and how to set each part of it. They're separate, because
+    // transitions of the same state always finish together.
     let latest = {count: 0, theme: 0, isHidden: {}, versions: {}};
+    const setLatest = {};
     // What's in a box is the same element until something in there changes.
     function renderBox(box, state) {
       const version = state.versions[box.id] ?? 0;
@@ -139,11 +168,20 @@ module.exports = {
           )
         : h(React.Suspense, {fallback: `${box.id} waits`}, content);
     }
+    // Next to the pages, so that they don't render with it. Nothing shows a fallback for this, so
+    // an update waits for it as a whole.
+    let setOutside;
+    function Outside() {
+      const [value, setValue] = React.useState(0);
+      setOutside = setValue;
+      return value > 0 ? h(Data, {name: `outside ${value}`}) : null;
+    }
     const box = createBox(0);
-    let setApp;
     function App() {
-      const [state, setState] = React.useState(latest);
-      setApp = setState;
+      const state = {};
+      for (const name in latest) {
+        [state[name], setLatest[name]] = React.useState(latest[name]);
+      }
       return h(
         Theme.Provider,
         {value: state.theme},
@@ -151,7 +189,8 @@ module.exports = {
           'main',
           {title: state.count},
           h('i', null, `count is ${state.count}.`),
-          renderBox(box, state)
+          renderBox(box, state),
+          h(Outside)
         )
       );
     }
@@ -162,8 +201,11 @@ module.exports = {
 
     const changeApp = (priority, changes) => {
       latest = {...latest, ...changes};
-      const state = latest;
-      page.update(priority, () => setApp(state));
+      page.update(priority, () => {
+        for (const name in changes) {
+          setLatest[name](changes[name]);
+        }
+      });
     };
     const anyBox = () => boxes[random(boxes.length)].id;
     const anyPriority = () => ['urgent', 'default', 'transition'][random(3)];
@@ -178,8 +220,54 @@ module.exports = {
     if (random(3) > 0) {
       await page.settle();
     }
+    const waitingIds = ids.filter(id => id.startsWith('waits'));
+    // Changes something that can wait for old data, together with something else.
+    const waitingId = waitingIds[random(Math.max(1, waitingIds.length))];
+    const changeOldData = (priority, isWaiting, changeMore) => {
+      const id = waitingId;
+      while (needsOldData(++updateCount) !== isWaiting);
+      const value = updateCount;
+      if (id !== undefined) {
+        expected.set(id, value);
+      }
+      page.update(priority, () => {
+        changeMore(value);
+        setters.get(id)?.(value);
+      });
+    };
+    // One action can start after another one, and each has data of its own.
+    const finish = async () => {
+      for (let i = 0; i < 12; i++) {
+        resolveAll();
+        await page.settle();
+      }
+    };
+    const check = description => {
+      const text = root.container.textContent;
+      const checkText = part => {
+        if (!text.includes(part)) {
+          page.fail(`${description}: it's missing "${part}" in "${text}"`);
+        }
+      };
+      checkText(`count is ${latest.count}.`);
+      expected.forEach((value, id) =>
+        checkText(
+          `${id} is ${id.startsWith('context') ? latest.theme : value}.`
+        )
+      );
+    };
+    // Two updates of a hidden page that have the same priority, while showing it waits for old
+    // data. The others come in between.
+    const plan =
+      random(2) === 0
+        ? ['show', 'other', 'count', 'wait outside', 'count', 'check']
+        : [];
     for (let i = 6 + random(14); i > 0; i--) {
-      const kind = random(16);
+      const planned = random(4) > 0 ? plan.shift() : undefined;
+      const kind =
+        {show: 16, other: 20, count: 17, 'wait outside': 18, check: 19}[
+          planned
+        ] ?? random(21);
       if (kind < 6) {
         changeApp(anyPriority(), {count: ++updateCount});
       } else if (kind < 10 && ids.length > 0) {
@@ -205,13 +293,33 @@ module.exports = {
       } else if (kind < 14) {
         changeApp(anyPriority(), {theme: ++updateCount});
       } else if (kind < 15) {
-        page.resolve();
+        resolveAll();
+      } else if (kind === 16) {
+        latest = {...latest, isHidden: {}};
+        changeOldData('transition', true, () => setLatest.isHidden({}));
+      } else if (kind === 17) {
+        changeApp('transition', {count: ++updateCount});
+      } else if (kind === 18) {
+        changeOldData('default', false, value => setOutside(value));
+      } else if (kind === 20) {
+        page.update('default', () =>
+          setters.get(`other ${waitingId}`)?.(++updateCount)
+        );
+      } else if (kind === 19) {
+        // Anything that comes later could repair it.
+        await finish();
+        if (!waitingIds.some(id => needsOldData(expected.get(id)))) {
+          check('in between');
+        }
       } else {
         page.letTimePass(400);
         // A task that's too late can't be paused, see `renderUntil`.
         await page.tasks();
       }
-      if (random(5) > 0) {
+      if (planned !== undefined && random(4) > 0) {
+        // Until it only waits for data.
+        await page.tasks();
+      } else if (random(5) > 0) {
         await page.renderUntil(1 + random(8));
       } else if (random(3) === 0) {
         await page.settle();
@@ -219,27 +327,14 @@ module.exports = {
       page.step(`${i} left, kind ${kind}`);
     }
 
-    // One action can start after another one, and each has data of its own.
-    const finish = async () => {
-      for (let i = 0; i < 12; i++) {
-        page.resolve();
-        await page.settle();
-      }
-    };
-    const check = description => {
-      const text = root.container.textContent;
-      const checkText = part => {
-        if (!text.includes(part)) {
-          page.fail(`${description}: it's missing "${part}" in "${text}"`);
-        }
-      };
-      checkText(`count is ${latest.count}.`);
-      expected.forEach((value, id) =>
-        checkText(
-          `${id} is ${id.startsWith('context') ? latest.theme : value}.`
-        )
-      );
-    };
+    ids
+      .filter(id => needsOldData(expected.get(id)) && id.startsWith('waits'))
+      .forEach(id => {
+        while (needsOldData(++updateCount));
+        const value = updateCount;
+        expected.set(id, value);
+        page.update('default', () => setters.get(id)(value));
+      });
     await finish();
     page.step('everything finished');
     check('while it is hidden');

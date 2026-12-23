@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
+index d9cb12f730..33d48c860c 100644
+--- a/packages/react-reconciler/src/ReactFiberPausedRender.js
++++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
+@@ -535,7 +535,7 @@ export function trackChangesOfCommit(
+   pausedRenders.forEach(({lanesOfHiddenTrees}) =>
+     lanesOfHiddenTrees.forEach((lanes, tree) =>
+       // Whatever comes in these lanes from now on is new.
+-      lanesOfHiddenTrees.set(tree, removeLanes(lanes, finishedLanes)),
++      lanesOfHiddenTrees.set(tree, lanes),
+     ),
+   );
+   const change = (changeOfInstances = ++lastChange);

@@ -95,16 +95,24 @@
     "of": 600,
     "alsoFoundBy": "ReactDOMRenderBehindFallback: only renders once more behind a fallback next to something that reads a context"
   },
+  "hidden-next-to-updates/forgets-that-its-lanes-changed": {
+    "found": 200,
+    "of": 1500
+  },
   "hidden-next-to-updates/skips-one-that-reads-a-context": {
-    "found": 131,
+    "found": 28,
     "of": 1500
   },
   "hidden-next-to-updates/skips-one-that-waits": {
-    "found": 78,
+    "found": 17,
     "of": 1500
   },
   "hidden-next-to-updates/skips-one-with-an-update": {
-    "found": 22,
+    "found": 16,
+    "of": 1500
+  },
+  "hidden-next-to-updates/takes-a-lane-for-the-same-after-a-commit": {
+    "found": 188,
     "of": 1500
   },
   "hide-and-show/forgets-a-new-ref": {
