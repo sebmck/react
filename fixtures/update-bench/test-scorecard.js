@@ -106,7 +106,13 @@ const FIFTY = {expected: 50};
     if (getJobs === undefined) {
       continue;
     }
-    const [job] = getJobs(builds, browsers?.[0] ?? null);
+    const jobs = getJobs(builds, browsers?.[0] ?? null);
+    for (const {args, env = {}} of jobs) {
+      // A build with a wrong name would be missing without an error.
+      const isMissing = [...args, ...Object.values(env)].includes(undefined);
+      assert(!isMissing, `${id} gets a build that isn't there`);
+    }
+    const [job] = jobs;
     const count = job.expected ?? job.atLeast;
     assert(count > 1, `${id} doesn't say how many cases it has`);
     const get = (n, code = 0) => getResult(id, outputs[id](n), code, job);

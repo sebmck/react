@@ -476,7 +476,7 @@ const CHECKS = [
       'The file that apps get in production does the same as the one that most checks use',
     ],
     ['esm-minified', 'stableMinified', 'And it still does after a minifier'],
-  ].map(([file, build, what]) => ({
+  ].map(([file, name, what]) => ({
     id: `searches-${file}`,
     axis: 'The built files',
     what,
@@ -487,28 +487,28 @@ const CHECKS = [
     getJobs: ({build: builds}) => [
       {
         script: 'search.js',
-        args: [builds.stable, builds[build]],
-        env: {JOBS: 8, SHOW: 1000, SERVER: build.stable},
+        args: [builds.stable, builds[name]],
+        env: {JOBS: 8, SHOW: 1000, SERVER: builds.stable},
         cores: 8,
         expected: countSearchedApps(),
       },
       {
         script: 'compare-apps.js',
-        args: [builds.stable, builds[build], 1, 300, FEATURES],
+        args: [builds.stable, builds[name], 1, 300, FEATURES],
         env: {SHOW: 1000},
         cores: 1,
         expected: 300,
       },
       {
         script: 'compare-apps.js',
-        args: [builds.stable, builds[build], 301, 600, 'all'],
+        args: [builds.stable, builds[name], 301, 600, 'all'],
         env: {SHOW: 1000},
         cores: 1,
         expected: 300,
       },
       {
         script: 'compare-hydration.js',
-        args: [builds.stable, builds[build], 1, 100],
+        args: [builds.stable, builds[name], 1, 100],
         env: {SHOW: 1000},
         cores: 1,
         expected: 100,
