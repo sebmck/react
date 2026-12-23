@@ -608,14 +608,34 @@ describe('ReactDOMForm', () => {
     });
 
     it('lets an outer form stop one that the browser would submit', async () => {
+      function Status() {
+        return useFormStatus().pending ? 'Pending' : 'Idle';
+      }
       const inner = React.createRef();
+      let finish;
       await render(
-        <form onSubmit={e => e.preventDefault()}>
-          {ReactDOM.createPortal(<form ref={inner} action="/tags" />, outside)}
+        <form
+          onSubmit={e => {
+            e.preventDefault();
+            React.startTransition(
+              () => new Promise(resolve => (finish = resolve)),
+            );
+          }}>
+          {ReactDOM.createPortal(
+            <form ref={inner} action="/tags">
+              <Status />
+            </form>,
+            outside,
+          )}
         </form>,
       );
       // This throws if the browser would go to another page.
       await submit(inner.current);
+      // It has no action that only the outer form didn't mean. So it waits for what the
+      // outer form does instead, like it would without a portal.
+      expect(inner.current.textContent).toBe('Pending');
+      await act(() => finish());
+      expect(inner.current.textContent).toBe('Idle');
     });
   });
 
