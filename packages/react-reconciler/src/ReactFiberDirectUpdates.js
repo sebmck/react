@@ -269,7 +269,10 @@ let permanentOwner: Fiber = null as any;
 let childOfOwner: Fiber = null as any;
 // The list that's being made.
 let firstUpdate: ListedUpdate | null = null;
-let lastUpdate: ListedUpdate | null = null;
+// Its end is in an object that's as new as the list. V8 has to remember each pointer from
+// something old to something new, and a variable of this file is old. There's one of these for
+// each component that updates.
+let listEnd: {update: ListedUpdate | null} = {update: null};
 let newWork: Fiber = null as any;
 // Whether something between the owner and an update has a fiber too.
 let hasOtherOwners = false;
@@ -669,12 +672,13 @@ function pushUpdate(
     work,
     next: null,
   };
-  if (lastUpdate === null) {
+  const last = listEnd.update;
+  if (last === null) {
     firstUpdate = update;
   } else {
-    lastUpdate.next = update;
+    last.next = update;
   }
-  lastUpdate = update;
+  listEnd.update = update;
   return UpdatedDirectly;
 }
 
@@ -773,7 +777,7 @@ function updateElement(
         ? NoFlags
         : HostUpdate,
     );
-    (lastUpdate as any).plainNodes = plainNodes;
+    (listEnd.update as any).plainNodes = plainNodes;
     return UpdatedDirectly;
   }
   if (hasViewTransitions) {
@@ -1453,7 +1457,7 @@ function compareWithFiber(
   before: ListedUpdate | null,
 ): DirectUpdateStatus {
   connectUpdates(before === null ? firstUpdate : before.next);
-  lastUpdate = before;
+  listEnd.update = before;
   if (before === null) {
     firstUpdate = null;
   } else {
@@ -1550,7 +1554,7 @@ function updateChildren(
   const nextChildren = unwrapTopLevelFragment(children);
   const isList = isArray(nextChildren);
   const count = isList ? nextChildren.length : 1;
-  const before = lastUpdate;
+  const before = listEnd.update;
   let status: DirectUpdateStatus = Unchanged;
   let matches: Array<Fiber | null> | null = null;
   // Up to here, they're the same nodes in the same places.
@@ -1692,7 +1696,8 @@ export function updateChildrenDirectly(
     current.tag === HostRoot || current.tag === ClassComponent
       ? MAX_COMPARED_DEPTH
       : 0;
-  firstUpdate = lastUpdate = null;
+  firstUpdate = null;
+  listEnd = {update: null};
   const {sibling} = workInProgress;
   const status =
     children === undefined
@@ -1714,7 +1719,7 @@ export function updateChildrenDirectly(
       listUpdate(workInProgress, update);
     }
   }
-  firstUpdate = lastUpdate = null;
+  firstUpdate = listEnd.update = null;
   return true;
 }
 
