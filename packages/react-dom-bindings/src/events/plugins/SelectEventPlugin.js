@@ -148,17 +148,17 @@ function extractEvents(
   eventSystemFlags: EventSystemFlags,
   targetContainer: EventTarget,
 ) {
-  const targetNode = targetInst ? getNodeFromInstance(targetInst) : window;
-
   switch (domEventName) {
     // Track the input node that has focus.
-    case 'focusin':
+    case 'focusin': {
+      const targetNode = targetInst ? getNodeFromInstance(targetInst) : window;
       if (isTextInputElement(targetNode as any) || isEditingHost(targetNode)) {
         activeElement = targetNode;
         activeElementInst = targetInst;
         lastSelection = null;
       }
       break;
+    }
     case 'focusout':
       activeElement = null;
       activeElementInst = null;

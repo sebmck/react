@@ -119,7 +119,7 @@ function dispatchEventWithPriority(
   nativeEvent: AnyNativeEvent,
 ) {
   const domEventName: DOMEventName = nativeEvent.type as any;
-  const priority = getEventPriority(domEventName);
+  const priority = eventPriorities.get(domEventName) || DefaultEventPriority;
   if (priority === DefaultEventPriority) {
     dispatchEvent(domEventName, eventSystemFlags, container, nativeEvent);
     return;
@@ -205,7 +205,8 @@ export function findInstanceBlockingTarget(
     // If this is null, the tree has been unmounted already.
     const nearestMounted = getNearestMountedFiber(targetInst);
     if (nearestMounted !== null) {
-      const blockedOn = getDehydratedInstance(nearestMounted);
+      const blockedOn =
+        eventReplaying === null ? null : getDehydratedInstance(nearestMounted);
       if (blockedOn !== null) {
         // Queue the event to be replayed later. Abort dispatching since we
         // don't want this event dispatched twice through the event system.

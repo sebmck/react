@@ -64,8 +64,9 @@ async function main() {
   );
   builds = addCopy(builds);
   scripts.push(scripts[0]);
+  const width = Math.max(...names.map(name => name.length)) + 2;
   console.log(
-    'microseconds'.padEnd(70) +
+    'microseconds'.padEnd(width) +
       builds.map(({name}) => name.padStart(18)).join('') +
       '  taken off'
   );
@@ -95,7 +96,7 @@ async function main() {
     saveRuns(name, builds, runs);
     const format = ms => (ms * 1000).toFixed(ms < 0.1 ? 2 : 0);
     console.log(
-      name.padEnd(70) +
+      name.padEnd(width) +
         runs.map(all => format(getMedian(all)).padStart(18)).join('') +
         format(getMedian(allEmpty)).padStart(11) +
         runs

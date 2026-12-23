@@ -7,7 +7,7 @@
  */
 
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
-import {getFiberCurrentPropsFromNode} from '../client/ReactDOMComponentTree';
+import {internalPropsKey} from '../client/ReactDOMComponentTree';
 
 function isInteractive(tag: string): boolean {
   return (
@@ -35,8 +35,9 @@ export default function getListener(
     // Work in progress (ex: onload events in incremental mode).
     return null;
   }
-  const props = getFiberCurrentPropsFromNode(stateNode);
-  if (props === null) {
+  // This runs for each element around the target, so it doesn't call another function.
+  const props = stateNode[internalPropsKey];
+  if (!props) {
     // Work in progress.
     return null;
   }

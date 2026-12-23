@@ -173,6 +173,9 @@ function isInCommittedTree(work: Fiber): boolean {
 // Returns the fiber with what's on the screen, for any fiber of a node.
 export function getCurrentFiber(fiber: Fiber): Fiber {
   const permanent = getPermanentFiber(fiber);
+  if (unsettledRenderId === PermanentFiberId) {
+    return permanent;
+  }
   const finished: Fiber = getFinishedFiber(permanent, unsettledRenderId) as any;
   return finished === permanent || isInCommittedTree(finished)
     ? finished
