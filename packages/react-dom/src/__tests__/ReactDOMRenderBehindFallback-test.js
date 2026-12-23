@@ -155,4 +155,66 @@ describe('ReactDOMRenderBehindFallback', () => {
     }
     expect(container.textContent).toBe('first 0 second 1 third 1 ');
   });
+
+  // After the fallback is there, React renders the content behind it once. If something in there
+  // still has a lane of that render, it isn't done yet, or it would all happen again.
+  it('only renders once more behind a fallback next to something that reads a context', async () => {
+    const Scheduler = require('scheduler');
+    const Theme = React.createContext('none');
+    const resolvers = [];
+    const requests = new Map();
+    const Reader = React.memo(() => React.useContext(Theme));
+    let renderCount = 0;
+    function Data({version}) {
+      renderCount++;
+      if (!requests.has(version)) {
+        requests.set(
+          version,
+          new Promise(resolve => resolvers.push(() => resolve(version))),
+        );
+      }
+      return React.use(requests.get(version));
+    }
+    const App = ({version}) => (
+      <Theme value={Math.floor(version / 2)}>
+        <React.Suspense fallback="Loading">
+          <p>
+            <Reader />
+          </p>
+          <Data version={version} />
+        </React.Suspense>
+      </Theme>
+    );
+    async function runTasks() {
+      for (let i = 0; i < 20; i++) {
+        await null;
+      }
+      Scheduler.unstable_flushAllWithoutAsserting();
+    }
+    async function settle() {
+      for (let i = 0; i < 4; i++) {
+        await runTasks();
+        Scheduler.unstable_advanceTime(1000);
+        jest.advanceTimersByTime(1000);
+      }
+    }
+    root.render(<App version={1} />);
+    await settle();
+    resolvers.forEach(resolve => resolve());
+    await settle();
+    React.startTransition(() => root.render(<App version={2} />));
+    resolvers.forEach(resolve => resolve());
+    await runTasks();
+    resolvers.forEach(resolve => resolve());
+    await settle();
+    expect(container.textContent).toBe('12');
+    ReactDOM.flushSync(() => root.render(<App version={3} />));
+    expect(container.textContent).toBe('1Loading');
+    renderCount = 0;
+    await settle();
+    expect(renderCount).toBe(1);
+    resolvers.forEach(resolve => resolve());
+    await settle();
+    expect(container.textContent).toBe('13');
+  });
 });
