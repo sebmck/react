@@ -70,24 +70,24 @@ function isStillWaiting({queue, update}: WaitingUpdate): boolean {
   return update !== null || queue === null || queue.pending !== null;
 }
 
-// Whether one of the updates in the loop below was in a hidden tree. Then others may be too.
+// If many components update at once, most of their parents are the same. So an update stops
+// at a parent that one before it with the same lane has marked. That's only for the updates
+// that one loop adds to their queues, because nothing renders or commits in there. Outside
+// of it, a parent that has a lane says nothing about those above it, for example around
+// something that's hidden or suspended.
+//
+// With only a few updates, marking costs more than it saves.
+const MAX_UPDATES_WITHOUT_MARKS = 8;
+let markedParents: Array<Fiber> = [];
+// Whether one of the updates was in a hidden tree. Then others may be too.
 let didFindHiddenTree = false;
 
-const NoFibers: Array<Fiber> = [];
-
-function forgetMarkedParents(fibers: Array<Fiber>): void {
-  for (let i = 0; i < fibers.length; i++) {
-    let parent = getPermanentFiber(fibers[i]).return;
-    while (parent !== null) {
-      const permanent = getPermanentFiber(parent);
-      if ((permanent.mode & ParentsMarkedMode) === NoMode) {
-        // Then nothing above it has that either.
-        break;
-      }
-      permanent.mode &= ~ParentsMarkedMode;
-      parent = permanent.return;
-    }
+function forgetMarkedParents(): void {
+  for (let i = 0; i < markedParents.length; i++) {
+    markedParents[i].mode &= ~ParentsMarkedMode;
   }
+  markedParents = [];
+  didFindHiddenTree = false;
 }
 
 export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
@@ -97,13 +97,8 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   lastQueued = null;
   let next = firstWaitingUpdate;
   firstWaitingUpdate = lastWaitingUpdate = null;
-  // If many components update at once, most of their parents are the same. So an update stops
-  // at a parent that the one before it with the same lane has marked. Nothing renders or
-  // commits during this loop. Outside of it, a parent that has a lane says nothing about
-  // those above it, for example around something that's hidden or suspended.
-  let markedLane: Lane = NoLane;
-  // The fibers whose parents are marked. Only created for more than one update.
-  let fibersWithMarks: Array<Fiber> = NoFibers;
+  let previousLane: Lane = NoLane;
+  let updatesWithLane = 0;
   while (next !== null) {
     const waitingUpdate: WaitingUpdate = next;
     const {fiber, queue, update, lane} = waitingUpdate;
@@ -120,31 +115,24 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
       addPendingUpdate(queue, update);
     }
     if (lane !== NoLane) {
-      if (lane !== markedLane) {
-        if (markedLane !== NoLane) {
-          forgetMarkedParents(fibersWithMarks);
-        }
-        didFindHiddenTree = false;
-        if (next !== null && next.lane === lane) {
-          markedLane = lane;
-          fibersWithMarks = [];
-        } else {
-          markedLane = NoLane;
+      if (lane !== previousLane) {
+        previousLane = lane;
+        updatesWithLane = 0;
+        if (markedParents.length !== 0) {
+          forgetMarkedParents();
         }
       }
-      if (markedLane !== NoLane) {
-        fibersWithMarks.push(fiber);
-      }
+      updatesWithLane++;
       markUpdateLaneFromFiberToRoot(
         fiber,
         update,
         lane,
-        markedLane === NoLane ? null : waitingUpdate.root,
+        updatesWithLane > MAX_UPDATES_WITHOUT_MARKS ? waitingUpdate.root : null,
       );
     }
   }
-  if (markedLane !== NoLane) {
-    forgetMarkedParents(fibersWithMarks);
+  if (markedParents.length !== 0) {
+    forgetMarkedParents();
   }
 }
 
@@ -242,11 +230,7 @@ export function unsafe_markUpdateLaneFromFiberToRoot(
   return root;
 }
 
-// Whether this is a boundary that's hidden.
 function isHiddenBoundary(fiber: Fiber): boolean {
-  if (fiber.tag !== OffscreenComponent) {
-    return false;
-  }
   // The instance may be null if the Offscreen parent was unmounted. Usually
   // the parent wouldn't be reachable in that case because we disconnect
   // fibers from the tree when they are deleted. However, there's a weird
@@ -273,7 +257,7 @@ function isInHiddenTree(fiber: Fiber): boolean {
   let node: Fiber | null = fiber;
   while (node !== null) {
     const permanent = getPermanentFiber(node);
-    if (isHiddenBoundary(permanent)) {
+    if (permanent.tag === OffscreenComponent && isHiddenBoundary(permanent)) {
       return true;
     }
     node = permanent.return;
@@ -307,11 +291,15 @@ function markUpdateLaneFromFiberToRoot(
         break;
       }
       parent.mode |= ParentsMarkedMode;
+      markedParents.push(parent);
     }
     addChildLanesToNode(parent, lane);
 
-    if (isHiddenBoundary(parent)) {
-      isHidden = didFindHiddenTree = true;
+    if (parent.tag === OffscreenComponent && isHiddenBoundary(parent)) {
+      isHidden = true;
+      if (rootOfMarkedParents !== null) {
+        didFindHiddenTree = true;
+      }
     }
 
     node = parent;

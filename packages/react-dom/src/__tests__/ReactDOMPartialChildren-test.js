@@ -376,8 +376,8 @@ describe('ReactDOMPartialChildren', () => {
       await act(() => setters.forEach(setValue => setValue(1)));
       expect(getTexts(container)).toEqual(Array(100).fill(1));
       expect(marks.count).toBeGreaterThan(0);
-      // Rendering and committing them also sets it a few times.
-      expect(marks.count).toBeLessThan(500);
+      // The first few mark all of them, and rendering also sets it a few times.
+      expect(marks.count).toBeLessThan(1000);
       await act(() => root.unmount());
     });
 
