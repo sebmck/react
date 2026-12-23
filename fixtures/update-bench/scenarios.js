@@ -138,9 +138,12 @@ function runOnServer(file) {
 }
 
 function hasFile(build, pattern) {
-  return fs
-    .readdirSync(path.join(build.root, 'react-dom/cjs'))
-    .some(name => pattern.test(name));
+  const folder = path.join(build.root, 'react-dom/cjs');
+  // What's written by hand doesn't have it.
+  return (
+    fs.existsSync(folder) &&
+    fs.readdirSync(folder).some(name => pattern.test(name))
+  );
 }
 
 async function bundleScripts(build, isDevelopment) {
