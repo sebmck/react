@@ -2472,23 +2472,9 @@ export function hydrateProperties(
     listenToNonDelegatedEvent('toggle', domElement);
   }
 
-  if (props.onClick != null) {
-    listenForEventProp(domElement, 'onClick');
-  }
-  if (props.onScroll != null) {
-    listenForEventProp(domElement, 'onScroll');
-  }
-  if (props.onScrollEnd != null) {
-    listenForEventProp(domElement, 'onScrollEnd');
-  }
   for (const propKey in props) {
-    if (
-      propKey[0] === 'o' &&
-      propKey[1] === 'n' &&
-      registrationNames[propKey] !== true &&
-      props[propKey] != null
-    ) {
-      listenToLateEvent(propKey, domElement);
+    if (propKey[0] === 'o' && propKey[1] === 'n' && props[propKey] != null) {
+      listenForEventProp(domElement, propKey);
     }
   }
 
@@ -2628,15 +2614,11 @@ export function hydrateText(
   parentProps: null | Object,
 ): boolean {
   const serverText = getServerText(textNode);
-  const isDifferent = serverText !== text;
-  if (
-    isDifferent &&
-    (parentProps === null || parentProps.suppressHydrationWarning !== true) &&
-    !checkForUnmatchedText(serverText, text)
-  ) {
-    return false;
-  }
-  return true;
+  return (
+    serverText === text ||
+    (parentProps !== null && parentProps.suppressHydrationWarning === true) ||
+    checkForUnmatchedText(serverText, text)
+  );
 }
 
 export function diffHydratedText(textNode: Text, text: string): null | string {

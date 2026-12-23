@@ -699,8 +699,8 @@ export function finalizeHydratedChildren(
     case 'input':
     case 'select':
     case 'textarea':
-    case 'img':
       return true;
+    // TODO: Should we replay onLoad events of images?
     default:
       return isCustomElement(type, props);
   }
@@ -997,10 +997,8 @@ export function commitHydratedInstance(
     case 'textarea':
       hydrateTextarea(domElement, props.value, props.defaultValue);
       break;
-    case 'img':
-      // TODO: Should we replay onLoad events?
-      break;
     default:
+      // This is also called for what's at the top of a tree, whatever it is.
       if (isCustomElement(type, props)) {
         hydrateCustomElement(domElement, type, props);
       }
@@ -3663,136 +3661,33 @@ export function canHydrateInstance(
   while (instance.nodeType === ELEMENT_NODE) {
     const element: Element = instance as any;
     const anyProps = props as any;
-    if (getNodeName(element) !== type.toLowerCase()) {
-      if (!inRootOrSingleton) {
-        // Usually we error for mismatched tags.
-        if (
-          element.nodeName === 'INPUT' &&
-          (element as any).type === 'hidden'
-        ) {
-          // If we have extra hidden inputs, we don't mismatch. This allows us to embed
-          // extra form data in the original form.
-        } else {
-          return null;
-        }
-      }
-      // In root or singleton parents we skip past mismatched instances.
-    } else if (!inRootOrSingleton) {
-      // Match
-      if (type === 'input' && (element as any).type === 'hidden') {
-        if (__DEV__) {
-          checkAttributeStringCoercion(anyProps.name, 'name');
-        }
-        const name = anyProps.name == null ? null : '' + anyProps.name;
-        if (
-          anyProps.type !== 'hidden' ||
-          element.getAttribute('name') !== name
-        ) {
-          // Skip past hidden inputs unless that's what we're looking for. This allows us
-          // embed extra form data in the original form.
-        } else {
-          return element;
-        }
-      } else {
+    const isMatch = getNodeName(element) === type.toLowerCase();
+    if (inRootOrSingleton) {
+      // We skip past what can't be ours, also if that's all there is.
+      if (
+        isMatch &&
+        // We may have claimed this as a hoistable already, which isn't hydrated this way.
+        !isMarkedHoistable(element) &&
+        canBeInRootOrSingleton(element, type, anyProps)
+      ) {
         return element;
       }
-    } else if (isMarkedHoistable(element)) {
-      // We've already claimed this as a hoistable which isn't hydrated this way so we skip past it.
-    } else {
-      // We have an Element with the right type.
-
-      // We are going to try to exclude it if we can definitely identify it as a hoisted Node or if
-      // we can guess that the node is likely hoisted or was inserted by a 3rd party script or browser extension
-      // using high entropy attributes for certain types. This technique will fail for strange insertions like
-      // extension prepending <div> in the <body> but that already breaks before and that is an edge case.
-      switch (type) {
-        // case 'title':
-        //We assume all titles are matchable. You should only have one in the Document, at least in a hoistable scope
-        // and if you are a HostComponent with type title we must either be in an <svg> context or this title must have an `itemProp` prop.
-        case 'meta': {
-          // The only way to opt out of hoisting meta tags is to give it an itemprop attribute. We assume there will be
-          // not 3rd party meta tags that are prepended, accepting the cases where this isn't true because meta tags
-          // are usually only functional for SSR so even in a rare case where we did bind to an injected tag the runtime
-          // implications are minimal
-          if (!element.hasAttribute('itemprop')) {
-            // This is a Hoistable
-            break;
-          }
-          return element;
-        }
-        case 'link': {
-          // Links come in many forms and we do expect 3rd parties to inject them into <head> / <body>. We exclude known resources
-          // and then use high-entroy attributes like href which are almost always used and almost always unique to filter out unlikely
-          // matches.
-          const rel = element.getAttribute('rel');
-          if (rel === 'stylesheet' && element.hasAttribute('data-precedence')) {
-            // This is a stylesheet resource
-            break;
-          } else if (
-            rel !== anyProps.rel ||
-            element.getAttribute('href') !==
-              (anyProps.href == null || anyProps.href === ''
-                ? null
-                : anyProps.href) ||
-            element.getAttribute('crossorigin') !==
-              (anyProps.crossOrigin == null ? null : anyProps.crossOrigin) ||
-            element.getAttribute('title') !==
-              (anyProps.title == null ? null : anyProps.title)
-          ) {
-            // rel + href should usually be enough to uniquely identify a link however crossOrigin can vary for rel preconnect
-            // and title could vary for rel alternate
-            break;
-          }
-          return element;
-        }
-        case 'style': {
-          // Styles are hard to match correctly. We can exclude known resources but otherwise we accept the fact that a non-hoisted style tags
-          // in <head> or <body> are likely never going to be unmounted given their position in the document and the fact they likely hold global styles
-          if (element.hasAttribute('data-precedence')) {
-            // This is a style resource
-            break;
-          }
-          return element;
-        }
-        case 'script': {
-          // Scripts are a little tricky, we exclude known resources and then similar to links try to use high-entropy attributes
-          // to reject poor matches. One challenge with scripts are inline scripts. We don't attempt to check text content which could
-          // in theory lead to a hydration error later if a 3rd party injected an inline script before the React rendered nodes.
-          // Falling back to client rendering if this happens should be seemless though so we will try this hueristic and revisit later
-          // if we learn it is problematic
-          const typeAttr = element.getAttribute('type');
-          if (typeAttr === 'importmap' && anyProps.type !== 'importmap') {
-            // Fizz writes the importMap option into <head>. It isn't part of the tree.
-            break;
-          }
-          const srcAttr = element.getAttribute('src');
-          if (
-            srcAttr !== (anyProps.src == null ? null : anyProps.src) ||
-            typeAttr !== (anyProps.type == null ? null : anyProps.type) ||
-            element.getAttribute('crossorigin') !==
-              (anyProps.crossOrigin == null ? null : anyProps.crossOrigin)
-          ) {
-            // This script is for a different src/type/crossOrigin. It may be a script resource
-            // or it may just be a mistmatch
-            if (
-              srcAttr &&
-              element.hasAttribute('async') &&
-              !element.hasAttribute('itemprop')
-            ) {
-              // This is an async script resource
-              break;
-            }
-          }
-          return element;
-        }
-        default: {
-          // We have excluded the most likely cases of mismatch between hoistable tags, 3rd party script inserted tags,
-          // and browser extension inserted tags. While it is possible this is not the right match it is a decent hueristic
-          // that should work in the vast majority of cases.
-          return element;
-        }
+    } else if (!isHiddenInput(element)) {
+      // Usually we error for mismatched tags.
+      return isMatch ? element : null;
+    } else if (isMatch && anyProps.type === 'hidden') {
+      if (__DEV__) {
+        checkAttributeStringCoercion(anyProps.name, 'name');
+      }
+      if (
+        element.getAttribute('name') ===
+        (anyProps.name == null ? null : '' + anyProps.name)
+      ) {
+        return element;
       }
     }
+    // If we have extra hidden inputs, we skip past them. This allows us to embed
+    // extra form data in the original form.
     const nextInstance = getNextHydratableSibling(element);
     if (nextInstance === null) {
       break;
@@ -3807,6 +3702,79 @@ export function canHydrateInstance(
   return null;
 }
 
+function isHiddenInput(node: any): boolean {
+  return node.nodeName === 'INPUT' && node.type === 'hidden';
+}
+
+// We are going to try to exclude an element of the right type if we can definitely identify it as a hoisted
+// Node or if we can guess that the node is likely hoisted or was inserted by a 3rd party script or browser extension
+// using high entropy attributes for certain types. This technique will fail for strange insertions like
+// extension prepending <div> in the <body> but that already breaks before and that is an edge case.
+/** @noinline */
+function canBeInRootOrSingleton(
+  element: Element,
+  type: string,
+  props: any,
+): boolean {
+  const isSame = (name: string, value: mixed) =>
+    element.getAttribute(name) === (value == null ? null : value);
+  switch (type) {
+    // case 'title':
+    //We assume all titles are matchable. You should only have one in the Document, at least in a hoistable scope
+    // and if you are a HostComponent with type title we must either be in an <svg> context or this title must have an `itemProp` prop.
+    case 'meta':
+      // The only way to opt out of hoisting meta tags is to give it an itemprop attribute. We assume there will be
+      // not 3rd party meta tags that are prepended, accepting the cases where this isn't true because meta tags
+      // are usually only functional for SSR so even in a rare case where we did bind to an injected tag the runtime
+      // implications are minimal
+      return element.hasAttribute('itemprop');
+    case 'link': {
+      // Links come in many forms and we do expect 3rd parties to inject them into <head> / <body>. We exclude known resources
+      // and then use high-entroy attributes like href which are almost always used and almost always unique to filter out unlikely
+      // matches.
+      const rel = element.getAttribute('rel');
+      return (
+        !(rel === 'stylesheet' && element.hasAttribute('data-precedence')) &&
+        // rel + href should usually be enough to uniquely identify a link however crossOrigin can vary for rel preconnect
+        // and title could vary for rel alternate
+        rel === props.rel &&
+        isSame('href', props.href === '' ? null : props.href) &&
+        isSame('crossorigin', props.crossOrigin) &&
+        isSame('title', props.title)
+      );
+    }
+    case 'style':
+      // Styles are hard to match correctly. We can exclude known resources but otherwise we accept the fact that a non-hoisted style tags
+      // in <head> or <body> are likely never going to be unmounted given their position in the document and the fact they likely hold global styles
+      return !element.hasAttribute('data-precedence');
+    case 'script':
+      // Scripts are a little tricky, we exclude known resources and then similar to links try to use high-entropy attributes
+      // to reject poor matches. One challenge with scripts are inline scripts. We don't attempt to check text content which could
+      // in theory lead to a hydration error later if a 3rd party injected an inline script before the React rendered nodes.
+      // Falling back to client rendering if this happens should be seemless though so we will try this hueristic and revisit later
+      // if we learn it is problematic
+      if (isSame('type', 'importmap') && props.type !== 'importmap') {
+        // Fizz writes the importMap option into <head>. It isn't part of the tree.
+        return false;
+      }
+      return (
+        (isSame('src', props.src) &&
+          isSame('type', props.type) &&
+          isSame('crossorigin', props.crossOrigin)) ||
+        // This script is for a different src/type/crossOrigin. It may be an async script resource
+        // or it may just be a mistmatch
+        !element.getAttribute('src') ||
+        !element.hasAttribute('async') ||
+        element.hasAttribute('itemprop')
+      );
+    default:
+      // We have excluded the most likely cases of mismatch between hoistable tags, 3rd party script inserted tags,
+      // and browser extension inserted tags. While it is possible this is not the right match it is a decent hueristic
+      // that should work in the vast majority of cases.
+      return true;
+  }
+}
+
 // Finds the next node of this type that can be hydrated.
 function findHydratableNode(
   instance: HydratableInstance,
@@ -3817,11 +3785,7 @@ function findHydratableNode(
   while (instance.nodeType !== nodeType) {
     if (nodeType === TEXT_NODE && isTranslation(instance)) {
       return instance;
-    } else if (
-      canSkipHiddenInputs &&
-      instance.nodeName === 'INPUT' &&
-      (instance as any).type === 'hidden'
-    ) {
+    } else if (canSkipHiddenInputs && isHiddenInput(instance)) {
       // If we have extra hidden inputs, we don't mismatch. This allows us to
       // embed extra form data in the original form.
     } else if (!inRootOrSingleton) {
@@ -4413,8 +4377,7 @@ export function shouldDeleteUnhydratedTailInstances(
   let instance: null | HydratableInstance = tailInstance;
   while (instance !== null) {
     if (
-      instance.nodeName !== 'INPUT' ||
-      (instance as any).type !== 'hidden' ||
+      !isHiddenInput(instance) ||
       !(instance as any).name.startsWith('$ACTION_')
     ) {
       return true;

@@ -626,53 +626,31 @@ function prepareToHydrateHostTextInstance(fiber: Fiber): void {
 
   const textInstance: TextInstance = fiber.stateNode;
   const textContent: string = fiber.memoizedProps;
-  const shouldWarnIfMismatchDev = !didSuspendOrErrorDEV;
-  let parentProps = null;
   // We assume that prepareToHydrateHostTextInstance is called in a context where the
   // hydration parent is the parent host component of this host text.
   const returnFiber = hydrationParentFiber;
-  if (returnFiber !== null) {
-    switch (returnFiber.tag) {
-      case HostRoot: {
-        if (__DEV__) {
-          // $FlowFixMe[invalid-compare]
-          if (shouldWarnIfMismatchDev) {
-            const difference = diffHydratedTextForDevWarnings(
-              textInstance,
-              textContent,
-              parentProps,
-            );
-            // $FlowFixMe[invalid-compare]
-            if (difference !== null) {
-              const diffNode = buildHydrationDiffNode(fiber, 0);
-              diffNode.serverProps = difference;
-            }
-          }
-        }
-        break;
-      }
-      case HostSingleton:
-      case HostComponent: {
-        parentProps = returnFiber.memoizedProps;
-        // $FlowFixMe[invalid-compare]
-        if (__DEV__) {
-          if (shouldWarnIfMismatchDev) {
-            const difference = diffHydratedTextForDevWarnings(
-              textInstance,
-              textContent,
-              parentProps,
-            );
-            // $FlowFixMe[invalid-compare]
-            if (difference !== null) {
-              const diffNode = buildHydrationDiffNode(fiber, 0);
-              diffNode.serverProps = difference;
-            }
-          }
-        }
-        break;
-      }
+  const parentProps =
+    returnFiber !== null &&
+    (returnFiber.tag === HostComponent || returnFiber.tag === HostSingleton)
+      ? returnFiber.memoizedProps
+      : null;
+  // TODO: What if it's a SuspenseInstance?
+  if (
+    __DEV__ &&
+    !didSuspendOrErrorDEV &&
+    returnFiber !== null &&
+    (parentProps !== null || returnFiber.tag === HostRoot)
+  ) {
+    const difference = diffHydratedTextForDevWarnings(
+      textInstance,
+      textContent,
+      parentProps,
+    );
+    // $FlowFixMe[invalid-compare]
+    if (difference !== null) {
+      const diffNode = buildHydrationDiffNode(fiber, 0);
+      diffNode.serverProps = difference;
     }
-    // TODO: What if it's a SuspenseInstance?
   }
 
   const didHydrate = hydrateTextInstance(

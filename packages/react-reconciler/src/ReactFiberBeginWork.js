@@ -1611,30 +1611,24 @@ export function updateDehydratedHostRoot(
   updateQueue.baseState = overrideState;
   workInProgress.memoizedState = overrideState;
 
-  if (workInProgress.flags & ForceClientRender) {
-    // Something errored during a previous attempt to hydrate the shell, so we
-    // forced a client render. We should have a recoverable error already scheduled.
-    return mountHostRootWithoutHydrating(
-      current,
-      workInProgress,
-      nextChildren,
-      renderLanes,
-    );
-  } else if (nextChildren !== prevChildren) {
-    const recoverableError = createCapturedValueAtFiber<mixed>(
-      new Error(
-        'This root received an early update, before anything was able ' +
-          'hydrate. Switched the entire root to client rendering.',
-      ),
-      workInProgress,
-    );
-    queueHydrationError(recoverableError);
-    return mountHostRootWithoutHydrating(
-      current,
-      workInProgress,
-      nextChildren,
-      renderLanes,
-    );
+  const isForced = (workInProgress.flags & ForceClientRender) !== NoFlags;
+  if (isForced || nextChildren !== prevChildren) {
+    // Either something errored during a previous attempt to hydrate the shell, which has
+    // queued an error already, or the content isn't what the server rendered anymore.
+    if (!isForced) {
+      queueHydrationError(
+        createCapturedValueAtFiber<mixed>(
+          new Error(
+            'This root received an early update, before anything was able ' +
+              'hydrate. Switched the entire root to client rendering.',
+          ),
+          workInProgress,
+        ),
+      );
+    }
+    resetHydrationState();
+    workInProgress.flags |= ForceClientRender;
+    reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   } else {
     // The outermost shell has not hydrated yet. Start hydrating.
     enterHydrationState(workInProgress);
@@ -1660,22 +1654,6 @@ export function updateDehydratedHostRoot(
       node = node.sibling;
     }
   }
-  return workInProgress.child;
-}
-
-/** @noinline */
-function mountHostRootWithoutHydrating(
-  current: Fiber,
-  workInProgress: Fiber,
-  nextChildren: ReactNodeList,
-  renderLanes: Lanes,
-) {
-  // Revert to client rendering.
-  resetHydrationState();
-
-  workInProgress.flags |= ForceClientRender;
-
-  reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   return workInProgress.child;
 }
 
