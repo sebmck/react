@@ -279,6 +279,10 @@
       "setHostPosition",
       "takeAdded"
     ],
+    "createEarlyRender": [
+      "getLanesForFiber",
+      "setEarlyRender"
+    ],
     "createFiber": [
       "addDevelopmentFields"
     ],
@@ -804,6 +808,9 @@
     "readContextOfHooks": [
       "readContextForConsumer"
     ],
+    "releaseComparedFibers": [
+      "forgetComponentWithoutFiber"
+    ],
     "rememberFocus": [
       "getSelectionInformation"
     ],
@@ -824,6 +831,7 @@
       "createUnconnectedWork",
       "getEarlyRenderedWork",
       "hasChildToReuse",
+      "mayRenderWithoutFiber",
       "renderWork",
       "shouldPauseRender"
     ],
@@ -837,9 +845,8 @@
     ],
     "renderWork": [
       "checkDidRenderIdHook",
-      "getLanesForFiber",
-      "prepareToRenderEarly",
-      "setEarlyRender"
+      "createEarlyRender",
+      "prepareToRenderEarly"
     ],
     "requestTransitionLane": [
       "ensureScheduleIsScheduled",
@@ -1055,6 +1062,7 @@
     "checkIsRendering",
     "compareOnlyComponent",
     "countNestedUpdates",
+    "createEarlyRender",
     "createHook",
     "createStateUpdate",
     "ensureRootIsScheduled",

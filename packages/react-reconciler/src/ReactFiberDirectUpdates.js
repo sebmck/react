@@ -11,7 +11,6 @@ import type {ReactContext, Wakeable} from 'shared/ReactTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
-import type {EarlyRender} from './ReactFiberEarlyRender';
 
 import hasOwn from 'shared/hasOwn';
 import isArray from 'shared/isArray';
@@ -61,6 +60,11 @@ import {
   releaseWork,
   renderEarly,
   lastFailure,
+  childrenWithoutFiber,
+  componentWithoutFiber,
+  createWorkWithChildren,
+  forgetComponentWithoutFiber,
+  lateReaders,
 } from './ReactFiberEarlyRender';
 import {DidBailOut} from './ReactFiberBeginWork';
 import {
@@ -167,7 +171,9 @@ export type ListedUpdate = {
   props: any,
   // Its next ref, or undefined if that's the same. If it suspended, what it waits for.
   ref: any,
-  // The fiber that it was rendered with if it's a component.
+  // What a component without a fiber returned, and undefined for everything else.
+  returned: any,
+  // The fiber that it was rendered with if it's a component, unless nothing needs it.
   work: Fiber | null,
   next: ListedUpdate | null,
 };
@@ -789,6 +795,7 @@ function addUpdate(
     child: childOfOwner,
     props,
     ref,
+    returned: undefined,
     work,
     next: previous === null ? firstUpdate : previous.next,
   };
@@ -881,10 +888,11 @@ function pushAdded(added: Fiber, parent: Fiber): void {
 function pushMoved(moved: Fiber, parent: Fiber): void {
   const own = listEnd.update;
   if (own !== null && own.fiber === moved) {
-    addUpdate(own, moved, own.change, own.props, own.ref, own.work);
+    addUpdate(own, moved, own.change, own.props, own.ref, own.work).returned =
+      own.returned;
     own.change = Moved;
     own.props = parent;
-    own.ref = undefined;
+    own.ref = own.returned = undefined;
     own.work = null;
   } else {
     addUpdate(own, moved, Moved, parent, undefined, null);
@@ -1064,13 +1072,8 @@ function updateComponent(
       setInstanceWithChangedProps(instance);
     }
   }
-  const work = renderEarly(
-    fiber,
-    isUnchanged ? prevProps : nextProps,
-    nextRef,
-    renderLanes,
-    canRenderNow,
-  );
+  const props = isUnchanged ? prevProps : nextProps;
+  let work = renderEarly(fiber, props, nextRef, renderLanes, canRenderNow);
   setInstanceWithChangedProps(null);
   if (work === null) {
     return NeedsFiber;
@@ -1078,21 +1081,37 @@ function updateComponent(
   // That was only asked before it rendered. So it isn't given up again right after that for
   // the few elements that most components return.
   nodesUntilCheck = NODES_PER_CHECK;
-  const render: EarlyRender = getEarlyRender(work) as any;
-  const {children} = render;
-  const status = needsFiberAfterRender(
-    work,
-    render,
-    comparedComponent !== null ? peekDeferredLane() : NoLane,
-  )
-    ? NeedsFiber
-    : children === DidBailOut
-      ? updateInside(fiber, false)
-      : updateChildren(fiber, children);
+  let render = work !== fiber ? getEarlyRender(work) : null;
+  const children = render !== null ? render.children : childrenWithoutFiber;
+  const status =
+    render !== null &&
+    needsFiberAfterRender(
+      work,
+      render,
+      comparedComponent !== null ? peekDeferredLane() : NoLane,
+    )
+      ? NeedsFiber
+      : children === DidBailOut
+        ? updateInside(fiber, false)
+        : updateChildren(fiber, children);
+  if (
+    render === null &&
+    (status > UpdatedDirectly ||
+      // Something that it returned has read a context for it.
+      (lateReaders !== null && lateReaders.has(fiber)))
+  ) {
+    render = createWorkWithChildren(fiber, props, children, renderLanes);
+    work = render.work;
+  }
   if (status > UpdatedDirectly) {
     connectEarlyWork(fiber, work);
     keepUpdate(work);
     return status;
+  }
+  if (render === null) {
+    pushUpdate(status, fiber, props, null, nextRef);
+    (listEnd.update as any).returned = children;
+    return UpdatedDirectly;
   }
   if (children === DidBailOut) {
     // A context that's one of its children wasn't read this time.
@@ -2019,6 +2038,9 @@ export function releaseComparedFibers(): void {
   if (parentsOfFailed.size !== 0) {
     parentsOfFailed.clear();
   }
+  if (componentWithoutFiber !== undefined) {
+    forgetComponentWithoutFiber();
+  }
   ownerOfList = childOfOwner = null as any;
   lastFailure.component = null;
   lastParent = null;
@@ -2115,10 +2137,18 @@ function connectWork(fiber: Fiber, work: Fiber): void {
   connectEarlyWork(fiber, work);
 }
 
+// The fiber that a component in the list was rendered with, or null for everything else.
+function getWorkOfUpdate(update: ListedUpdate): Fiber | null {
+  const {fiber, props, returned} = update;
+  return returned !== undefined
+    ? createWorkWithChildren(fiber, props, returned, renderLanes).work
+    : update.work;
+}
+
 // The components in the list are compared again, but they don't have to render again.
 function keepEarlyRenders(first: ListedUpdate | null): void {
   for (let update = first; update !== null; update = update.next) {
-    const {work} = update;
+    const work = getWorkOfUpdate(update);
     if (work !== null) {
       connectWork(update.fiber, work);
       keepUpdate(work);
@@ -2156,7 +2186,7 @@ export function takeOutdatedUpdates(
   let first: ListedUpdate | null = null;
   let previous: ListedUpdate | null = null;
   while (update !== null) {
-    const {fiber, child, next, work} = update;
+    const {fiber, child, next} = update;
     const outdated = outdatedChildren.get(child);
     // Otherwise it was removed since, or something around it was.
     const isThere = child.return === permanentParent;
@@ -2168,7 +2198,8 @@ export function takeOutdatedUpdates(
           outdated.ref = update.ref;
         }
       }
-      if (isThere && work !== null) {
+      const work = isThere ? getWorkOfUpdate(update) : null;
+      if (work !== null) {
         connectWork(fiber, work);
       }
       if (isThere && update.change === Added) {

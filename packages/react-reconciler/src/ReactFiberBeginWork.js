@@ -1288,15 +1288,18 @@ function finishEarlyRender(workInProgress: Fiber, early: EarlyRender): void {
 
 export function renderFunctionComponent(
   current: null | Fiber,
-  workInProgress: Fiber,
+  // It's null if the component renders without a fiber, see ReactFiberEarlyRender.
+  workInProgress: Fiber | null,
   Component: any,
   nextProps: any,
   renderLanes: Lanes,
   thenables?: Array<Thenable<any>> | null,
 ): any {
-  prepareHooksToReadContext(workInProgress);
+  if (workInProgress !== null) {
+    prepareHooksToReadContext(workInProgress);
+  }
   if (enableSchedulingProfiler) {
-    markComponentRenderStarted(workInProgress);
+    markComponentRenderStarted((workInProgress || current) as any);
   }
   const nextChildren = renderWithHooks(
     current,
@@ -1310,7 +1313,8 @@ export function renderFunctionComponent(
     markComponentRenderStopped();
   }
   if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress);
+    // It has a fiber then, because its props are the same.
+    bailoutHooks(current, workInProgress as any);
     return DidBailOut;
   }
   return nextChildren;
@@ -3443,14 +3447,18 @@ export function checkIfWorkInProgressReceivedUpdate(): boolean {
 // The same as what beginWork does before a component renders.
 export function prepareToRenderEarly(
   current: Fiber | null,
-  workInProgress: Fiber,
+  // It's null if the component renders without a fiber.
+  workInProgress: Fiber | null,
+  nextProps: any,
 ): void {
-  workInProgress.lanes = NoLanes;
+  if (workInProgress !== null) {
+    workInProgress.lanes = NoLanes;
+  }
   didReceiveUpdate =
     current !== null &&
-    (current.memoizedProps !== workInProgress.pendingProps ||
+    (current.memoizedProps !== nextProps ||
       // Fast Refresh changed it.
-      (__DEV__ && current.type !== workInProgress.type));
+      (__DEV__ && current.type !== (workInProgress as any).type));
 }
 
 function bailoutOnAlreadyFinishedWork(
