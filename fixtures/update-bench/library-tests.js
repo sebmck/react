@@ -31,6 +31,9 @@
 //                      again with both builds in turns, and it prints those that are slower
 //                      each time. A slow test passes until it reaches its time limit, so
 //                      nothing else notices it. Neither build can be made with FAST=1.
+//                      It doesn't report a test that takes less than 500 ms more. If most tests
+//                      of a suite take longer, it prints how many times as long. Not with
+//                      --production.
 //   CORES=32           How many cores it can use. Without this, all of them.
 //
 // If a test fails, its file runs two more times, and it only counts if it fails each
@@ -42,7 +45,12 @@ const os = require('os');
 const path = require('path');
 const {FAST_BUILD_MARKER} = require('./build');
 const libraries = require('./library-tests/libraries');
-const {findSlowerTests, isSlower} = require('./library-tests/slower-tests');
+const {
+  compareSuite,
+  findSlowerTests,
+  isSlower,
+  isSlowerSuite,
+} = require('./library-tests/slower-tests');
 const {makeProductionBuild} = require('./library-tests/production-build');
 
 const HERE = path.join(__dirname, 'library-tests');
@@ -425,6 +433,8 @@ async function runSuite(
     }
     files = getPatterns([...failures.values()]);
   }
+  const suiteTimes =
+    before === null ? null : compareSuite(before.times, durations);
   let slower = before === null ? [] : findSlowerTests(before.times, durations);
   for (let i = 1; i <= ATTEMPTS && slower.length > 0; i++) {
     const testPatterns = getPatterns(slower.map(({id}) => all.get(id)));
@@ -459,6 +469,7 @@ async function runSuite(
     known,
     durations,
     slower,
+    suiteTimes,
     seconds: Math.round((Date.now() - start) / 1000),
     attempts: Math.min(attempt, ATTEMPTS),
   };
@@ -504,6 +515,8 @@ async function main() {
   const flags = ['--install', '--save', '--production', '--modules'].filter(
     flag => args.includes(flag)
   );
+  const isModules = flags.includes('--modules');
+  const isProduction = isModules || flags.includes('--production');
   const rest = args.filter(arg => !flags.includes(arg));
   const only = rest.includes('--only')
     ? rest.splice(rest.indexOf('--only')).slice(1)
@@ -518,6 +531,12 @@ async function main() {
       unknown.length > 0
         ? `There's no library ${unknown.join(', ')}.`
         : 'Usage: LIBRARIES=<folder> node library-tests.js <build>'
+    );
+    process.exit(2);
+  }
+  if (process.env.BEFORE && isProduction) {
+    console.error(
+      'BEFORE only compares development builds. Run it without --production or --modules.'
     );
     process.exit(2);
   }
@@ -554,8 +573,6 @@ async function main() {
 
   if (build !== undefined) {
     const isSaving = flags.includes('--save');
-    const isModules = flags.includes('--modules');
-    const isProduction = isModules || flags.includes('--production');
     const todayFile = path.join(
       HERE,
       isProduction ? 'today-production.json' : 'today.json'
@@ -594,9 +611,7 @@ async function main() {
                 name,
                 logName: getLogName(name),
                 isProduction,
-                before: isProduction
-                  ? null
-                  : readRunBefore(buildBefore, getLogName(name)),
+                before: readRunBefore(buildBefore, getLogName(name)),
               },
               testedBuild,
               known || {failed: [], tests: 0}
@@ -610,6 +625,7 @@ async function main() {
     let knownProblems = 0;
     const times = [];
     const slower = [];
+    const slowerSuites = [];
     await runAll(jobs, ({name}, result) => {
       const {tests, failures, flaky, error} = result;
       if (error) {
@@ -623,6 +639,9 @@ async function main() {
         JSON.stringify(result.durations)
       );
       slower.push(...result.slower.map(test => ({suite: name, ...test})));
+      if (result.suiteTimes !== null && isSlowerSuite(result.suiteTimes)) {
+        slowerSuites.push({name, ...result.suiteTimes});
+      }
       const log = path.join(logs, `${getLogName(name)}-failures.txt`);
       fs.writeFileSync(
         log,
@@ -664,6 +683,13 @@ async function main() {
     });
     if (isProduction) {
       removeFolder(testedBuild);
+    }
+    for (const {name, count, factor} of slowerSuites) {
+      console.log(
+        `\nSLOWER SUITE: ${name} takes ${factor.toFixed(2)} times as long as with the` +
+          ` build of ${process.env.BEFORE} (median of ${count} tests). If the` +
+          ' computer was as busy as before, look at React.'
+      );
     }
     if (slower.length > 0) {
       console.log(
