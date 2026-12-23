@@ -9,6 +9,7 @@
 
 import type {ReactNodeList, ReactFormState} from 'shared/ReactTypes';
 import type {FiberRoot} from './ReactInternalTypes';
+import type {LaneMap, Lanes} from './ReactFiberLane';
 import type {Container} from './ReactFiberConfig';
 
 import {noTimeout} from './ReactFiberConfig';
@@ -41,6 +42,12 @@ export type RootState = {
   isDehydrated: boolean,
 };
 
+// Each root has a copy of these. That's a lot faster than adding 31 values one by one.
+const NoTimestamps: LaneMap<number> = createLaneMap(NoTimestamp);
+const NoOrders: LaneMap<number> = createLaneMap(0);
+const NothingEntangled: LaneMap<Lanes> = createLaneMap(NoLanes);
+const NoHiddenUpdates: LaneMap<null> = createLaneMap(null);
+
 function FiberRootNode(
   this: $FlowFixMe,
   containerInfo: any,
@@ -62,8 +69,8 @@ function FiberRootNode(
   this.next = null;
   this.callbackNode = null;
   this.callbackPriority = NoLane;
-  this.expirationTimes = createLaneMap(NoTimestamp);
-  this.transitionOrders = createLaneMap(0);
+  this.expirationTimes = NoTimestamps.slice();
+  this.transitionOrders = NoOrders.slice();
 
   this.pendingLanes = NoLanes;
   this.suspendedLanes = NoLanes;
@@ -78,9 +85,9 @@ function FiberRootNode(
   this.shellSuspendCounter = 0;
 
   this.entangledLanes = NoLanes;
-  this.entanglements = createLaneMap(NoLanes);
+  this.entanglements = NothingEntangled.slice();
 
-  this.hiddenUpdates = createLaneMap(null);
+  this.hiddenUpdates = NoHiddenUpdates.slice();
 
   this.identifierPrefix = identifierPrefix;
   this.onUncaughtError = onUncaughtError;
