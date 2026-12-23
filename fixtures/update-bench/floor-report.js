@@ -567,6 +567,8 @@ Each line is a median of its own, so they don't add up exactly. Recording also m
 
 **Which features those functions belong to,** with how many are compiled until the click is handled, and how long the browser needs for that:
 
+**These are the most that a feature costs here, and not what an app would save without it.** Where the older parts take less than in React today, the new ones do their work. With one of those gone, that work would come back.
+
 ${getFeatures(folder)}
 
 This only has what the browser says about each function. The work around that isn't in it, so it's less than in the table above. A function counts once, for the feature whose file it's in, also if others call it. What a feature costs to download isn't in here, and neither is reading the code of functions that never run.
