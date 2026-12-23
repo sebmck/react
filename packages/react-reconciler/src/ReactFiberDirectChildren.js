@@ -290,7 +290,7 @@ function mountNode(
 // Everything in it is created at once, so that has to fit in what this render can add.
 function mountPlain(fiber: Fiber): boolean {
   if (
-    hasPlainChildren(fiber.type, fiber.pendingProps) &&
+    hasPlainChildren(fiber.type, fiber.pendingProps.children) &&
     canAddElement(plainNodeCount)
   ) {
     fiber.updateQueue = NoPlainNodes;
