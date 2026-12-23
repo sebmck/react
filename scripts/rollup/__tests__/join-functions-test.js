@@ -158,6 +158,45 @@ function read(rest) {
 }`);
   });
 
+  it('forgets what a function wanted to return if finally throws', () => {
+    expectSameResult(`
+function main(a, b) {
+  return [
+    getValue(a) === undefined,
+    getValue(b) === undefined,
+    leaveLoop(a) === undefined,
+    restore(a) === undefined,
+  ].join();
+}
+function getValue(value) {
+  try {
+    try {
+      return log('value');
+    } finally {
+      if (value < 2) throw new Error('stop');
+    }
+  } catch (error) {
+    log('caught');
+  }
+}
+function leaveLoop(value) {
+  for (let i = 0; i < 2; i++) {
+    try {
+      return log('value');
+    } finally {
+      if (value < 2) break;
+    }
+  }
+}
+function restore(value) {
+  try {
+    return log(value + 1);
+  } finally {
+    state = 1;
+  }
+}`);
+  });
+
   it('finds a variable of the module behind several others with its name', () => {
     expectSameResult(`
 function main(a, b) {

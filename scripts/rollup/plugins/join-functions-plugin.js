@@ -116,6 +116,17 @@ function getObstacle(functionPath) {
         obstacle = 'it uses `arguments`';
       }
     },
+    TryStatement(path) {
+      const {finalizer} = path.node;
+      // `finally` can throw, and something around it can catch that. Or it leaves a loop with
+      // `break`. Then the function goes on, and must not return the value from before.
+      const canGoOn =
+        path.findParent(({node}) => node.handler) !== null ||
+        contains(finalizer, /^(Break|Continue)Statement$/);
+      if (finalizer !== null && hasReturn(path.node) && canGoOn) {
+        obstacle = 'it can go on after a `return` because of a `finally`';
+      }
+    },
     VariableDeclaration({node: {kind}}) {
       if (kind === 'var') {
         obstacle = 'it uses `var`';
@@ -142,13 +153,15 @@ function alwaysExits(statement) {
   }
 }
 
-function hasReturn(node) {
+function contains(node, expectedType) {
   let result = false;
   t.traverseFast(node, ({type}) => {
-    result = result || type === 'ReturnStatement';
+    result = result || expectedType.test(type);
   });
   return result;
 }
+
+const hasReturn = node => contains(node, /^ReturnStatement$/);
 
 function getStatements(node) {
   return node === null
