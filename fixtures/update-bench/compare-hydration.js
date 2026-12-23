@@ -44,7 +44,8 @@
  *
  *   SERVER=<build>  Render the HTML with another build.
  *   SHOW=10         Print the first 10 differences, instead of 3.
- *   MAX_SEARCH=20   Search for at most 20 seconds for each app, instead of 180.
+ *   MAX_ATTEMPTS=50 Try at most 50 places to stop for each step that's different, instead of
+ *                   500.
  *   PAUSES=40       If an app is still different, run it 40 more times with each build, and
  *                   stop all renders at other places. If the first build then does what
  *                   the second one did, it doesn't count as different. See below.
@@ -77,7 +78,9 @@
  *   only counted. That's why the first build has to be the one that is known to
  *   be right.
  *
- *   It searches for at most 3 minutes for each app and build, and says which ones took longer.
+ *   It finds all places where a step can be stopped, and tries up to MAX_ATTEMPTS of them. If
+ *   there are more, it says so. After the first app that's different, it only tries 60 for
+ *   each of the next ones.
  *   If only one build has an uncaught error, it doesn't search.
  *
  *   React today sometimes enters an element twice if what the mouse was over is gone.
@@ -89,8 +92,8 @@
  *   doing the same as the second one. If the second one can also do what the first one
  *   did, that proves nothing, because every bug that needs a pause looks like that. If
  *   the first build does it much less often than the second one, it still counts.
- *   Keep the usual MAX_SEARCH with it. With a short one, some apps are reported that the
- *   search would have explained.
+ *   Keep the usual MAX_ATTEMPTS with it. With few, some apps are reported that the search
+ *   would have explained.
  *
  *   What's left can still be fine, for example if one build does in one commit
  *   what the other one does in two. So look at each difference before you call it
@@ -147,13 +150,13 @@ const {loadServer, renderPage} = require('./src/render-page');
 
 const STEPS_PER_APP = 12;
 const TIME_BETWEEN_ATTEMPTS = 600;
-// How many components earlier or later the first build is stopped if there's a
-// difference, and how often it runs the app again for one difference. The first
-// has to be more than an app has, for a build that had almost nothing left.
-const MAX_STOP_DISTANCE = 200;
-const MAX_ATTEMPTS = 1000;
-// If every app is different, that would take hours. So this ends the search for one app.
-const MAX_SEARCH_TIME = Number(process.env.MAX_SEARCH || 180) * 1000;
+// Where the first build can be stopped if there's a difference. This has to be more than what's
+// left to render in most apps, for a build that had almost nothing left.
+const MAX_STOP = 215;
+// How often it runs an app again for one step that's different. Of 1,800 apps that turned out
+// to be the same, only one needed more than 60.
+const MAX_ATTEMPTS = Number(process.env.MAX_ATTEMPTS || 500);
+const FIRST_ATTEMPTS = Math.min(60, MAX_ATTEMPTS);
 // If one step of an app takes this long, it never ends.
 const MAX_STEP_TIME = 60 * 1000;
 // Apps with the feature 'slow' need up to 150 tasks for a step.
@@ -298,6 +301,60 @@ function isHydrating({app, root, serverElements}) {
   return element !== null && serverElements.has(element);
 }
 
+function workOnTask(Scheduler) {
+  Scheduler.unstable_flushUntilNextPaint();
+  Scheduler.unstable_advanceTime(6);
+}
+
+// Finds all places where this work can stop. Each has a number for workOnComponents, and what
+// had happened until then. Many numbers stop in the same place, for example all that are
+// larger than what's left to do. So this saves running the app for each of them.
+function findStops({Scheduler, app, features}, isUntilCommit) {
+  const renderCountBefore = app.renderCount;
+  const stops = [];
+  const addStop = componentCount =>
+    stops.push({componentCount, log: app.log.join('\n')});
+  const getCount = () => app.renderCount - renderCountBefore;
+  Scheduler.unstable_clearLog();
+  if (features.includes('slow')) {
+    if (isUntilCommit) {
+      // These stop after a number of tasks, so a half makes no difference.
+      return [];
+    }
+    addStop(0);
+    while (stops.length <= MAX_STOP && Scheduler.unstable_hasPendingWork()) {
+      workOnTask(Scheduler);
+      addStop(stops.length);
+    }
+  } else if (isUntilCommit) {
+    // Between two commits, all numbers with a half stop at the second one.
+    let nextNumber = 0.5;
+    while (getCount() < MAX_STOP && Scheduler.unstable_hasPendingWork()) {
+      const countBefore = getCount();
+      Scheduler.unstable_flushUntilNextPaint();
+      if (stops.length === 0 || getCount() > countBefore) {
+        addStop(nextNumber);
+      }
+      nextNumber = getCount() + 1.5;
+    }
+  } else {
+    addStop(0);
+    // React asks the Scheduler whether to stop, and that compares the number of components
+    // with this one. So this is called at each place where it could stop.
+    const askedAtEachStop = {
+      valueOf() {
+        if (getCount() > stops.at(-1).componentCount) {
+          addStop(getCount());
+        }
+        return MAX_STOP;
+      },
+    };
+    Scheduler.unstable_flushNumberOfYields(askedAtEachStop);
+    addStop(MAX_STOP);
+  }
+  return stops;
+}
+
 // Renders this many components, and stops in the middle of the work.
 function workOnComponents(session, componentCount) {
   const {Scheduler, app, counts} = session;
@@ -310,8 +367,7 @@ function workOnComponents(session, componentCount) {
       i < componentCount && Scheduler.unstable_hasPendingWork();
       i++
     ) {
-      Scheduler.unstable_flushUntilNextPaint();
-      Scheduler.unstable_advanceTime(6);
+      workOnTask(Scheduler);
     }
   } else {
     workUntil(Scheduler, componentCount);
@@ -337,6 +393,9 @@ function hasSameStart(log, expectedLog) {
 // Thrown to end a run early if it only looks for a way to do the same as another
 // run, and did something else.
 const NOT_AS_EXPECTED = new Error('This run is not as expected.');
+
+// Thrown to end a run that only looks for where it can be stopped.
+const FOUND_STOPS = new Error('This run found where it can be stopped.');
 
 // If React never ends a loop, nothing else runs in this thread. So another one waits for
 // a message after each step, and ends everything if there's none.
@@ -819,6 +878,16 @@ async function runInterruptedStep(session, starts) {
   for (const {description, run} of interruptions) {
     const componentCount = 1 + random(14);
     const stopIndex = session.stops.length;
+    if (
+      session.searchedStop !== null &&
+      stopIndex === session.searchedStop.index
+    ) {
+      session.foundStops = findStops(
+        session,
+        session.searchedStop.isUntilCommit
+      );
+      throw FOUND_STOPS;
+    }
     const otherCount = session.otherCounts.get(stopIndex);
     workOnComponents(
       session,
@@ -994,7 +1063,9 @@ async function runApp(
   otherCounts = new Map(),
   expectedRun = null,
   // If there is one, all renders stop after as many components as this returns.
-  movePause = null
+  movePause = null,
+  // If there is one, this ends there, and finds all places where it could stop instead.
+  searchedStop = null
 ) {
   const window = await openBrowser();
   const reportedErrors = [];
@@ -1044,6 +1115,8 @@ async function runApp(
     // If there is one, this ends at the first step that's different from it.
     expectedRun,
     expectedStepCount: 0,
+    searchedStop,
+    foundStops: [],
     steps: [],
   };
   // React and the scripts of the page do something else while it's loading.
@@ -1054,7 +1127,7 @@ async function runApp(
   try {
     await runSteps(session, createComponents(react, app), tree, page);
   } catch (error) {
-    if (error !== NOT_AS_EXPECTED) {
+    if (error !== NOT_AS_EXPECTED && error !== FOUND_STOPS) {
       // Compare this too, because it can be what's different.
       reportedErrors.push(describeError(error));
       session.didCrash = true;
@@ -1068,6 +1141,7 @@ async function runApp(
   return {
     steps: session.steps,
     stops: session.stops,
+    foundStops: session.foundStops,
     expectedStepCount: session.expectedStepCount,
     didCrash: session.didCrash,
     counts: {
@@ -1168,9 +1242,8 @@ function hasUncaughtError(run, stepIndex) {
 // Finds what the second build does that the first one never does, see "What isn't
 // a difference" at the top. It goes through the steps that are different, and
 // looks for other places to stop the first build in each of them.
-async function findRealDifference(firstRunA, runB, runAgain) {
+async function findRealDifference(firstRunA, runB, runAgain, maxAttempts) {
   let runA = firstRunA;
-  const endTime = Date.now() + MAX_SEARCH_TIME;
   let didGiveUp = false;
   let otherCounts = new Map();
   let difference = findDifference(runA, runB);
@@ -1185,37 +1258,51 @@ async function findRealDifference(firstRunA, runB, runAgain) {
     const indexes = [...runA.stops.keys()].filter(
       i => runA.stops[i].stepIndex === stepIndex
     );
-    let attemptsLeft = MAX_ATTEMPTS;
+    let attemptsLeft = maxAttempts;
     let betterCounts = null;
 
     // Moves the stop at this position of the step, and then the ones after it.
     // The same things have to be committed before it as in the second build, so
-    // most numbers are ruled out before the next stop is moved.
+    // most stops are ruled out before the next one is moved.
     const tryStops = async (position, counts, run) => {
-      if (position === indexes.length) {
-        return;
-      }
       const index = indexes[position];
-      if (runB.stops[index] === undefined) {
+      const stop = run.stops[index];
+      const expectedStop = runB.stops[index];
+      if (stop === undefined || expectedStop === undefined) {
         return;
       }
-      const {componentCount, log} = runB.stops[index];
-      for (const count of getNearbyCounts(componentCount)) {
-        didGiveUp = didGiveUp || Date.now() > endTime;
-        if (betterCounts !== null || attemptsLeft === 0 || didGiveUp) {
+      if (hasSameStart(stop.log, expectedStop.log)) {
+        await tryStops(position + 1, counts, run);
+      }
+      const otherStops = [];
+      for (const isUntilCommit of [false, true]) {
+        const {foundStops} = await runAgain(counts, null, {
+          index,
+          isUntilCommit,
+        });
+        const usedStop = isUntilCommit
+          ? null
+          : foundStops.find(
+              ({componentCount}) => componentCount >= stop.componentCount
+            );
+        otherStops.push(
+          ...foundStops.filter(
+            other =>
+              other !== usedStop && hasSameStart(other.log, expectedStop.log)
+          )
+        );
+      }
+      const distanceTo = ({componentCount}) =>
+        Math.abs(componentCount - stop.componentCount);
+      otherStops.sort((a, b) => distanceTo(a) - distanceTo(b));
+      for (const {componentCount} of otherStops) {
+        didGiveUp = didGiveUp || attemptsLeft === 0;
+        if (betterCounts !== null || didGiveUp) {
           return;
         }
-        let nextCounts = counts;
-        let nextRun = run;
-        if (count !== componentCount) {
-          attemptsLeft--;
-          nextCounts = new Map(counts).set(index, count);
-          nextRun = await runAgain(nextCounts, runB);
-        }
-        const stop = nextRun.stops[index];
-        if (stop === undefined || !hasSameStart(stop.log, log)) {
-          continue;
-        }
+        attemptsLeft--;
+        const nextCounts = new Map(counts).set(index, componentCount);
+        const nextRun = await runAgain(nextCounts, runB);
         if (nextRun.expectedStepCount > stepIndex) {
           betterCounts = nextCounts;
           return;
@@ -1232,19 +1319,6 @@ async function findRealDifference(firstRunA, runB, runAgain) {
     difference = findDifference(runA, runB);
   }
   return {difference, runA, hasMovedStops: otherCounts.size > 0, didGiveUp};
-}
-
-function getNearbyCounts(componentCount) {
-  // With a half, it goes on after that many components until it commits. If a build has less
-  // left to render, it can commit a boundary before the next event.
-  const counts = [componentCount, componentCount + 0.5];
-  for (let distance = 1; distance <= MAX_STOP_DISTANCE; distance++) {
-    if (componentCount >= distance) {
-      counts.push(componentCount - distance, componentCount - distance + 0.5);
-    }
-    counts.push(componentCount + distance, componentCount + distance + 0.5);
-  }
-  return counts;
 }
 
 // -----------------------------------------------------------------------------
@@ -1414,7 +1488,7 @@ async function countDifferentApps(folders, lastSeed, features) {
         execFile(
           process.execPath,
           [__filename, ...folders, ...args],
-          {env: {...process.env, MAX_SEARCH: '5'}, maxBuffer: 1e9},
+          {env: {...process.env, MAX_ATTEMPTS: '50'}, maxBuffer: 1e9},
           (_, stdout) => resolve(stdout)
         )
       );
@@ -1532,23 +1606,60 @@ async function main() {
       page
     );
     const runB = await runApp(watcher, versionB, features, seed, tree, page);
-    const compareWith = async (version, firstRun) =>
-      findRealDifference(firstRun, runB, (otherCounts, expectedRun) =>
-        runApp(
-          watcher,
-          version,
-          features,
-          seed,
-          tree,
-          page,
-          otherCounts,
-          expectedRun
-        )
+    const compareWith = (version, firstRun, attempts) =>
+      findRealDifference(
+        firstRun,
+        runB,
+        (otherCounts, expectedRun, searchedStop) =>
+          runApp(
+            watcher,
+            version,
+            features,
+            seed,
+            tree,
+            page,
+            otherCounts,
+            expectedRun,
+            null,
+            searchedStop
+          ),
+        attempts
       );
-    const {difference, runA, hasMovedStops, didGiveUp} = await compareWith(
-      versionA,
-      firstRunA
+    const runWith = version =>
+      runApp(watcher, version, features, seed, tree, page);
+    const compareWithA = attempts => compareWith(versionA, firstRunA, attempts);
+    // If a build has a bug, many apps can be different, and each would take minutes.
+    const maxAttempts = differences.length > 0 ? FIRST_ATTEMPTS : MAX_ATTEMPTS;
+    // Which one it was only matters to someone who looks at this app. Otherwise this only
+    // tries the one with all of them.
+    const findDecision = async () => {
+      const isSameWith = async version =>
+        (await compareWith(version, await runWith(version), maxAttempts))
+          .difference === null;
+      if (decisions.length === 0 || !(await isSameWith(decisions.at(-1)))) {
+        return null;
+      }
+      for (const version of options.verbose ? decisions : []) {
+        if (await isSameWith(version)) {
+          return version.name;
+        }
+      }
+      return 'one or more decisions';
+    };
+    // If a decision explains it, that's often found right away, but not without that decision.
+    let result = await compareWithA(
+      decisions.length > 0 ? FIRST_ATTEMPTS : maxAttempts
     );
+    const decision = result.difference === null ? null : await findDecision();
+    if (
+      result.didGiveUp &&
+      decision === null &&
+      decisions.length > 0 &&
+      maxAttempts > FIRST_ATTEMPTS
+    ) {
+      result = await compareWithA(maxAttempts);
+    }
+    const {difference, runA, hasMovedStops, didGiveUp} = result;
     totals.apps++;
     totals.steps += runA.steps.length;
     totals.crashes += runA.didCrash ? 1 : 0;
@@ -1564,24 +1675,6 @@ async function main() {
       totals.appsWithMovedStops++;
     }
     if (difference !== null) {
-      const isSameWith = async version => {
-        const run = await runApp(watcher, version, features, seed, tree, page);
-        return (await compareWith(version, run)).difference === null;
-      };
-      let decision = null;
-      // Each of these can search for a minute, so this only tries the one with all
-      // of them. Which one it was only matters to someone who looks at this app.
-      if (decisions.length > 0 && (await isSameWith(decisions.at(-1)))) {
-        decision = 'one or more decisions';
-        if (options.verbose) {
-          for (const version of decisions) {
-            if (await isSameWith(version)) {
-              decision = version.name;
-              break;
-            }
-          }
-        }
-      }
       if (decision !== null) {
         const seeds = totals.explained.get(decision) || [];
         totals.explained.set(decision, [...seeds, seed]);
@@ -1631,7 +1724,7 @@ async function main() {
   printSummary(totals, differences);
   if (seedsWithoutEnd.length > 0) {
     console.log(
-      `\nThe search for the same order took too long for these seeds, so they may ` +
+      `\nThe search didn't try all places to stop for these seeds, so they may ` +
         `be the same: ${seedsWithoutEnd.join(', ')}`
     );
   }
