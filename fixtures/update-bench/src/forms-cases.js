@@ -224,6 +224,34 @@ function RemovedWhileComposing() {
   );
 }
 
+function MovedEditor({withFields}) {
+  const [moved, setMoved] = useState(false);
+  window.move = () => flushSync(() => setMoved(true));
+  const editor = (
+    <p
+      key="editor"
+      id="editor"
+      contentEditable={true}
+      suppressContentEditableWarning={true}>
+      <b>one</b>
+      {moved ? ' tw' : ' two'}
+    </p>
+  );
+  const line = <hr key="line" />;
+  const children = moved ? [line, editor] : [editor, line];
+  if (!withFields) {
+    return <div>{children}</div>;
+  }
+  return (
+    <div>
+      <input value={moved ? 'after' : 'before'} readOnly={true} />
+      <span>{moved ? 'second' : 'first'}</span>
+      <input type="checkbox" id="toggleFocus" checked={moved} readOnly={true} />
+      {children}
+    </div>
+  );
+}
+
 export const cases = {
   removedWhileComposing: RemovedWhileComposing,
   removedForm: RemovedForm,
@@ -646,22 +674,8 @@ export const cases = {
       </>
     );
   },
-  movedEditor() {
-    const [moved, setMoved] = useState(false);
-    window.move = () => flushSync(() => setMoved(true));
-    const editor = (
-      <p
-        key="editor"
-        id="editor"
-        contentEditable={true}
-        suppressContentEditableWarning={true}>
-        <b>one</b>
-        {moved ? ' tw' : ' two'}
-      </p>
-    );
-    const line = <hr key="line" />;
-    return <div>{moved ? [line, editor] : [editor, line]}</div>;
-  },
+  movedEditor: MovedEditor,
+  movedEditorDuringWrite: () => <MovedEditor withFields={true} />,
   movedFields() {
     const [moved, setMoved] = useState(false);
     window.move = () => flushSync(() => setMoved(true));

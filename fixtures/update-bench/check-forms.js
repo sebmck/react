@@ -811,20 +811,38 @@ const checks = [
     },
     '0',
   ],
-  [
-    'movedEditor',
-    'the selection stays, also if it goes backwards',
+  ...['movedEditor', 'movedEditorDuringWrite'].map(app => [
+    app,
+    app === 'movedEditor'
+      ? 'the selection stays, also if it goes backwards'
+      : 'backward selection set during a write',
     page =>
       page.evaluate(() => {
         const editor = document.querySelector('#editor');
         const selection = document.getSelection();
-        editor.focus();
-        selection.setBaseAndExtent(
-          editor.lastChild,
-          4,
-          editor.firstChild.firstChild,
-          1
-        );
+        function select() {
+          editor.focus();
+          selection.setBaseAndExtent(
+            editor.lastChild,
+            4,
+            editor.firstChild.firstChild,
+            1
+          );
+        }
+        const toggle = document.querySelector('#toggleFocus');
+        if (toggle === null) {
+          select();
+        } else {
+          // A field and a text node have changed. Move focus in a setter
+          // before React edits the selected text and moves the editor.
+          const {set} = Object.getOwnPropertyDescriptor(toggle, 'checked');
+          Object.defineProperty(toggle, 'checked', {
+            set(value) {
+              set.call(this, value);
+              select();
+            },
+          });
+        }
         window.move();
         return [
           document.activeElement === editor,
@@ -835,7 +853,7 @@ const checks = [
         ];
       }),
     [true, ' tw', 3, 'one', 1],
-  ],
+  ]),
   [
     'movedEditor',
     'the selection of a person in a shadow root stays',
