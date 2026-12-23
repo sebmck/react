@@ -286,7 +286,13 @@ function tryHydrateInstance(
     }
 
     hydrationParentFiber = fiber;
-    nextHydratableInstance = getFirstHydratableChild(instance);
+    // A text that's the only child has no fiber that would look for it.
+    nextHydratableInstance = shouldSetTextContent(
+      fiber.type,
+      fiber.pendingProps,
+    )
+      ? null
+      : getFirstHydratableChild(instance);
     rootOrSingletonContext = false;
     return true;
   }

@@ -3657,11 +3657,11 @@ export function canHydrateInstance(
   props: Props,
   inRootOrSingleton: boolean,
 ): null | Instance {
-  while (instance.nodeType === ELEMENT_NODE) {
+  while (true) {
     const element: Element = instance as any;
     const anyProps = props as any;
     // Reading this leaves JavaScript, and it's for each element. So it's only read once, and
-    // the type of an input only if it is one.
+    // the type of an input only if it is one. A text or comment has a name too.
     const nodeName = getNodeName(element);
     const isMatch = nodeName === type.toLowerCase();
     // Servers and browser extensions add hidden inputs, for example with extra form data. They
@@ -3680,6 +3680,9 @@ export function canHydrateInstance(
       if (!inRootOrSingleton) {
         // Usually we error for mismatched tags.
         return isMatch ? element : null;
+      }
+      if (element.nodeType !== ELEMENT_NODE) {
+        break;
       }
       // We skip past what can't be ours, also if that's all there is.
       if (
