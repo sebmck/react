@@ -229,6 +229,21 @@ function getLeadingBit(id: number) {
   return 1 << (getBitLength(id) - 1);
 }
 
+// For a fiber that continues with more children after popTreeContext.
+export function repushTreeContext(
+  workInProgress: Fiber,
+  totalChildren: number,
+): void {
+  if (isForkedChild(workInProgress)) {
+    pushTreeId(
+      workInProgress,
+      getForksAtLevel(workInProgress),
+      workInProgress.index,
+    );
+  }
+  pushTreeFork(workInProgress, totalChildren);
+}
+
 export function popTreeContext(workInProgress: Fiber) {
   // Restore the previous values.
 

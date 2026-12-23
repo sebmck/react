@@ -153,16 +153,17 @@ function extractEvents(
       eventSystemFlags,
       targetContainer,
     );
-    FormActionEventPlugin.extractEvents(
-      dispatchQueue,
-      domEventName,
-      targetInst,
-      nativeEvent,
-      nativeEventTarget,
-      eventSystemFlags,
-      targetContainer,
-    );
   }
+  // This one also has to know what was prevented in the capture phase.
+  FormActionEventPlugin.extractEvents(
+    dispatchQueue,
+    domEventName,
+    targetInst,
+    nativeEvent,
+    nativeEventTarget,
+    eventSystemFlags,
+    targetContainer,
+  );
   if (enableScrollEndPolyfill) {
     ScrollEndEventPlugin.extractEvents(
       dispatchQueue,
@@ -524,7 +525,6 @@ function getInstanceInShadowRoot(
   target: any,
 ): null | Fiber {
   if (
-    !target.shadowRoot ||
     // EnterLeaveEventPlugin compares these with their relatedTarget, which is also an
     // element outside of the shadow root.
     domEventName === 'mouseout' ||
@@ -570,7 +570,12 @@ export function dispatchEventForPluginEventSystem(
       // If we find that "rootContainer", we find the parent fiber
       // sub-tree for that root and make that our ancestor instance.
       let node: null | Fiber =
-        getInstanceInShadowRoot(domEventName, nativeEvent, nativeEventTarget) ||
+        ((nativeEventTarget as any).shadowRoot &&
+          getInstanceInShadowRoot(
+            domEventName,
+            nativeEvent,
+            nativeEventTarget,
+          )) ||
         targetInst;
 
       mainLoop: while (true) {

@@ -72,15 +72,17 @@ function extractEvents(
     inCapturePhase ? null : reactName,
     accumulateTargetOnly,
   );
-  queueEvent(
-    dispatchQueue,
-    listeners,
-    EventCtor,
-    reactName,
-    type,
-    nativeEvent,
-    nativeEventTarget,
-  );
+  if (listeners.length > 0) {
+    queueEvent(
+      dispatchQueue,
+      listeners,
+      EventCtor,
+      reactName,
+      type,
+      nativeEvent,
+      nativeEventTarget,
+    );
+  }
 }
 
 export {registerSimpleEvents as registerEvents, extractEvents};

@@ -20,6 +20,7 @@
     "lists": "node lists.js",
     "list-operations": "node list-operations.js",
     "size": "node size.js",
+    "start-functions": "node start-functions.js",
     "memory": "node memory.js",
     "interruptions": "node interruptions.js",
     "hydration": "node hydration.js",

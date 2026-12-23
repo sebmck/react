@@ -35,7 +35,7 @@ import {getParentHydrationBoundary} from './ReactFiberConfigDOM';
 
 const randomKey = Math.random().toString(36).slice(2);
 const internalInstanceKey = '__reactFiber$' + randomKey;
-const internalPropsKey = '__reactProps$' + randomKey;
+export const internalPropsKey: string = '__reactProps$' + randomKey;
 const internalContainerInstanceKey = '__reactContainer$' + randomKey;
 const internalRootNodeResourcesKey = '__reactResources$' + randomKey;
 const internalHoistableMarker = '__reactMarker$' + randomKey;

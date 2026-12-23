@@ -3615,4 +3615,58 @@ describe('ReactDOMDirectUpdates', () => {
       });
     });
   });
+
+  // A transition removed it and paused. What it had to clean up was decided then.
+  it('cleans up an effect that mounts in something while its removal is paused', async () => {
+    const log = [];
+    let setIsShown;
+    let addRow;
+    const Row = () => {
+      React.useEffect(() => {
+        log.push('mount');
+        return () => log.push('cleanup');
+      }, []);
+      return <li />;
+    };
+    const List = () => {
+      const [hasRow, setHasRow] = React.useState(false);
+      addRow = () => setHasRow(true);
+      return <ul>{hasRow ? <Row /> : null}</ul>;
+    };
+    const Slow = ({value}) => {
+      Scheduler.log('slow');
+      return value;
+    };
+    const Page = ({isShown}) => (
+      <main>
+        <div>
+          {isShown ? (
+            <section>
+              <List />
+            </section>
+          ) : null}
+        </div>
+      </main>
+    );
+    const App = () => {
+      const [isShown, _setIsShown] = React.useState(true);
+      setIsShown = _setIsShown;
+      return (
+        <>
+          <Page isShown={isShown} />
+          <Slow value={String(isShown)} />
+          <Slow value={String(isShown)} />
+        </>
+      );
+    };
+    await render(<App />);
+    Scheduler.unstable_clearLog();
+    React.startTransition(() => setIsShown(false));
+    await waitFor(['slow']);
+    ReactDOM.flushSync(addRow);
+    expect(container.querySelector('li')).not.toBe(null);
+    await waitForAll(['slow']);
+    expect(container.innerHTML).toBe('<main><div></div></main>falsefalse');
+    expect(log).toEqual(['mount', 'cleanup']);
+  });
 });
