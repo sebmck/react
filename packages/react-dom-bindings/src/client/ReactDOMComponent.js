@@ -563,7 +563,7 @@ function setProp(
               // It listens already if there was a handler before. Most handlers are new
               // in every render.
               if (prevValue == null) {
-                listenForEventProp(domElement, key);
+                listenForEventProp(domElement, tag, key);
               }
             }
             return;
@@ -932,11 +932,20 @@ function setURLAttribute(domElement: Element, key: string, value: mixed): void {
   trackHostMutation();
 }
 
-function listenForEventProp(domElement: Element, key: string): void {
+function listenForEventProp(
+  domElement: Element,
+  tag: string,
+  key: string,
+): void {
   switch (key) {
     case 'onClick':
-      // TODO: This cast may not be sound for SVG, MathML or custom elements.
-      trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
+      // Safari on iOS always sends the clicks of a button, and never those of a disabled one,
+      // whether it has a listener or not. Setting this takes longer than the rest of what
+      // hydrating a button does. Something else with role="button" still needs it.
+      if (tag !== 'button') {
+        // TODO: This cast may not be sound for SVG, MathML or custom elements.
+        trapClickOnNonInteractiveElement(domElement as any as HTMLElement);
+      }
       return;
     case 'onScrollEnd':
       listenToNonDelegatedEvent('scrollend', domElement);
@@ -2425,7 +2434,7 @@ export function hydrateProperties(
   for (const propKey in props) {
     // Only events have a name here. Looking at the letters of each prop takes longer.
     if (registrationNames[propKey] !== undefined && props[propKey] != null) {
-      listenForEventProp(domElement, propKey);
+      listenForEventProp(domElement, tag, propKey);
     }
   }
 

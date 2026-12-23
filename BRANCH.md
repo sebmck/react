@@ -417,6 +417,7 @@ Everything that an app could notice when it changes from React today to this bra
 | If an update fails halfway, for example because `focus()` of a custom element throws while React puts the focus back, the page still reacts to events, and other updates still work. The error is thrown like before | React ignores all events after that, in every root on the page. After an urgent update, it doesn't render anything anymore either | Nothing |
 | A field with `autoFocus` in a `<dialog>` or popover, or a dialog that has it itself, gets the `autofocus` attribute. So it's focused each time the dialog opens | React focuses it once, when it mounts. If the dialog is closed then, nothing happens | Nothing. If a field shouldn't be focused each time, leave out `autoFocus` and call `focus()` yourself |
 | If the element under the mouse is removed, `onMouseLeave` still runs | It doesn't in Safari | Nothing |
+| A `<button>` with `onClick` has no `onclick` of its own in the DOM | It has an empty function there, for a bug of Safari on iOS that buttons don't have. That also replaces an `onclick` that a script or the server's HTML gave the button before the page hydrated | If a script in the HTML sets `onclick` to catch early clicks, take it away once the page has started. It runs next to `onClick` now |
 | `onLoad` of an empty `<iframe>` runs, right after the commit | It's missed | Nothing |
 
 **Rendering**

@@ -1867,4 +1867,56 @@ describe('ReactDOMEventListener', () => {
       document.body.removeChild(container);
     }
   });
+
+  ['client', 'server'].forEach(from => {
+    it(`only sets onclick where Safari needs it, for elements from the ${from}`, async () => {
+      const log = [];
+      const createElement = isDisabled => (
+        <main>
+          <button id="button" onClick={() => log.push('button')}>
+            <b id="inside">text</b>
+          </button>
+          <button
+            id="disabled"
+            disabled={isDisabled}
+            onClick={() => log.push('disabled')}
+          />
+          <div id="role" role="button" onClick={() => log.push('role')} />
+          <a id="link" onClick={() => log.push('link')} />
+        </main>
+      );
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      try {
+        let root;
+        if (from === 'server') {
+          container.innerHTML = ReactDOMServer.renderToString(
+            createElement(true),
+          );
+          await act(() => {
+            root = ReactDOMClient.hydrateRoot(container, createElement(true));
+          });
+        } else {
+          root = ReactDOMClient.createRoot(container);
+          await act(() => root.render(createElement(true)));
+        }
+        const get = id => container.querySelector('#' + id);
+        expect(
+          ['button', 'disabled', 'role', 'link'].filter(id => get(id).onclick),
+        ).toEqual(['role', 'link']);
+        const clickAll = () =>
+          ['button', 'inside', 'disabled', 'role', 'link'].forEach(id =>
+            get(id).click(),
+          );
+        await act(clickAll);
+        expect(log).toEqual(['button', 'button', 'role', 'link']);
+        log.length = 0;
+        await act(() => root.render(createElement(false)));
+        await act(clickAll);
+        expect(log).toEqual(['button', 'button', 'disabled', 'role', 'link']);
+      } finally {
+        document.body.removeChild(container);
+      }
+    });
+  });
 });
