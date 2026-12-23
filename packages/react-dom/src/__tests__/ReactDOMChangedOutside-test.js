@@ -285,6 +285,31 @@ describe('ReactDOMChangedOutside', () => {
     expect(errors).toEqual([]);
   });
 
+  // Safari puts a text of its own into the container, which we can't tell from one of the app.
+  ['Chrome', 'Edge', 'Firefox'].forEach(name => {
+    it(`removes a portal that ${name} translated along with its component`, async () => {
+      const target = document.createElement('div');
+      function Tooltip() {
+        return ReactDOM.createPortal(
+          <>
+            hello <b>world</b>
+          </>,
+          target,
+        );
+      }
+      await render(
+        <main>
+          <Tooltip />
+        </main>,
+      );
+      translators[name](target);
+      await render(<main />);
+      expect(target.innerHTML).toBe('');
+      await act(() => root.unmount());
+      expect(target.innerHTML).toBe('');
+    });
+  });
+
   it('does not move the nodes of another portal into the same container', async () => {
     const target = document.createElement('div');
     const App = ({shown}) => (
@@ -333,6 +358,28 @@ describe('ReactDOMChangedOutside', () => {
     container.firstChild.firstChild.remove();
     await render(<App text="two" />);
     expect(container.innerHTML).toBe(html.replace('one', 'two'));
+  });
+
+  it('repairs a translated text before layout effects read it', async () => {
+    let setCount;
+    const texts = [];
+    function Counter() {
+      const [count, set] = React.useState(0);
+      setCount = set;
+      React.useLayoutEffect(() => {
+        texts.push(getText());
+      }, [count]);
+      return (
+        <p>
+          one{count}X{count}
+        </p>
+      );
+    }
+    await render(<Counter />);
+    translators.Chrome(container);
+    ReactDOM.flushSync(() => setCount(50));
+    expect(getText()).toBe('one50X50');
+    expect(texts).toEqual(['one0X0', 'one50X50']);
   });
 
   it('leaves an element alone whose content something else replaced', async () => {

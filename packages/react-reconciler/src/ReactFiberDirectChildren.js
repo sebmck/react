@@ -12,6 +12,7 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Container, HostContext} from './ReactFiberConfig';
 import type {Lanes} from './ReactFiberLane';
 import type {Flags} from './ReactFiberFlags';
+import type {ListedUpdate} from './ReactFiberDirectUpdates';
 
 import {enableProfilerTimer} from 'shared/ReactFeatureFlags';
 import {REACT_ELEMENT_TYPE} from 'shared/ReactSymbols';
@@ -26,7 +27,6 @@ import {
   Added,
   canAddElement,
   needsFiberToAdd,
-  forEachDirectUpdate,
   isText,
 } from './ReactFiberDirectUpdates';
 import {createFiberFromElement, createFiberFromText} from './ReactFiber';
@@ -45,16 +45,7 @@ import {
   shouldSetTextContent,
   supportsResources,
 } from './ReactFiberConfig';
-import {
-  Callback,
-  NoFlags,
-  Passive,
-  Ref,
-  RefStatic,
-  StaticMask,
-  StoreConsistency,
-  Update,
-} from './ReactFiberFlags';
+import {NoFlags, Ref, RefStatic, StaticMask, Update} from './ReactFiberFlags';
 import {appendAllChildren} from './ReactFiberCompleteWork';
 import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
 import {
@@ -290,7 +281,7 @@ function mountNode(
 // Everything in it is created at once, so that has to fit in what this render can add.
 function mountPlain(fiber: Fiber): boolean {
   if (
-    hasPlainChildren(fiber.type, fiber.pendingProps) &&
+    hasPlainChildren(fiber.type, fiber.pendingProps.children) &&
     canAddElement(plainNodeCount)
   ) {
     fiber.updateQueue = NoPlainNodes;
@@ -359,16 +350,22 @@ function createInstances(
 
 // Called when everything in a list is known. Returns false if some of it couldn't be
 // created. The parents of that need a fiber then, see needsFiberToAdd.
-export function createAddedInstances(workInProgress: Fiber): boolean {
-  const parentWithFiber: Fiber = workInProgress.alternate as any;
+// Returns the flags of what was added, or null if something threw.
+export function createAddedInstances(
+  first: ListedUpdate | null,
+  parentWithFiber: Fiber,
+): Flags | null {
   const container = getRootHostContainer();
   let previousParent: Fiber | null = null;
   let hostContext: HostContext = null as any;
   let didCreateAll = true;
-  forEachDirectUpdate(workInProgress, (added, parent, work, change) => {
-    if (change !== Added) {
-      return;
+  let flags = NoFlags;
+  for (let update = first; update !== null; update = update.next) {
+    if (update.change !== Added) {
+      continue;
     }
+    const added = update.fiber;
+    const parent: Fiber = update.props;
     if (parent !== previousParent) {
       previousParent = parent;
       hostContext = getHostContextInside(parent, parentWithFiber);
@@ -390,15 +387,9 @@ export function createAddedInstances(workInProgress: Fiber): boolean {
       needsFiberToAdd.add(parent);
       didCreateAll = false;
     }
-    // It runs its effects between those of its siblings.
-    const flags = getFlagsOfTree(added);
-    if ((flags & (Update | Ref)) !== NoFlags) {
-      workInProgress.flags |= Callback;
-    }
-    workInProgress.flags |= flags & (Passive | StoreConsistency);
-    workInProgress.subtreeFlags |= flags & StaticMask;
-  });
-  return didCreateAll;
+    flags |= getFlagsOfTree(added);
+  }
+  return didCreateAll ? flags : null;
 }
 
 function mountChildren(
@@ -511,9 +502,7 @@ const removedTrees: Array<Fiber> = [];
 
 // Called after everything has seen the commit.
 export function detachRemovedTrees(): void {
-  if (previousSiblings.size !== 0) {
-    previousSiblings.clear();
-  }
+  forgetPreviousSiblings();
   while (removedTrees.length > 0) {
     detachTree(removedTrees.pop() as any);
   }
@@ -536,6 +525,13 @@ function addToTreeDuration(
 // children is added and removed in between. In a short list, searching is faster.
 const previousSiblings: Map<Fiber, Fiber> = new Map();
 const LONG_LIST = 32;
+
+// They're only right during one commit.
+export function forgetPreviousSiblings(): void {
+  if (previousSiblings.size !== 0) {
+    previousSiblings.clear();
+  }
+}
 
 function setPreviousSibling(parent: Fiber, child: Fiber | null): void {
   if (child !== null && child.index >= LONG_LIST) {

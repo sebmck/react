@@ -82,6 +82,14 @@ function pushHostContainer(fiber: Fiber, nextRootInstance: Container): void {
   push(contextStackCursor, nextRootContext, fiber);
 }
 
+// For a render that starts below the root. What's inside of the root can be on the stack
+// already, so this doesn't use the stack.
+function setRootHostContainer(container: Container | null): void {
+  rootInstanceStackCursor.current = container;
+  contextStackCursor.current =
+    container !== null ? getRootHostContext(container) : null;
+}
+
 function popHostContainer(fiber: Fiber) {
   pop(contextStackCursor, fiber);
   pop(contextFiberStackCursor, fiber);
@@ -160,6 +168,7 @@ function popHostContext(fiber: Fiber): void {
 }
 
 export {
+  setRootHostContainer,
   getHostContext,
   getCurrentRootHostContainer,
   getRootHostContainer,

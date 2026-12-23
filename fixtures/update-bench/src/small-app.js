@@ -8,6 +8,7 @@ import {
   Suspense,
   use,
   useActionState,
+  useEffect,
   useLayoutEffect,
   useState,
   useTransition,
@@ -56,6 +57,25 @@ function OneElementWithEffect() {
   });
   return <p title={value} />;
 }
+
+// Like a component that copies a prop into its state, or that measures or loads something.
+function EffectThatSetsState({value}) {
+  const [copy, setCopy] = useState(0);
+  useEffect(() => {
+    setCopy(value);
+  }, [value]);
+  useLayoutEffect(() => {
+    if (copy === value) {
+      onCommit?.();
+    }
+  }, [copy, value]);
+  return <p title={value}>{copy}</p>;
+}
+
+const updateUntilEffectSetState = {
+  update: value => waitForCommit(() => flushSync(() => setValue(value))),
+  isAsync: true,
+};
 
 function OneText() {
   return <p>{useValue()} times</p>;
@@ -431,6 +451,18 @@ const CASES = {
       waitForCommit(() => startTransition(() => setValue(value))),
     isAsync: true,
   },
+  'an effect sets state': {
+    App: () => EffectThatSetsState({value: useValue()}),
+    ...updateUntilEffectSetState,
+  },
+  'an effect of a child sets state': {
+    App: forValue(value => (
+      <div title={value}>
+        <EffectThatSetsState value={value} />
+      </div>
+    )),
+    ...updateUntilEffectSetState,
+  },
   'show other elements': {
     App: forValue(value =>
       value % 2 === 0 ? (
@@ -661,6 +693,8 @@ for (const name of [
   'one element in a parent that renders again, flushSync',
   'one element, setState',
   'one element, startTransition',
+  'an effect sets state',
+  'an effect of a child sets state',
   'show other elements',
   'swap two of 3 rows',
   'move the last of 3 memo rows',

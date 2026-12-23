@@ -14,6 +14,7 @@ let ReactDOM;
 let ReactDOMClient;
 let act;
 let container;
+let getFieldName;
 
 // Elements in an element get no fibers until something needs them. These check
 // that nobody can tell.
@@ -23,7 +24,7 @@ describe('ReactDOMPlainElements', () => {
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
-    ({act} = require('internal-test-utils'));
+    ({act, getFieldName} = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
   });
@@ -70,6 +71,30 @@ describe('ReactDOMPlainElements', () => {
     );
     // The root, the component and the li.
     expect(countFibers(container)).toBe(3);
+  });
+
+  it('does not create fibers for elements in what is added later', async () => {
+    const Row = ({name}) => (
+      <li>
+        <b>{name}</b>
+        <i>
+          <u>deep</u> text
+        </i>
+      </li>
+    );
+    const List = ({names}) => (
+      <ul>
+        {names.map(name => (
+          <Row key={name} name={name} />
+        ))}
+      </ul>
+    );
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<List names={['a']} />));
+    await act(() => root.render(<List names={['a', 'b', 'c']} />));
+    expect(container.textContent).toBe('adeep textbdeep textcdeep text');
+    // The root, the list, the ul, and the component and the li of each row.
+    expect(countFibers(container)).toBe(9);
   });
 
   it('updates attributes and text of the same nodes', async () => {
@@ -322,7 +347,7 @@ describe('ReactDOMPlainElements', () => {
     const NativeWeakMap = global.WeakMap;
     global.WeakMap = class extends NativeWeakMap {
       set(nodes, list) {
-        if (Array.isArray(nodes) && list.fibers) {
+        if (Array.isArray(nodes) && list[getFieldName(list, 'fibers')]) {
           if (!this.parents) {
             this.parents = new Set();
             maps.push(this);

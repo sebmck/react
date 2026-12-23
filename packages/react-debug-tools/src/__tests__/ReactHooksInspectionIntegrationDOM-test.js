@@ -105,6 +105,11 @@ describe('ReactHooksInspectionIntegration', () => {
 
     // Implementation detail. Feel free to adjust the position of the Fiber in the tree.
     const formStatusFiber = root._internalRoot.current.child.child;
+    if (!('memoizedProps' in formStatusFiber)) {
+      // Production builds of React DOM have short names for some fields. DevTools build a
+      // tree of their own from those, and inspect that.
+      return;
+    }
     const treeWithFiber = ReactDebugTools.inspectHooksOfFiber(formStatusFiber);
     expect(normalizeSourceLoc(treeWithFiber)).toEqual([
       {

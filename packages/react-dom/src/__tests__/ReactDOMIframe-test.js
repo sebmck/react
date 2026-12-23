@@ -77,4 +77,35 @@ describe('ReactDOMIframe', () => {
     expect(log).toEqual(['layout effect', 'capture', 'load']);
     expect(container.firstChild.title).toBe('loaded');
   });
+
+  it('updates and unmounts a root in an iframe that was removed', async () => {
+    const iframe = document.createElement('iframe');
+    document.body.appendChild(iframe);
+    const page = iframe.contentDocument;
+    const container = page.body.appendChild(page.createElement('div'));
+    const log = [];
+    function App({value}) {
+      React.useEffect(() => {
+        log.push('update ' + value);
+      }, [value]);
+      React.useEffect(() => () => log.push('cleanup'), []);
+      return (
+        <p>
+          <input defaultValue="text" />
+          {value}
+          <select value={value} onChange={() => {}}>
+            <option>{value}</option>
+          </select>
+        </p>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App value="a" />));
+    container.querySelector('input').focus();
+    iframe.remove();
+    await act(() => root.render(<App value="b" />));
+    expect(log).toEqual(['update a', 'update b']);
+    await act(() => root.unmount());
+    expect(log).toEqual(['update a', 'update b', 'cleanup']);
+  });
 });

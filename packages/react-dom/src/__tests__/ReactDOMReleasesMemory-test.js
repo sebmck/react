@@ -15,6 +15,7 @@ let ReactDOMClient;
 let Scheduler;
 let act;
 let assertLog;
+let getFieldName;
 let container;
 let portal;
 let Context;
@@ -28,7 +29,7 @@ describe('ReactDOMReleasesMemory', () => {
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     Scheduler = require('scheduler');
-    ({act, assertLog} = require('internal-test-utils'));
+    ({act, assertLog, getFieldName} = require('internal-test-utils'));
     container = document.createElement('div');
     portal = document.createElement('div');
     Context = React.createContext(0);
@@ -53,7 +54,7 @@ describe('ReactDOMReleasesMemory', () => {
         if (
           !name.startsWith('_debug') &&
           name !== 'ownerDocument' &&
-          !ignored.includes(name)
+          !ignored.some(it => getFieldName(object, it) === name)
         ) {
           values.push(properties[name].value);
         }
@@ -149,6 +150,53 @@ describe('ReactDOMReleasesMemory', () => {
     await act(() => setRows([rows[0]]));
     expect(container.textContent).toBe('1');
     expect(rows.map(value => isReachable(value))).toEqual([true, false, false]);
+  });
+
+  [false, true].forEach(hasEffect => {
+    const name = hasEffect ? 'something with an effect' : 'an element';
+    it(`releases ${name} each time a component hides it`, async () => {
+      let show;
+      const log = [];
+      const Content = ({value}) => {
+        React.useEffect(() => {
+          log.push('effect ' + value);
+          return () => log.push('cleanup ' + value);
+        }, [value]);
+        return <b>{value}</b>;
+      };
+      const App = () => {
+        const [shown, setShown] = React.useState(0);
+        show = setShown;
+        return (
+          <div>
+            {shown > 0 && (
+              <section title={shown}>
+                {hasEffect ? <Content value={shown} /> : <b>{shown}</b>}
+              </section>
+            )}
+          </div>
+        );
+      };
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(<App />));
+      for (let i = 1; i < 4; i++) {
+        await act(() => show(i));
+        const section = container.querySelector('section');
+        const fiber =
+          section[
+            Object.keys(section).find(key => key.startsWith('__reactFiber'))
+          ];
+        const props = getFieldName(fiber, 'memoizedProps');
+        expect(fiber[props].title).toBe(i);
+        log.length = 0;
+        await act(() => show(0));
+        expect(container.innerHTML).toBe('<div></div>');
+        expect(log).toEqual(hasEffect ? ['cleanup ' + i] : []);
+        // React lets go of it, also if the root has nothing to commit after that.
+        expect(fiber.child).toBe(null);
+        expect(fiber[props]).toBe(null);
+      }
+    });
   });
 
   it('releases what an unmounted component had created (#30727)', async () => {
@@ -595,6 +643,38 @@ describe('ReactDOMReleasesMemory', () => {
     expect(getProps(container.querySelector('s'))).toBe(sameProps);
   });
 
+  // In development, something still has the first two.
+  // @gate !__DEV__
+  it('releases the previous state right after only one component updated', async () => {
+    require('v8').setFlagsFromString('--expose_gc');
+    const collectGarbage = require('vm').runInNewContext('gc');
+    const {setImmediate} = require('timers');
+    let setState;
+    const App = () => {
+      const [state, _setState] = React.useState(null);
+      setState = _setState;
+      return <b>{state && state.text}</b>;
+    };
+    const root = ReactDOMClient.createRoot(container);
+    ReactDOM.flushSync(() => root.render(<App />));
+    const states = [];
+    for (let i = 0; i < 3; i++) {
+      const state = {text: 'text ' + i};
+      states.push(new WeakRef(state));
+      ReactDOM.flushSync(() => setState(state));
+      expect(container.textContent).toBe('text ' + i);
+    }
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+      collectGarbage();
+    }
+    expect(states.map(ref => ref.deref() !== undefined)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+
   it('releases what mounted next to something that suspended once the boundary is gone', async () => {
     require('v8').setFlagsFromString('--expose_gc');
     const collectGarbage = require('vm').runInNewContext('gc');
@@ -800,5 +880,210 @@ describe('ReactDOMReleasesMemory', () => {
     expect(created.length).toBe(3);
     const kept = created.map(ref => ref.deref()).filter(Boolean);
     expect(kept.map(node => node.outerHTML)).toEqual([]);
+  });
+
+  // Each way that something can be removed. Nothing renders after the last time, because that
+  // could release what a commit forgot.
+  describe('releases each element that was removed', () => {
+    const TIMES = 100;
+    // Something can stay until the next update. That isn't a leak, because it's never more.
+    const MAX_KEPT = 3;
+
+    function RowWithEffects() {
+      const ref = React.useRef(null);
+      const [state] = React.useState(() => ({}));
+      React.useLayoutEffect(() => () => {}, [state]);
+      React.useEffect(() => () => {}, [state]);
+      return (
+        <section ref={ref}>
+          <p ref={() => () => {}}>row</p>
+        </section>
+      );
+    }
+
+    const CONTENTS = {
+      elements: () => (
+        <section key="content">
+          <p>row</p>
+        </section>
+      ),
+      'a row with effects and refs': () => <RowWithEffects key="content" />,
+    };
+
+    const Slow = () => {
+      Scheduler.log('Slow');
+      return null;
+    };
+    const Throws = () => {
+      throw new Error('expected');
+    };
+
+    // Shows what `render` returns for its only state.
+    let setters;
+    function Part({index, render}) {
+      const [value, setValue] = React.useState('nothing');
+      setters[index] = setValue;
+      return <div>{render(value)}</div>;
+    }
+    const setAll = value => setters.forEach(set => set(value));
+
+    const flushSync = callback => ReactDOM.flushSync(callback);
+    const updateInAct = callback => act(callback);
+    const startTransition = callback =>
+      act(() => React.startTransition(callback));
+    const startAndInterrupt = callback =>
+      act(async () => {
+        const {waitFor} = require('internal-test-utils');
+        React.startTransition(callback);
+        await waitFor(['Slow']);
+        // It continues after this.
+        ReactDOM.flushSync(() => setters[1](value => value + '.'));
+        Scheduler.unstable_clearLog();
+      });
+
+    // `render` says what's on the page for each state. `remove` has the states that remove the
+    // content, one after the other.
+    const showContent = (value, content) =>
+      value === 'content' ? content() : null;
+    const WAYS = {
+      'flushSync in one component': {update: flushSync},
+      'setState in one component': {update: updateInAct},
+      'a transition in one component': {update: startTransition},
+      'an update of two components': {update: flushSync, parts: 2},
+      'an update of the root': {update: flushSync, isRoot: true},
+      'a transition that was interrupted': {
+        update: startAndInterrupt,
+        render: (value, content) => [
+          showContent(value, content),
+          <Slow key="1" value={value} />,
+          <Slow key="2" value={value} />,
+        ],
+        others: <Part index={1} render={value => value} />,
+      },
+      'a long list': {
+        update: flushSync,
+        render: (value, content) =>
+          Array.from({length: 40}, (_, i) =>
+            i === 35 ? showContent(value, content) : <i key={i}>{i}</i>,
+          ),
+      },
+      'an error': {
+        update: flushSync,
+        render: (value, content) =>
+          value === 'nothing' ? null : (
+            <Boundary>
+              {content()}
+              {value === 'error' ? <Throws /> : null}
+            </Boundary>
+          ),
+        remove: ['error'],
+      },
+      'a Suspense boundary that hid it': {
+        update: updateInAct,
+        render: (value, content) =>
+          value === 'nothing' ? null : (
+            <React.Suspense fallback="loading">
+              {content()}
+              {value === 'waiting' ? <Waits /> : null}
+            </React.Suspense>
+          ),
+        remove: ['waiting', 'nothing'],
+      },
+      'an Activity that hid it': {
+        update: updateInAct,
+        render: (value, content) =>
+          value === 'nothing' ? null : (
+            <React.Activity mode={value === 'hidden' ? 'hidden' : 'visible'}>
+              {content()}
+            </React.Activity>
+          ),
+        remove: ['hidden', 'nothing'],
+      },
+    };
+
+    const promise = new Promise(() => {});
+    const Waits = () => React.use(promise);
+    let Boundary;
+
+    beforeEach(() => {
+      setters = [];
+      Boundary = class extends React.Component {
+        state = {hasError: false};
+        static getDerivedStateFromError() {
+          return {hasError: true};
+        }
+        render() {
+          return this.state.hasError ? 'caught' : this.props.children;
+        }
+      };
+    });
+
+    Object.keys(WAYS).forEach(way => {
+      Object.keys(CONTENTS).forEach(name => {
+        it(`with ${way}: ${name}`, async () => {
+          const {
+            update,
+            render = showContent,
+            remove = ['nothing'],
+            parts = 1,
+            isRoot = false,
+            others = null,
+          } = WAYS[way];
+          const renderPart = value => render(value, CONTENTS[name]);
+          const root = ReactDOMClient.createRoot(container, {
+            onCaughtError() {},
+          });
+          const getApp = value => (
+            <main>
+              {isRoot
+                ? renderPart(value)
+                : Array.from({length: parts}, (_, i) => (
+                    <Part key={i} index={i} render={renderPart} />
+                  ))}
+              {others}
+            </main>
+          );
+          await act(() => root.render(getApp('nothing')));
+          Scheduler.unstable_clearLog();
+          const show = async value => {
+            await update(() =>
+              isRoot
+                ? root.render(getApp(value))
+                : others !== null
+                  ? setters[0](value)
+                  : setAll(value),
+            );
+            Scheduler.unstable_clearLog();
+          };
+
+          const refs = [];
+          for (let i = 0; i < TIMES; i++) {
+            await show('content');
+            const shown = container.querySelectorAll('section');
+            expect(shown.length).toBe(parts);
+            shown.forEach(node => refs.push(new WeakRef(node)));
+            for (let j = 0; j < remove.length; j++) {
+              await show(remove[j]);
+            }
+            expect(container.querySelector('section')).toBe(null);
+            if (way === 'an error' && i < TIMES - 1) {
+              // The boundary only shows it again if it's a new one.
+              await show('nothing');
+            }
+          }
+
+          require('v8').setFlagsFromString('--expose_gc');
+          const collectGarbage = require('vm').runInNewContext('gc');
+          const {setImmediate} = require('timers');
+          // Weak references are kept until the current task is done.
+          for (let i = 0; i < 5; i++) {
+            await new Promise(resolve => setImmediate(resolve));
+            collectGarbage();
+          }
+          const kept = refs.filter(ref => ref.deref() !== undefined);
+          expect(kept.length).toBeLessThanOrEqual(MAX_KEPT * parts);
+        });
+      });
+    });
   });
 });

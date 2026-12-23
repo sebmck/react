@@ -122,14 +122,13 @@ function areAllPlain(children: any): boolean {
 }
 
 // Whether the children of a new element don't need fibers.
-export function hasPlainChildren(type: any, props: any): boolean {
+export function hasPlainChildren(type: any, children: any): boolean {
   plainNodeCount = 0;
   return (
     supportsElementsWithoutFibers &&
     // A form uses its updateQueue for something else once it has an action.
     canSkipUpdate(type) &&
-    !shouldSetTextContent(type, props) &&
-    areAllPlain(props.children) &&
+    areAllPlain(children) &&
     plainNodeCount > 0
   );
 }

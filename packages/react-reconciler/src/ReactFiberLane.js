@@ -624,9 +624,6 @@ export function includesOnlyNonUrgentLanes(lanes: Lanes): boolean {
     SyncLane | InputContinuousLane | DefaultLane | GestureLane;
   return (lanes & UrgentLanes) === NoLanes;
 }
-export function getTransitionLanes(lanes: Lanes): Lanes {
-  return lanes & TransitionLanes;
-}
 export function includesOnlyTransitions(lanes: Lanes): boolean {
   return (lanes & TransitionLanes) === lanes;
 }
@@ -1361,6 +1358,42 @@ export function markRootGestureFinished(root: FiberRoot) {
     root.pendingLanes &= ~GestureLane;
     releaseLane(pickArbitraryLaneIndex(GestureLane));
   }
+}
+
+// If the next updates can't pause, this returns their lanes. They all render together.
+// Others can wait, like a transition.
+export function getOnlyBlockingLanes(root: FiberRoot): Lanes {
+  const {pendingLanes} = root;
+  const lanes = pendingLanes & SyncUpdateLanes;
+  return (getHighestPriorityLane(pendingLanes) & lanes) !== NoLanes &&
+    ((root.suspendedLanes | root.expiredLanes | root.entangledLanes) &
+      lanes) ===
+      NoLanes
+    ? lanes
+    : NoLanes;
+}
+
+export function markOnlyLanesFinished(
+  root: FiberRoot,
+  lanes: Lanes,
+  remainingLanes: Lanes,
+): void {
+  if (remainingLanes !== NoLanes || getHighestPriorityLane(lanes) !== lanes) {
+    markRootFinished(
+      root,
+      lanes,
+      lanes,
+      remainingLanes,
+      NoLane,
+      NoLanes,
+      NoLanes,
+    );
+    return;
+  }
+  const index = pickArbitraryLaneIndex(lanes);
+  releaseLane(index);
+  root.pendingLanes = NoLanes;
+  root.expirationTimes[index] = NoTimestamp;
 }
 
 export function markRootFinished(

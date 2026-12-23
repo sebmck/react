@@ -579,6 +579,8 @@ function createReactNoop(
       return null;
     },
 
+    prepareForCallback: null,
+
     resetAfterCommit(): void {},
 
     setCurrentUpdatePriority,

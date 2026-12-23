@@ -148,7 +148,12 @@ import {
   getLaneInstancesOfRunningActions,
   isGestureRender,
 } from './ReactFiberLane';
-import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
+import {
+  NoMode,
+  PartialChildrenMode,
+  ProfileMode,
+  StrictLegacyMode,
+} from './ReactTypeOfMode';
 import {
   NoPlainNodes,
   PlainNeedsFibers,
@@ -161,6 +166,7 @@ import {
 import {
   discardDirectUpdates,
   markStructureChanged,
+  giveOnlyUpdates,
 } from './ReactFiberDirectUpdates';
 import {needsFiberForEffects, takeEarlyRender} from './ReactFiberEarlyRender';
 import type {EarlyRender} from './ReactFiberEarlyRender';
@@ -187,6 +193,7 @@ import {
   getHostContext,
   pushHostContext,
   pushHostContainer,
+  popHostContainer,
   getRootHostContainer,
 } from './ReactFiberHostContext';
 import {
@@ -1796,6 +1803,29 @@ function pushHostRootContext(workInProgress: Fiber) {
   pushHostContainer(workInProgress, root.containerInfo);
 }
 
+// Only one component below the root was updated, and it has rendered. See
+// compareOnlyComponent. Returns whether the root doesn't have to begin anymore.
+export function updateRootForOnlyComponent(
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+): boolean {
+  const current: Fiber = workInProgress.alternate as any;
+  pushHostRootContext(workInProgress);
+  const isDone = giveOnlyUpdates(workInProgress);
+  if (isDone) {
+    markSkippedUpdateLanes(workInProgress.lanes);
+    workInProgress.memoizedProps = workInProgress.pendingProps;
+    if (enableProfilerTimer && (current.mode & ProfileMode) !== NoMode) {
+      // It completes like others, to get its durations.
+      return true;
+    }
+    workInProgress.childLanes = removeLanes(current.childLanes, renderLanes);
+    workInProgress.subtreeFlags |= current.subtreeFlags & StaticMask;
+  }
+  popHostContainer(workInProgress);
+  return isDone;
+}
+
 function updateHostRoot(
   current: null | Fiber,
   workInProgress: Fiber,
@@ -1997,7 +2027,12 @@ function updateHostComponent(
 
   markRef(current, workInProgress);
   if (current === null) {
-    if (hasPlainChildren(type, nextProps)) {
+    if (nextChildren == null) {
+      // Most elements only have text, or nothing.
+      workInProgress.child = null;
+      return null;
+    }
+    if (hasPlainChildren(type, nextChildren)) {
       if (!getIsHydrating()) {
         // They're created when it completes.
         workInProgress.updateQueue = NoPlainNodes;

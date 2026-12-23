@@ -14,6 +14,7 @@ let ReactDOMClient;
 let ReactDOM;
 let Scheduler;
 let act;
+let getFieldName;
 let waitFor;
 let waitForAll;
 
@@ -31,7 +32,7 @@ describe('ReactDOMDirectUpdates', () => {
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     Scheduler = require('scheduler');
-    ({act, waitFor, waitForAll} = require('internal-test-utils'));
+    ({act, getFieldName, waitFor, waitForAll} = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
     root = ReactDOMClient.createRoot(container);
@@ -54,8 +55,9 @@ describe('ReactDOMDirectUpdates', () => {
         name.startsWith('__reactFiber'),
       );
       const fiber = node[key];
-      let index = fiber.index;
-      Object.defineProperty(fiber, 'index', {
+      const name = getFieldName(fiber, 'index');
+      let index = fiber[name];
+      Object.defineProperty(fiber, name, {
         get() {
           reads++;
           return index;
@@ -2437,10 +2439,11 @@ describe('ReactDOMDirectUpdates', () => {
         get: () => current,
         set(next) {
           if (next !== container[key]) {
+            const renderId = getFieldName(next, 'renderId');
             const visit = fiber => {
               count++;
               let child = fiber.child;
-              while (child !== null && child.renderId === next.renderId) {
+              while (child !== null && child[renderId] === next[renderId]) {
                 visit(child);
                 child = child.sibling;
               }
@@ -2858,7 +2861,9 @@ describe('ReactDOMDirectUpdates', () => {
         const [key] = Object.keys(node).filter(name =>
           name.startsWith('__reactFiber'),
         );
-        expect(node[key].lanes | node[key].childLanes).toBe(0);
+        const fiber = node[key];
+        expect(fiber[getFieldName(fiber, 'lanes')]).toBe(0);
+        expect(fiber[getFieldName(fiber, 'childLanes')]).toBe(0);
       });
     });
 
@@ -3573,6 +3578,276 @@ describe('ReactDOMDirectUpdates', () => {
     await checkElement({}, undefined);
   });
 
+  describe('if only one component has an update', () => {
+    let update;
+    let log;
+
+    beforeEach(() => {
+      log = [];
+    });
+
+    function Counter({children}) {
+      const [count, setCount] = React.useState(0);
+      update = setCount;
+      return children(count);
+    }
+
+    // @gate !__DEV__
+    it('creates no collections', async () => {
+      const created = [];
+      const originals = {};
+      ['Map', 'Set', 'WeakMap', 'WeakSet'].forEach(name => {
+        const Original = (originals[name] = global[name]);
+        global[name] = class extends Original {
+          constructor(...args) {
+            super(...args);
+            created.push(name);
+          }
+        };
+      });
+      try {
+        jest.resetModules();
+        React = require('react');
+        ReactDOM = require('react-dom');
+        ReactDOMClient = require('react-dom/client');
+        const testRoot = ReactDOMClient.createRoot(container);
+        ReactDOM.flushSync(() =>
+          testRoot.render(<Counter>{count => <b>{count}</b>}</Counter>),
+        );
+        ReactDOM.flushSync(() => update(1));
+        created.length = 0;
+        ReactDOM.flushSync(() => update(2));
+        ReactDOM.flushSync(() => update(3));
+        expect(container.innerHTML).toBe('<b>3</b>');
+        expect(created).toEqual([]);
+        ReactDOM.flushSync(() => testRoot.unmount());
+      } finally {
+        Object.assign(global, originals);
+      }
+    });
+
+    it('uses the object of the lane again', async () => {
+      const {Session} = require('inspector');
+      const session = new Session();
+      session.connect();
+      // How many bytes this created in the function that takes a lane.
+      const measure = callback => {
+        let bytes = 0;
+        session.post('HeapProfiler.startSampling', {
+          samplingInterval: 1,
+          includeObjectsCollectedByMinorGC: true,
+          includeObjectsCollectedByMajorGC: true,
+        });
+        callback();
+        session.post('HeapProfiler.stopSampling', (error, result) => {
+          const nodes = [result.profile.head];
+          while (nodes.length > 0) {
+            const node = nodes.pop();
+            if (node.callFrame.functionName === 'holdLane') {
+              bytes += node.selfSize;
+            }
+            nodes.push(...node.children);
+          }
+        });
+        return bytes;
+      };
+      try {
+        await render(<Counter>{count => <b>{count}</b>}</Counter>);
+        ReactDOM.flushSync(() => update(1));
+        const bytes = measure(() => {
+          ReactDOM.flushSync(() => update(2));
+          ReactDOM.flushSync(() => update(3));
+        });
+        expect(container.innerHTML).toBe('<b>3</b>');
+        expect(bytes).toBe(0);
+        // Several at the same time need their own.
+        await act(() => {
+          const bytesOfTransitions = measure(() => {
+            React.startTransition(() => update(4));
+            ReactDOM.flushSync(() => update(5));
+          });
+          expect(bytesOfTransitions).toBeGreaterThan(0);
+        });
+      } finally {
+        session.disconnect();
+      }
+    });
+
+    it('looks only once at what else is around it if a parent needs a fiber', async () => {
+      const Outer = React.createContext('outer');
+      const Inner = React.createContext('inner');
+      const promise = new Promise(() => {});
+      const Never = () => React.use(promise);
+      const Other = () => 'other';
+      const Fallback = () => (
+        <Counter>
+          {count => `${React.use(Outer)} ${React.use(Inner)} ${count}`}
+        </Counter>
+      );
+      // A boundary that shows its fallback needs a fiber.
+      await render(
+        <Outer value="far">
+          <main>
+            <Other />
+            <React.Suspense
+              fallback={
+                <Inner value="near">
+                  <Fallback />
+                </Inner>
+              }>
+              <Never />
+            </React.Suspense>
+          </main>
+        </Outer>,
+      );
+      const main = container.firstChild;
+      const fiber =
+        main[Object.keys(main).find(name => name.startsWith('__reactFiber'))];
+      const other = fiber.child;
+      let reads = 0;
+      const name = getFieldName(other, 'childLanes');
+      const childLanes = other[name];
+      Object.defineProperty(other, name, {
+        get() {
+          reads++;
+          return childLanes;
+        },
+      });
+      for (let i = 1; i < 3; i++) {
+        reads = 0;
+        ReactDOM.flushSync(() => update(i));
+        expect(container.innerHTML).toBe(`<main>otherfar near ${i}</main>`);
+        expect(reads).toBe(1);
+      }
+    });
+
+    it('reads the nearest of several values of a context', async () => {
+      const Outer = React.createContext('none');
+      const Inner = React.createContext('none');
+      const Reader = ({count}) =>
+        `${React.useContext(Outer)} ${React.useContext(Inner)} ${count}`;
+      await render(
+        <Outer value="a">
+          <Inner value="b">
+            <Outer value="c">
+              <main>
+                <Counter>
+                  {count => (count > 1 ? <Reader count={count} /> : count)}
+                </Counter>
+              </main>
+            </Outer>
+          </Inner>
+          <Reader count="last" />
+        </Outer>,
+      );
+      ReactDOM.flushSync(() => update(1));
+      expect(container.innerHTML).toBe('<main>1</main>a none last');
+      ReactDOM.flushSync(() => update(2));
+      expect(container.innerHTML).toBe('<main>c b 2</main>a none last');
+      ReactDOM.flushSync(() => update(3));
+      expect(container.innerHTML).toBe('<main>c b 3</main>a none last');
+    });
+
+    it('lets the nearest boundary handle an error', async () => {
+      class Boundary extends React.Component {
+        state = {error: null};
+        static getDerivedStateFromError(error) {
+          return {error};
+        }
+        render() {
+          return this.state.error !== null
+            ? this.state.error.message
+            : this.props.children;
+        }
+      }
+      await render(
+        <main>
+          <Boundary>
+            <Counter>
+              {count => {
+                if (count > 0) {
+                  throw new Error('thrown');
+                }
+                return <b>{count}</b>;
+              }}
+            </Counter>
+          </Boundary>
+          <i />
+        </main>,
+      );
+      await act(() => ReactDOM.flushSync(() => update(1)));
+      expect(container.innerHTML).toBe('<main>thrown<i></i></main>');
+    });
+
+    it('shows a fallback, and updates what is behind it', async () => {
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      await render(
+        <React.Suspense fallback="loading">
+          <Counter>
+            {count => <b>{count === 1 ? React.use(promise) : count}</b>}
+          </Counter>
+        </React.Suspense>,
+      );
+      await act(() => ReactDOM.flushSync(() => update(1)));
+      expect(container.textContent).toBe('0loading');
+      await act(() => resolve('loaded'));
+      expect(container.innerHTML).toBe('<b style="">loaded</b>');
+      ReactDOM.flushSync(() => update(2));
+      expect(container.textContent).toBe('2');
+    });
+
+    it('does not lose an update of a component around it', async () => {
+      let updateOuter;
+      const Outer = () => {
+        const [outer, setOuter] = React.useState(0);
+        updateOuter = setOuter;
+        return (
+          <main title={outer}>
+            <Counter>{count => <b>{`${outer} ${count}`}</b>}</Counter>
+          </main>
+        );
+      };
+      await render(<Outer />);
+      await act(() => {
+        React.startTransition(() => updateOuter(1));
+        ReactDOM.flushSync(() => update(1));
+        expect(container.innerHTML).toBe('<main title="0"><b>0 1</b></main>');
+      });
+      expect(container.innerHTML).toBe('<main title="1"><b>1 1</b></main>');
+      ReactDOM.flushSync(() => {
+        update(2);
+        updateOuter(2);
+      });
+      expect(container.innerHTML).toBe('<main title="2"><b>2 2</b></main>');
+    });
+
+    it('updates below an Activity once that is visible again', async () => {
+      const App = ({mode}) => (
+        <React.Activity mode={mode}>
+          <Counter>{count => <b>{count}</b>}</Counter>
+        </React.Activity>
+      );
+      await render(<App mode="visible" />);
+      await render(<App mode="hidden" />);
+      await act(() => ReactDOM.flushSync(() => update(1)));
+      expect(container.textContent).toBe('1');
+      await render(<App mode="visible" />);
+      ReactDOM.flushSync(() => update(2));
+      expect(container.innerHTML).toBe('<b style="">2</b>');
+    });
+
+    it('attaches refs of what the root renders again', async () => {
+      const App = ({value}) => (
+        <b ref={node => void (node && log.push('ref ' + value))}>{value}</b>
+      );
+      await render(<App value={0} />);
+      await render(<App value={1} />);
+      expect(log).toEqual(['ref 0', 'ref 1']);
+      expect(container.innerHTML).toBe('<b>1</b>');
+    });
+  });
+
   describe('if something has the focus', () => {
     it('gives it back after a cleanup or a custom element took it', async () => {
       class Greedy extends HTMLElement {
@@ -3582,6 +3857,14 @@ describe('ReactDOMDirectUpdates', () => {
         }
       }
       customElements.define('greedy-element', Greedy);
+      class Leaving extends React.Component {
+        componentWillUnmount() {
+          document.getElementById('other').focus();
+        }
+        render() {
+          return null;
+        }
+      }
       let update;
       const App = () => {
         const [state, setState] = React.useState({});
@@ -3590,11 +3873,17 @@ describe('ReactDOMDirectUpdates', () => {
           () => () => document.getElementById('other').focus(),
           [state.effect],
         );
+        React.useInsertionEffect(() => {
+          if (state.insertion) {
+            document.getElementById('other').focus();
+          }
+        }, [state.insertion]);
         return (
           <main title={state.title}>
             <input id="first" />
             <input id="other" />
             <greedy-element title={state.greedy} />
+            {state.hasLeft ? null : <Leaving />}
             {state.isGone ? null : (
               <b ref={() => () => document.getElementById('other').focus()} />
             )}
@@ -3608,6 +3897,8 @@ describe('ReactDOMDirectUpdates', () => {
         {title: 'a', effect: 1},
         {title: 'a', effect: 1, greedy: 'b'},
         {title: 'a', effect: 1, greedy: 'b', isGone: true},
+        {title: 'a', effect: 1, greedy: 'b', isGone: true, hasLeft: true},
+        {title: 'a', effect: 1, greedy: 'b', isGone: true, insertion: true},
       ].forEach(state => {
         first.focus();
         ReactDOM.flushSync(() => update(state));
