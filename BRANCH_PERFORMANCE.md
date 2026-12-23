@@ -50,7 +50,7 @@ We've had graphs that left out what's slower, and numbers from old versions next
 
 **Where we are:** not there yet. Of the numbers in our graphs, the ones for lists, memory, size and the ordinary app are from the newest release, [d14eb92](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e). The 53 small cases are from the one before, and 10 operations on long lists are older. The graphs for each browser have all 53 small cases, and the ordinary app has a table for each browser. Long lists are missing there. About 350 numbers in this guide are written by hand. Everything is being measured again now, and in Firefox and Safari's engine for the first time.
 
-**The Mac wasn't quiet for releases 23 and 24.** A test of ours left 12 endless loops running next to all of its timings on December 23, from 5:31 in the morning until 1:13 in the afternoon. Both versions took turns, so neither was favored, but the runs vary more than they should, and times are longer than on a quiet Mac. Everything is being timed again with release 25, and now we record what else runs. The numbers from our server aren't affected.
+**The Mac wasn't quiet for releases 23 and 24.** A test of ours left 12 endless loops running next to all of its timings on December 23, from 5:31 in the morning until 1:13 in the afternoon. From about 9:30, another one ran up to 14 more processes, on and off. Both versions took turns, so neither was favored, but the runs vary more than they should, and times are longer than on a quiet Mac. Everything is being timed again with release 25, and now we record what else runs. The numbers from our server aren't affected.
 
 ## Speedometer 3
 
