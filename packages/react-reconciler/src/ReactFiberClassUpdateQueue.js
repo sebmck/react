@@ -288,8 +288,7 @@ export function processUpdateQueue<State>(
   hasForceUpdate = false;
 
   // This is always non-null on a ClassComponent or HostRoot
-  const updateQueue: ClassUpdateQueue<State> =
-    workInProgress.updateQueue as any;
+  let updateQueue: ClassUpdateQueue<State> = workInProgress.updateQueue as any;
   const current = workInProgress.alternate;
 
   if (__DEV__) {
@@ -297,6 +296,9 @@ export function processUpdateQueue<State>(
   }
 
   if (hasUpdates(updateQueue)) {
+    // Until something writes to it, it can be the same one as that of the current fiber.
+    cloneUpdateQueue(current, workInProgress);
+    updateQueue = workInProgress.updateQueue as any;
     workInProgress.lanes = NoLanes;
     do {
       workInProgress.memoizedState = applyUpdates<State, ClassUpdate>(

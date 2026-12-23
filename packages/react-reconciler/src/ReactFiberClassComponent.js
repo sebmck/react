@@ -39,7 +39,6 @@ import {
   ReplaceState,
   ForceUpdate,
   initializeUpdateQueue,
-  cloneUpdateQueue,
 } from './ReactFiberClassUpdateQueue';
 import {suspendIfUpdateReadFromEntangledAsyncAction} from './ReactFiberStateQueue';
 import {NoLanes} from './ReactFiberLane';
@@ -792,7 +791,6 @@ function updateClassInstance(
   const instance = workInProgress.stateNode;
   if (current !== null) {
     markClassInstanceUsed(workInProgress);
-    cloneUpdateQueue(current, workInProgress);
   }
 
   const unresolvedOldProps = workInProgress.memoizedProps;
