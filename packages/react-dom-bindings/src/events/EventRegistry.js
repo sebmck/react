@@ -9,21 +9,21 @@
 
 import type {DOMEventName} from './DOMEventNames';
 
-// The native events that React listens to. simpleEvents adds most of them. These are only
+// The native events that React listens to at every root. simpleEvents adds most of them. These are only
 // for plugins, which also use many of the others.
 export const allNativeEvents: Set<DOMEventName> = new Set([
   'change',
   'compositionend',
   'compositionstart',
   'compositionupdate',
-  'selectionchange',
   'textInput',
 ]);
 
 /**
  * The name of every prop that is a listener. It's an object, because then checking a
  * name is a single lookup. The value is `true`, or a native event that isn't in
- * allNativeEvents until an element has this prop.
+ * allNativeEvents until an element has this prop. `mouseoutside` stays, because each
+ * document needs that one.
  */
 export const registrationNames: {
   [registrationName: string]: true | DOMEventName,
@@ -66,7 +66,11 @@ export function registerDirectEvent(
   }
 
   registrationNames[registrationName] = lateEvent || true;
-  if (lateEvent && typeof WeakRef !== 'function') {
+  if (
+    lateEvent &&
+    lateEvent !== 'mouseoutside' &&
+    typeof WeakRef !== 'function'
+  ) {
     // Then we can't find the roots later.
     allNativeEvents.add(lateEvent);
   }

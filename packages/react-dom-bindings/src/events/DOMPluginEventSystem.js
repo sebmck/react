@@ -383,6 +383,8 @@ const mouseListeningMarker = '_reactListeningToMouse' + randomKey;
 let containers: Array<WeakRef<EventTarget>> = [];
 // How many there can be before looking for ones that are gone.
 let containerLimit = 100;
+// Whether any element has a prop like onMouseEnter.
+let needsMouseOutsideOfRoots = false;
 
 export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
   if (!(rootContainerElement as any)[listeningMarker]) {
@@ -390,6 +392,10 @@ export function listenToAllSupportedEvents(rootContainerElement: EventTarget) {
     allNativeEvents.forEach(domEventName =>
       listenAtRoot(domEventName, rootContainerElement),
     );
+    listenToSelection(rootContainerElement);
+    if (needsMouseOutsideOfRoots) {
+      listenToMouseOutsideOfRoots(rootContainerElement);
+    }
     if (typeof WeakRef === 'function') {
       containers.push(new WeakRef(rootContainerElement));
       if (containers.length > containerLimit) {
@@ -407,53 +413,64 @@ export function listenToLateEvent(
   domElement: Element,
 ): void {
   const domEventName = registrationNames[registrationName];
-  if (typeof domEventName === 'string' && !allNativeEvents.has(domEventName)) {
-    allNativeEvents.add(domEventName);
-    containers.forEach(ref => {
-      const container = ref.deref();
-      if (container !== undefined) {
-        listenAtRoot(domEventName, container);
-      }
-    });
-  }
   if (domEventName === 'mouseoutside') {
-    // Its container can have moved to another document, such as a popup.
-    listenAtRoot(domEventName, domElement);
+    if (!needsMouseOutsideOfRoots) {
+      needsMouseOutsideOfRoots = true;
+      forEachContainer(listenToMouseOutsideOfRoots);
+    }
+    // The container can have moved to another document, such as a popup.
+    listenToMouseOutsideOfRoots(domElement);
+  } else if (typeof domEventName === 'string') {
+    // Other elements with this prop don't have to look for anything.
+    registrationNames[registrationName] = true;
+    if (!allNativeEvents.has(domEventName)) {
+      allNativeEvents.add(domEventName);
+      forEachContainer(container => listenAtRoot(domEventName, container));
+    }
   }
 }
 
+function forEachContainer(callback: (container: EventTarget) => void): void {
+  containers.forEach(ref => {
+    const container = ref.deref();
+    if (container !== undefined) {
+      callback(container);
+    }
+  });
+}
+
 function listenAtRoot(domEventName: DOMEventName, container: EventTarget) {
-  if (domEventName === 'selectionchange' || domEventName === 'mouseoutside') {
-    const ownerDocument: null | Document =
-      (container as any).nodeType === DOCUMENT_NODE
-        ? (container as any)
-        : (container as any).ownerDocument;
-    // $FlowFixMe[invalid-compare]
-    if (ownerDocument === null) {
-      return;
-    }
-    if (domEventName === 'mouseoutside') {
-      if ((ownerDocument as any)[mouseListeningMarker]) {
-        return;
-      }
-      (ownerDocument as any)[mouseListeningMarker] = true;
-      // If an element under the mouse was removed, the mouse can go out of all roots
-      // without an event in one of them. Elements that can be entered or left need to
-      // know.
-      ownerDocument.addEventListener('mouseover', onMouseOverDocument);
-      ownerDocument.addEventListener('pointerover', onMouseOverDocument);
-    } else if (!(ownerDocument as any)[selectionListeningMarker]) {
-      // It doesn't bubble and needs to be on the document.
-      (ownerDocument as any)[selectionListeningMarker] = true;
-      listenToNativeEvent('selectionchange', false, ownerDocument);
-      listenToRestoredFields(ownerDocument);
-    }
-    return;
-  }
   if (!nonDelegatedEvents.has(domEventName)) {
     listenToNativeEvent(domEventName, false, container);
   }
   listenToNativeEvent(domEventName, true, container);
+}
+
+function getDocument(container: any): null | Document {
+  return container.nodeType === DOCUMENT_NODE
+    ? container
+    : container.ownerDocument;
+}
+
+// This event doesn't bubble and needs to be on the document.
+function listenToSelection(container: EventTarget): void {
+  const ownerDocument: any = getDocument(container);
+  if (ownerDocument !== null && !ownerDocument[selectionListeningMarker]) {
+    ownerDocument[selectionListeningMarker] = true;
+    listenToNativeEvent('selectionchange', false, ownerDocument);
+    listenToRestoredFields(ownerDocument);
+  }
+}
+
+// If an element under the mouse was removed, the mouse can go out of all roots without an
+// event in one of them. Elements that can be entered or left need to know.
+function listenToMouseOutsideOfRoots(container: EventTarget): void {
+  const ownerDocument: any = getDocument(container);
+  if (ownerDocument !== null && !ownerDocument[mouseListeningMarker]) {
+    ownerDocument[mouseListeningMarker] = true;
+    ownerDocument.addEventListener('mouseover', onMouseOverDocument);
+    ownerDocument.addEventListener('pointerover', onMouseOverDocument);
+  }
 }
 
 function onMouseOverDocument(nativeEvent: AnyNativeEvent): void {
