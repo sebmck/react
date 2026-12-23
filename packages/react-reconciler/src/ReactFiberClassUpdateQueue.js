@@ -9,7 +9,7 @@
 
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
-import type {StateUpdate} from './ReactFiberStateQueue';
+import type {StateUpdates} from './ReactFiberStateQueue';
 
 import {
   NoLane,
@@ -60,13 +60,13 @@ export type ClassUpdate = {
 };
 
 type ClassStateQueue<State> = {
-  pending: Array<StateUpdate<State, ClassUpdate>> | null,
+  pending: StateUpdates<State, ClassUpdate> | null,
   hiddenCallbacks: Array<() => mixed> | null,
 };
 
 export type ClassUpdateQueue<State> = {
   baseState: State,
-  baseQueue: Array<StateUpdate<State, ClassUpdate>> | null,
+  baseQueue: StateUpdates<State, ClassUpdate> | null,
   queue: ClassStateQueue<State>,
   callbacks: Array<() => mixed> | null,
 };
@@ -94,7 +94,7 @@ if (__DEV__) {
 
 function createUpdateQueue<State>(
   baseState: State,
-  baseQueue: Array<StateUpdate<State, ClassUpdate>> | null,
+  baseQueue: StateUpdates<State, ClassUpdate> | null,
   queue: ClassStateQueue<State>,
 ): ClassUpdateQueue<State> {
   return {baseState, baseQueue, queue, callbacks: null};
@@ -200,9 +200,10 @@ export function enqueueCapturedUpdate(
   // The work-in-progress queue is the same as current if we bailed out on a parent
   // fiber that then captures an error thrown by a child.
   cloneUpdateQueue(workInProgress.alternate, workInProgress);
-  addBaseUpdates(workInProgress.updateQueue as any, [
+  addBaseUpdates(
+    workInProgress.updateQueue as any,
     createStateUpdate(lane, capturedUpdate),
-  ]);
+  );
 }
 
 function getStateFromUpdate<State>(

@@ -23,7 +23,11 @@ import type {
   MemoCache,
 } from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
-import type {BasicStateAction, StateUpdate} from './ReactFiberStateQueue';
+import type {
+  BasicStateAction,
+  StateUpdate,
+  StateUpdates,
+} from './ReactFiberStateQueue';
 import type {HookFlags} from './ReactHookEffectTags';
 import type {Flags} from './ReactFiberFlags';
 import type {StoreSnapshot} from './ReactFiberStoreSnapshot';
@@ -173,7 +177,7 @@ import {scheduleGesture} from './ReactFiberGestureScheduler';
 import hasOwn from 'shared/hasOwn';
 
 export type HookQueue<S, A> = {
-  pending: Array<StateUpdate<S, A>> | null,
+  pending: StateUpdates<S, A> | null,
   dispatch: (A => mixed) | null,
   fiber: Fiber,
   lastRenderedState: S | null,
@@ -196,7 +200,7 @@ if (__DEV__) {
 export type Hook = {
   memoizedState: any,
   baseState: any,
-  baseQueue: Array<StateUpdate<any, any>> | null,
+  baseQueue: StateUpdates<any, any> | null,
   queue: any,
   next: Hook | null,
 };
