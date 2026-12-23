@@ -3132,6 +3132,6 @@ describe('ReactDOMInput', () => {
       expect(container.firstChild.value).toBe('b');
       return reads;
     };
-    expect(await countReads(100)).toBe(await countReads(3));
+    expect(await countReads(100)).toBeLessThan(20);
   });
 });

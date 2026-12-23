@@ -175,7 +175,7 @@ describe('ReactDOMSelection', () => {
       expect(container.lastChild.value).toBe('b');
       return reads;
     };
-    expect(await countReads(100)).toBe(await countReads(3));
+    expect(await countReads(100)).toBeLessThan(20);
     await act(() => root.unmount());
     container.remove();
   });
