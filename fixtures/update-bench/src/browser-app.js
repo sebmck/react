@@ -402,7 +402,63 @@ const cases = {
     }, []);
     return <iframe ref={ref} id="frame" />;
   },
+  // Rows of a dialog that's in an iframe, and shapes in an SVG. Both are portals, so what's
+  // added there has to be created in another document and namespace than what's around them.
+  rowsInPortals() {
+    const keys = useWindowState('keys', ['a', 'b', 'c']);
+    const frame = useRef(null);
+    const svg = useRef(null);
+    const [containers, setContainers] = useState(null);
+    useLayoutEffect(() => {
+      setContainers([frame.current.contentDocument.body, svg.current]);
+    }, []);
+    return (
+      <div onFocus={logEvent} onBlur={logEvent} onClick={logEvent}>
+        <iframe ref={frame} id="frame" />
+        <svg ref={svg} id="svg" width="200" height="50" />
+        {containers !== null &&
+          createPortal(
+            <ul>
+              {keys.map(key => (
+                <RowInIframe key={key} name={key} count={keys.length} />
+              ))}
+            </ul>,
+            containers[0]
+          )}
+        {containers !== null &&
+          createPortal(
+            <g>
+              {keys.map((key, i) => (
+                <g key={key} id={'shape-' + key}>
+                  <circle cx={20 + i * 40} cy="20" r="15" />
+                  <foreignObject width="10" height="10">
+                    <b>{key}</b>
+                  </foreignObject>
+                </g>
+              ))}
+            </g>,
+            containers[1]
+          )}
+      </div>
+    );
+  },
 };
+
+function RowInIframe({name, count}) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    const isInside = node.ownerDocument === window.frame.contentDocument;
+    log.push(`mount ${name} ${isInside} ${node.isConnected}`);
+    return () => log.push(`unmount ${name}`);
+  }, [name]);
+  return (
+    <li ref={ref} id={'row-' + name}>
+      <input id={'input-' + name} defaultValue={name} />
+      <i>{count}</i>
+    </li>
+  );
+}
 
 function InsideOfIframe() {
   const keys = useWindowState('insideKeys', ['a', 'b']);
