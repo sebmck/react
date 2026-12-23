@@ -172,6 +172,142 @@ describe('ReactDOMSuspensePlaceholder', () => {
     assertLog(['A', 'B2', 'C']);
   });
 
+  describe('when the data of a boundary arrives', () => {
+    let portal;
+    let resolve;
+    let root;
+
+    beforeEach(() => {
+      portal = document.createElement('div');
+      root = ReactDOMClient.createRoot(container);
+    });
+
+    function createData() {
+      return new Promise(_resolve => {
+        resolve = _resolve;
+      });
+    }
+
+    function Read({data, children}) {
+      if (data) {
+        React.use(data);
+      }
+      return children;
+    }
+
+    // Reading the first style on a page is slow in some browsers.
+    it('does not read the styles of new content', async () => {
+      const readStyle = jest.spyOn(HTMLElement.prototype, 'style', 'get');
+      const {Activity} = React;
+      const data = createData();
+      const App = ({count}) => (
+        <Suspense fallback="Loading">
+          text
+          <p>element {count}</p>
+          <Suspense fallback="Loading more">
+            <b>nested</b>
+          </Suspense>
+          <Activity>
+            <i>visible</i>
+          </Activity>
+          {ReactDOM.createPortal(<p>portal</p>, portal)}
+          <Read data={data} />
+        </Suspense>
+      );
+      await act(() => root.render(<App count={1} />));
+      expect(container.innerHTML).toBe('Loading');
+      // What it had so far is outdated.
+      await act(() => root.render(<App count={2} />));
+      expect(container.innerHTML).toBe('Loading');
+      await act(() => resolve());
+      expect(container.innerHTML).toBe(
+        'text<p>element 2</p><b>nested</b><i>visible</i>',
+      );
+      expect(portal.innerHTML).toBe('<p>portal</p>');
+      expect(readStyle).toHaveBeenCalledTimes(0);
+    });
+
+    it('shows what was hidden, also next to new content', async () => {
+      const {Activity} = React;
+      const App = ({data, isMore, isDone}) => (
+        <Suspense fallback="Loading">
+          text
+          <p style={{display: 'flex'}}>flex</p>
+          <p style={{display: 'none'}}>none</p>
+          <Suspense fallback="Loading more">
+            <b>nested</b>
+          </Suspense>
+          <Activity mode="hidden">
+            <i>hidden</i>
+          </Activity>
+          {ReactDOM.createPortal(<p>portal</p>, portal)}
+          {isMore && <u>more</u>}
+          {isDone && <s>new</s>}
+          <Read data={data} />
+        </Suspense>
+      );
+      const none = 'style="display: none;"';
+      const hidden =
+        `<p ${none}>flex</p><p ${none}>none</p><b ${none}>nested</b>` +
+        `<i ${none}>hidden</i>`;
+      await act(() => root.render(<App />));
+      expect(container.innerHTML).toBe(
+        `text<p style="display: flex;">flex</p><p ${none}>none</p>` +
+          `<b>nested</b><i ${none}>hidden</i>`,
+      );
+      let data = createData();
+      await act(() => root.render(<App data={data} />));
+      expect(container.innerHTML).toBe(hidden + 'Loading');
+      expect(portal.innerHTML).toBe(`<p ${none}>portal</p>`);
+      await act(() => root.render(<App data={data} isMore={true} />));
+      expect(container.innerHTML).toBe(hidden + 'Loading');
+      await act(() => {
+        resolve();
+        root.render(<App data={data} isMore={true} isDone={true} />);
+      });
+      const shown =
+        `text<p style="display: flex;">flex</p><p ${none}>none</p>` +
+        `<b style="">nested</b><i ${none}>hidden</i>`;
+      expect(container.innerHTML).toBe(shown + '<u>more</u><s>new</s>');
+      expect(portal.innerHTML).toBe('<p style="">portal</p>');
+
+      // The same again.
+      data = createData();
+      await act(() =>
+        root.render(<App data={data} isMore={true} isDone={true} />),
+      );
+      expect(container.innerHTML).toBe(
+        hidden + `<u ${none}>more</u><s ${none}>new</s>Loading`,
+      );
+      await act(() => resolve());
+      expect(container.innerHTML).toBe(
+        shown + '<u style="">more</u><s style="">new</s>',
+      );
+      expect(portal.innerHTML).toBe('<p style="">portal</p>');
+    });
+
+    it('stays hidden in a hidden Activity, and shows with it', async () => {
+      const {Activity} = React;
+      const data = createData();
+      const App = ({mode}) => (
+        <Activity mode={mode}>
+          <Suspense fallback={<i>Loading</i>}>
+            <p>element</p>
+            <Read data={data} />
+          </Suspense>
+        </Activity>
+      );
+      await act(() => root.render(<App mode="visible" />));
+      expect(container.innerHTML).toBe('<i>Loading</i>');
+      await act(() => root.render(<App mode="hidden" />));
+      expect(container.innerHTML).toBe('<i style="display: none;">Loading</i>');
+      await act(() => resolve());
+      expect(container.innerHTML).toBe('<p style="display: none;">element</p>');
+      await act(() => root.render(<App mode="visible" />));
+      expect(container.innerHTML).toBe('<p style="">element</p>');
+    });
+  });
+
   it('hides and unhides timed out text nodes', async () => {
     function App() {
       return (

@@ -2108,11 +2108,16 @@ function commitMutationEffectsOnBoundary(
         }
 
         if (supportsMutation) {
-          // If it's trying to unhide but the parent is still hidden, then we should not unhide.
           if (
-            (isHidden || !offscreenDirectParentIsHidden) &&
-            // What suspends when it mounts has nothing to hide yet.
-            getFirstChildInFinishedTree(finishedWork) !== null
+            isHidden
+              ? // What suspends when it mounts has nothing to hide yet.
+                getFirstChildInFinishedTree(finishedWork) !== null
+              : // If the parent is still hidden, then we should not unhide. And if this had
+                // no content before, nothing in it was hidden. Reading the first style on a
+                // page is slow in some browsers, so that matters.
+                !offscreenDirectParentIsHidden &&
+                current !== null &&
+                current.child !== null
           ) {
             hideOrUnhideAllChildren(finishedWork, isHidden, false);
           }
