@@ -153,16 +153,17 @@ function extractEvents(
       eventSystemFlags,
       targetContainer,
     );
-    FormActionEventPlugin.extractEvents(
-      dispatchQueue,
-      domEventName,
-      targetInst,
-      nativeEvent,
-      nativeEventTarget,
-      eventSystemFlags,
-      targetContainer,
-    );
   }
+  // This one also has to know what was prevented in the capture phase.
+  FormActionEventPlugin.extractEvents(
+    dispatchQueue,
+    domEventName,
+    targetInst,
+    nativeEvent,
+    nativeEventTarget,
+    eventSystemFlags,
+    targetContainer,
+  );
   if (enableScrollEndPolyfill) {
     ScrollEndEventPlugin.extractEvents(
       dispatchQueue,
