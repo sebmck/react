@@ -830,6 +830,7 @@ Didn't work out:
 
 | Idea | Why not |
 | --- | --- |
+| A build without concurrent rendering | [9 KB smaller, but a large page freezes while it renders](#a-build-that-never-stops-in-the-middle-of-a-render) |
 | Put code that looks alike into one function: three walks for view transitions, 24 places that catch errors, lists of attributes and events | 0 to 0.05 KB, because compression already makes repeated code nearly free. Only removing logic helps |
 | Cheaper fibers for small changes, by leaving out fields and steps | Fewer instructions, but swapping rows, `Activity` and `Suspense` took as long as before |
 | Copy props with `Object.assign` in `createElement` | No measurable difference in react-admin and antd, and slower in Safari's engine by itself |
@@ -937,24 +938,6 @@ These have nothing to do with async rendering:
 | Can hooks take less memory and time? Their shape comes from when React copied them on every render. | Not public yet | **Not worth it for most apps.** One flat array instead of a list takes 21% less memory for a component with 5 hooks. But hooks are only about 1% of the memory of an ordinary page, and in eight public apps, the typical component has none or one. It costs 0.34 KB, and setting a single state gets 3.5% slower |
 | How much of React's event system can the browser do today? | Not public yet | **Little, without apps noticing.** Sharing the listeners between roots saves 19% of the work for a new root, and 90 bytes. Everything larger changes behavior. For example, the browser's own `beforeinput` would break fields that only let some letters through, and listening only to the events that are used lost events in portals before React 17 |
 | If a server waits for the whole page, can the HTML just be the page? Today, large parts of it are hidden until a script moves them. | Not public yet | **Yes, without an option,** because React can see that someone waited for all of it. An article of 40 KB starts to show after 1.4 KB instead of 12.4, doesn't jump, and is complete without JavaScript. The other side: what comes after a very large part shows later. We'll do it for `onAllReady` and `allReady`, where an app asks for the final HTML, but not for `prerender` |
-
-### A build that never stops in the middle of a render
-
-Could React without concurrent rendering be made from this branch? **Yes. With `createRoot` it's 9 KB smaller than ours, and a large page freezes while it renders.** It has the same API, so an app only has to load another file. Urgent updates still come first, transitions keep the old page while data loads, and Suspense, actions and hydration work. It's only an experiment, and we don't plan to release it.
-
-| | React today | This branch | Never stops |
-| --- | --- | --- | --- |
-| `createRoot`, minified and gzipped | 68.8 KB | 75.3 KB | 66.3 KB |
-| `hydrateRoot` | 68.8 KB | 80.7 KB | 71.7 KB |
-| Update 4,000 rows | 2.50 ms | 2.20 ms | 2.15 ms |
-| Mount 10,000 rows | 17.4 ms | 16.6 ms | 17.8 ms |
-| A click or a letter while a page opens, the slowest 2% | 54 ms | 51 ms | 213 ms |
-| The same for a page that takes 7 seconds | 7.0 s | 2.3 s | 7.1 s |
-
-- **Speed:** most small updates take as long as in this branch. Showing new data in a small Suspense boundary takes about half as long once it's warm, but that isn't because of concurrent rendering: it doesn't render again behind the fallback.
-- **Checked:** 1,500 random apps did the same, except for the order of effects in two. Of React's tests and ours, 7,903 pass and 683 fail, about half of them because they stop a render on purpose.
-- **Limits:** actions wait for each other like in React today. An error isn't tried again before it counts. A promise that's made while rendering only works if it's resolved right away.
-- **A simpler source?** Not much. Comparing children, creating nodes and committing each exist more than once, but for speed, not for pausing. Updates without fibers are 4.6 KB, and without them, updating every row takes 32% more instructions.
 
 ## 🎲 Fuzzing
 
@@ -1329,3 +1312,21 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 - **Special cases.** If a change needs many of them, the idea behind it is probably wrong. Most of the slow kinds of rows had the same reason, and one change fixed them.
 - **Never symlink `node_modules` into another worktree.** The links inside of it lead back to the first one, so tests run the wrong source and pass. Copy it instead.
 - **The build script empties `build`.** Move a build somewhere else before you make the next.
+
+### A build that never stops in the middle of a render
+
+Could React without concurrent rendering be made from this branch? **Yes. With `createRoot` it's 9 KB smaller than ours, and a large page freezes while it renders.** It has the same API, so an app only has to load another file. Urgent updates still come first, transitions keep the old page while data loads, and Suspense, actions and hydration work. It's only an experiment, and we don't plan to release it.
+
+| | React today | This branch | Never stops |
+| --- | --- | --- | --- |
+| `createRoot`, minified and gzipped | 68.8 KB | 75.3 KB | 66.3 KB |
+| `hydrateRoot` | 68.8 KB | 80.7 KB | 71.7 KB |
+| Update 4,000 rows | 2.50 ms | 2.20 ms | 2.15 ms |
+| Mount 10,000 rows | 17.4 ms | 16.6 ms | 17.8 ms |
+| A click or a letter while a page opens, the slowest 2% | 54 ms | 51 ms | 213 ms |
+| The same for a page that takes 7 seconds | 7.0 s | 2.3 s | 7.1 s |
+
+- **Speed:** most small updates take as long as in this branch. Showing new data in a small Suspense boundary takes about half as long once it's warm, but that isn't because of concurrent rendering: it doesn't render again behind the fallback.
+- **Checked:** 1,500 random apps did the same, except for the order of effects in two. Of React's tests and ours, 7,903 pass and 683 fail, about half of them because they stop a render on purpose.
+- **Limits:** actions wait for each other like in React today. An error isn't tried again before it counts. A promise that's made while rendering only works if it's resolved right away.
+- **A simpler source?** Not much. Comparing children, creating nodes and committing each exist more than once, but for speed, not for pausing. Updates without fibers are 4.6 KB, and without them, updating every row takes 32% more instructions.
