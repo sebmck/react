@@ -208,17 +208,31 @@ export type TreeOfFibers = {
   finishCommit: (root: FiberRoot) => FiberRoot,
 };
 
+// Our releases have DevTools and React from the same commit, and React's version ends with
+// it, like 19.3.0+2076715a04. Both don't have it if someone builds them in another way.
+function isFromOtherRelease(version: string): boolean {
+  const commit = version.split('+')[1];
+  const ownVersion = process.env.DEVTOOLS_VERSION;
+  return (
+    commit !== undefined &&
+    ownVersion !== undefined &&
+    !ownVersion.endsWith('-' + commit)
+  );
+}
+
 // A production build of React can't describe its tree, because that would make it larger
 // for everyone. So this reads its fibers with a copy of what the development build does.
 // It never changes them, and only works with the same version. Returns null for versions
-// of React that have fibers like the backend expects them.
+// of React that have fibers like the backend expects them, and for another release of ours,
+// because its fields can have other names. DevTools say that they don't support that one.
 export function readTreeOfFibers(internals: any): TreeOfFibers | null {
   const {dispatcherRef, forEachDirectUpdate, getFirstStandIn, ...rest} =
     internals;
   if (
     dispatcherRef === undefined ||
     forEachDirectUpdate === undefined ||
-    getFirstStandIn === undefined
+    getFirstStandIn === undefined ||
+    isFromOtherRelease(internals.version)
   ) {
     return null;
   }
