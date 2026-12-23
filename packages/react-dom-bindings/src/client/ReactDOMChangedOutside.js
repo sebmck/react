@@ -29,7 +29,6 @@ import {
 import {
   DehydratedFragment,
   HostComponent,
-  HostPortal,
   HostRoot,
   HostText,
   OffscreenComponent,
@@ -59,14 +58,9 @@ import {getSelectionInformation, restoreSelection} from './ReactInputSelection';
 // is done, the parent gets exactly the children that it should have, and what stood in for
 // them goes. A translator then sees a new text, and translates that.
 //
-// The key is the parent in the page, because several portals can be in the same one. The fiber
-// is that of any of them.
-type ChangedParent = {
-  fiber: Fiber,
-  // If inserting or removing a node failed.
-  error: mixed,
-};
-const changedParents: Map<Element, ChangedParent> = new Map();
+// The key is the parent in the page, because several portals can be in the same one. The value
+// is the fiber of any of them, and the error if inserting or removing a node failed.
+const changedParents: Map<Element, [Fiber, mixed]> = new Map();
 
 function getElement(hostParent: Fiber): Element {
   return isHostContainer(hostParent)
@@ -85,10 +79,7 @@ export function markChangedOutside(
   if (fiber !== null && (parent === null || node.parentNode !== parent)) {
     const element = getElement(fiber);
     const changed = changedParents.get(element);
-    changedParents.set(element, {
-      fiber,
-      error: error || (changed && changed.error),
-    });
+    changedParents.set(element, [fiber, error || (changed && changed[1])]);
     setRepairPage(repairChangedParents);
   } else if (error) {
     // It's something else.
@@ -102,9 +93,6 @@ let didFindTranslation = false;
 // These are only about the current commit. It's null until something needs to know.
 let isMarked: boolean | null = null;
 let checkedTexts = 0;
-// These weren't in the page, but some of them move in the same commit. Their values can be
-// wrong too, because Chrome joins texts before it replaces them.
-const missingTexts: Set<Node> = new Set();
 // Texts can also be in a portal in an iframe, but what matters is the page of the root.
 let containerOfRoot: any = null;
 
@@ -143,33 +131,25 @@ export function checkText(
     isShownOrHidden ||
     checkedTexts++ < 10
   ) {
-    if (node.parentNode === null) {
+    const isMissing = node.parentNode === null;
+    if (isMissing) {
       didFindTranslation = true;
-      missingTexts.add(node);
-      markChangedOutside(null, node);
-    } else if (isMarked && node.nodeValue !== text) {
-      // Firefox puts the translation into the texts that are there, but in others than before.
+    }
+    // Firefox puts the translation into the texts that are there, but in others than before.
+    if (isMissing || (isMarked && node.nodeValue !== text)) {
       markChangedOutside(null, node);
     }
   }
 }
 
-function getTextOfFiber(node: Text): string {
-  const fiber = getInstanceFromNode(node);
-  return fiber !== null && fiber.tag === HostText
-    ? getPermanentFiber(fiber).memoizedProps
-    : (node.nodeValue as any);
-}
-
-// Called before a text hides. An update can already have set the new one.
-export function checkTextToHide(node: Text): void {
-  checkText(node, getTextOfFiber(node), true);
-}
-
-// Called with what's removed, and with what something is inserted before.
-export function checkTextInPage(node: any): void {
-  if (node.nodeType === TEXT_NODE && isMarkedAsTranslated(node)) {
-    checkText(node, getTextOfFiber(node));
+// Called with what's removed, what something is inserted before, and a text before it hides.
+export function checkTextInPage(node: any, isHiding?: boolean): void {
+  if (node.nodeType === TEXT_NODE && (isHiding || isMarkedAsTranslated(node))) {
+    const fiber = getInstanceFromNode(node);
+    if (fiber !== null && fiber.tag === HostText) {
+      // An update can already have set the new text.
+      checkText(node, getPermanentFiber(fiber).memoizedProps, isHiding);
+    }
   }
 }
 
@@ -198,83 +178,59 @@ function collectNodes(parent: Fiber, isHidden: boolean, nodes: Nodes): void {
   }
 }
 
-// What's in a portal is hidden together with what's around the portal.
-function isPortalHidden(portal: Fiber): boolean {
-  let parent = portal.return;
-  while (parent !== null) {
-    const fiber = getCurrentFiber(parent);
-    if (isHiddenBoundary(fiber)) {
-      return true;
-    }
-    parent = fiber.return;
-  }
-  return false;
-}
-
-// Many pages have none, so there's no need to look for them.
+// Most pages have no portals, so there's nothing to look for.
 let hasPortals = false;
-// Those in each container, once the current commit has to repair one.
-let portalsByContainer: null | Map<Element, Array<Fiber>> = null;
 
 export function markPortalMounted(): void {
   hasPortals = true;
 }
 
-function findPortals(parent: Fiber, found: Map<Element, Array<Fiber>>): void {
-  if (parent.tag === HostPortal) {
-    const container = getElement(parent);
-    const portals = found.get(container);
-    if (portals) {
-      portals.push(getPermanentFiber(parent));
-    } else {
-      found.set(container, [getPermanentFiber(parent)]);
-    }
+// The roots and portals in each element, and whether they're hidden, once a commit has to repair
+// one of those. A translator doesn't know who a text belongs to, and translates them together.
+let hostContainers: null | Map<Element, Map<Fiber, boolean>> = null;
+
+function addHostContainer(
+  fiber: Fiber,
+  isHidden: boolean,
+  found: Map<Element, Map<Fiber, boolean>>,
+): void {
+  const element = getElement(fiber);
+  const fibers = found.get(element) || new Map();
+  found.set(element, fibers.set(getPermanentFiber(fiber), isHidden));
+}
+
+function collectHostContainers(
+  fiber: Fiber,
+  isHidden: boolean,
+  found: Map<Element, Map<Fiber, boolean>>,
+): void {
+  if (isHostContainer(fiber)) {
+    addHostContainer(fiber, isHidden, found);
   }
-  if ((parent.subtreeFlags & PortalStatic) !== NoFlags) {
-    let child = getCurrentFirstChild(parent);
+  if ((fiber.subtreeFlags & PortalStatic) !== NoFlags) {
+    let child = getCurrentFirstChild(fiber);
     while (child !== null) {
-      findPortals(child, found);
+      collectHostContainers(child, isHidden || isHiddenBoundary(child), found);
       child = getCurrentSibling(child);
     }
   }
 }
 
-// A root and portals can share a container. A translator doesn't know that, and translates
-// texts of several of them together.
-function collectNodesOfContainer(
-  container: Element,
-  // One of them, or null if that's gone.
-  known: Fiber | null,
-): Array<Nodes> {
-  const parents: Set<Fiber> = new Set();
-  const root = getInstanceFromNode(container);
-  if (root !== null && root.tag === HostRoot) {
-    parents.add(getPermanentFiber(root));
+function getHostContainers(): Map<Element, Map<Fiber, boolean>> {
+  if (hostContainers !== null) {
+    return hostContainers;
   }
+  const found: Map<Element, Map<Fiber, boolean>> = new Map();
+  hostContainers = found;
   if (hasPortals) {
-    let portals = portalsByContainer;
-    if (portals === null) {
-      const found: Map<Element, Array<Fiber>> = new Map();
-      forEachContainer(target => {
-        const fiber = getInstanceFromNode(target as any);
-        if (fiber !== null && fiber.tag === HostRoot) {
-          findPortals(getCurrentFiber(fiber), found);
-        }
-      });
-      portals = portalsByContainer = found;
-    }
-    (portals.get(container) || []).forEach(portal => parents.add(portal));
+    forEachContainer(target => {
+      const root = getInstanceFromNode(target as any);
+      if (root !== null && root.tag === HostRoot) {
+        collectHostContainers(getCurrentFiber(root), false, found);
+      }
+    });
   }
-  if (known !== null) {
-    // This doesn't find it in something hidden, or if the browser has no WeakRef.
-    parents.add(getPermanentFiber(known));
-  }
-  return Array.from(parents, permanent => {
-    const parent = getCurrentFiber(permanent);
-    const nodes: Nodes = new Map();
-    collectNodes(parent, isPortalHidden(parent), nodes);
-    return nodes;
-  });
+  return found;
 }
 
 // Whether this is what Chrome or Edge put in the place of a text from the server, before
@@ -302,25 +258,41 @@ function repairParent(
   const isContainer = isHostContainer(fiber);
   // Only the topmost fiber of what's removed has lost its parent, and that can be far above.
   let top: Fiber = fiber;
+  let isHidden = false;
   while (top.return !== null) {
-    top = top.return;
+    top = getCurrentFiber(top.return);
+    isHidden = isHidden || isHiddenBoundary(top);
   }
   const isRemoved = top.tag !== HostRoot;
-  let all: Array<Nodes> = [];
+  const all: Array<Nodes> = [];
+  const collect = (from: Fiber, isFromHidden: boolean) => {
+    const nodes: Nodes = new Map();
+    collectNodes(from, isFromHidden, nodes);
+    all.push(nodes);
+  };
   if (isContainer) {
-    all = collectNodesOfContainer(parent, isRemoved ? null : fiber);
+    const found = getHostContainers();
+    if (!isRemoved) {
+      // It isn't found in something hidden, or if the browser has no WeakRef.
+      addHostContainer(fiber, isHidden, found);
+    }
+    const fibers = found.get(parent);
+    if (fibers) {
+      fibers.forEach((isFoundHidden, permanent) =>
+        collect(getCurrentFiber(permanent), isFoundHidden),
+      );
+    }
   } else if (shouldSetTextContent(fiber.type, fiber.memoizedProps)) {
     // Its only text isn't a node of ours, and is already right.
     return false;
   } else if (!isRemoved) {
-    all = [new Map()];
-    collectNodes(fiber, false, all[0]);
+    collect(fiber, false);
   }
-  const owners: Map<Node, Nodes> = new Map();
-  all.forEach(nodes => nodes.forEach((_, node) => owners.set(node, nodes)));
+  const ours: Nodes = new Map();
+  all.forEach(nodes => nodes.forEach((text, node) => ours.set(node, text)));
   const children: Array<any> = Array.from(parent.childNodes);
   const others = children.filter(
-    node => !owners.has(node) && !isOwnedInstance(node),
+    node => !ours.has(node) && !isOwnedInstance(node),
   );
   const hasFont = others.some(node => node.nodeName === 'FONT');
   startCheckingTexts(parent);
@@ -338,71 +310,48 @@ function repairParent(
     // of our children by its own, for example a chart. Like the app, we leave that alone.
     return false;
   }
-  // Firefox puts translations into texts of ours, but not into the same ones as before. Chrome
-  // and Edge replace them, so another value in one that's still there is from the page itself.
-  const hasOtherTexts = isMarkedPage && !hasFont;
-  // Where to put the nodes of a portal if none of them is there anymore. That's after those of
-  // the portal before it, or else where the first translation was.
-  let place: Node | null = null;
-  let didRemove = false;
-  // Those of each portal that are still there, in the order of the page.
-  const remaining: Map<Nodes, Array<Node>> = new Map();
-  all.forEach(nodes => remaining.set(nodes, []));
+  // Where the nodes of a portal go if none of them is there anymore. That's after those of the
+  // portal before it, or else where the first translation was.
+  let place: any = null;
   children.forEach(node => {
-    const nodes = owners.get(node);
-    const text = nodes && nodes.get(node);
+    const text = ours.get(node);
     if (
-      nodes
-        ? // Next to the texts of another portal, its place says nothing either.
-          hasOtherTexts &&
-          all.length > 1 &&
-          text != null &&
-          node.nodeValue !== text
-        : !isOwnedInstance(node) &&
+      text === undefined
+        ? !isOwnedInstance(node) &&
           (node.nodeName === 'FONT' ||
             (!isContainer && node.nodeType === TEXT_NODE))
+        : // Firefox puts translations into texts of ours, but into others than before. So
+          // where this one is says nothing either.
+          (hasFont || isMarkedPage) && text !== null && node.nodeValue !== text
     ) {
+      if (place === null || place === node) {
+        place = node.nextSibling;
+      }
       node.remove();
-      didRemove = true;
-    } else {
-      if (didRemove && place === null) {
-        place = node;
-      }
-      if (nodes) {
-        (remaining.get(nodes) as any).push(node);
-      }
     }
   });
   all.forEach(nodes => {
-    const inPage: Array<any> = remaining.get(nodes) as any;
-    let last = inPage.pop();
-    // Those that are missing at the end go after the last one that's still there.
-    let next: Node | null = last ? last.nextSibling : place;
-    const ours = Array.from(nodes);
-    for (let i = ours.length - 1; i >= 0; i--) {
-      const [node, text] = ours[i];
-      const isInPlace = node === last;
-      if (isInPlace) {
-        last = inPage.pop();
-      } else {
-        parent.insertBefore(node, next);
+    let next: any =
+      Array.from(nodes.keys()).find(node => node.parentNode === parent) ||
+      place;
+    nodes.forEach((text, node) => {
+      const before = next;
+      if (node.parentNode === parent) {
+        while (next !== null && !nodes.has(next)) {
+          next = next.nextSibling;
+        }
       }
-      if (
-        text !== null &&
-        node.nodeValue !== text &&
-        (!isInPlace || hasOtherTexts || missingTexts.has(node))
-      ) {
-        node.nodeValue = text;
+      if (next !== node || node.parentNode !== parent) {
+        if (text !== null) {
+          node.nodeValue = text;
+        }
+        parent.insertBefore(node, before);
       }
-      next = node;
-    }
-    if (ours.length > 0) {
-      place = ours[ours.length - 1][0].nextSibling as any;
-    }
+      next = place = node.nextSibling;
+    });
   });
-  if (hasFont) {
-    didFindTranslation = true;
-  }
+  // Edge doesn't mark the page, and a parent can get here without a text that was missing.
+  didFindTranslation = didFindTranslation || hasFont;
   return hasFont;
 }
 
@@ -414,7 +363,7 @@ function repairChangedParents(
   const wasEnabled = isEnabled();
   const selection = getSelectionInformation(null);
   setEnabled(false);
-  changedParents.forEach(({fiber, error}, parent) => {
+  changedParents.forEach(([fiber, error], parent) => {
     try {
       if (repairParent(parent, fiber, !!error)) {
         error = null;
@@ -431,8 +380,7 @@ function repairChangedParents(
     }
   });
   changedParents.clear();
-  missingTexts.clear();
-  portalsByContainer = null;
+  hostContainers = null;
   setRepairPage(null);
   startCheckingTexts(null);
   restoreSelection(selection, null);

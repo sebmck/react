@@ -152,7 +152,6 @@ import {
 import {getCurrentFirstChild} from 'react-reconciler/src/ReactFiberPermanentFiber';
 import {
   checkText,
-  checkTextToHide,
   checkTextInPage,
   isTranslation,
   startCheckingTexts,
@@ -1381,7 +1380,7 @@ export function hideInstance(instance: Instance): void {
 }
 
 export function hideTextInstance(textInstance: TextInstance): void {
-  checkTextToHide(textInstance);
+  checkTextInPage(textInstance, true);
   rememberFocusOfEditor();
   textInstance.nodeValue = '';
 }
@@ -1417,8 +1416,7 @@ export function unhideTextInstance(
   text: string,
 ): void {
   // An update can already have set the new text. Something else is a translation.
-  const value = textInstance.nodeValue;
-  checkText(textInstance, value === '' ? '' : text, true);
+  checkText(textInstance, textInstance.nodeValue && text, true);
   rememberFocusOfEditor();
   textInstance.nodeValue = text;
 }

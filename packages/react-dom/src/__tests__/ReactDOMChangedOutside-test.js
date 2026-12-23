@@ -424,7 +424,7 @@ describe('ReactDOMChangedOutside', () => {
   });
 
   ['Chrome', 'Edge'].forEach(name => {
-    it(`keeps what the page changed next to a translation of ${name}`, async () => {
+    it(`shows its own texts again next to a translation of ${name}`, async () => {
       const target = document.createElement('div');
       const Portal = ({text}) => ReactDOM.createPortal(text, target);
       const App = ({text}) => (
@@ -452,12 +452,117 @@ describe('ReactDOMChangedOutside', () => {
       translators[name](first);
       target.prepend(...first.childNodes);
       await render(<App text="two" />);
-      expect(target.textContent).toBe('twobetweenchanged');
+      // It can't always tell what the page changed from a translation, so it never keeps that.
+      expect(target.textContent).toBe('twobetweenother');
       // There's no translation in this one, but React found one before.
       container.querySelector('p').lastChild.nodeValue = 'words';
       await render(<App text="three" />);
       expect(container.textContent).toBe('threeboldmy linewords');
     });
+  });
+
+  ['Chrome', 'Edge'].forEach(name => {
+    it(`updates all texts after an inserted element found a translation of ${name}`, async () => {
+      const App = ({isOpen, count}) => (
+        <>
+          <p>
+            {isOpen ? <b>new</b> : null}
+            {Array.from({length: 12}, (_, i) => [
+              <i key={'i' + i} />,
+              i + ':' + count + ' ',
+            ])}
+          </p>
+          <p>
+            <u />
+            {'last ' + count}
+          </p>
+        </>
+      );
+      const Lead = ({isOpen, count}) => (
+        <>
+          <div>
+            {isOpen ? <b>new</b> : null}
+            {'lead'}
+          </div>
+          <App isOpen={false} count={count} />
+        </>
+      );
+      await render(<Lead isOpen={false} count={0} />);
+      const [first, second] = container.querySelectorAll('p');
+      translators[name](container.querySelector('div'));
+      translators[name](second);
+      await render(<Lead isOpen={true} count={0} />);
+      expect(container.querySelector('div').textContent).toBe('newlead');
+      await render(<Lead isOpen={true} count={1} />);
+      expect(first.textContent).toContain('11:1');
+      expect(second.textContent).toBe('last 1');
+    });
+  });
+
+  it('keeps the order of portals in one container, whatever is missing', async () => {
+    const random = (
+      seed => n =>
+        (seed = (seed * 48271) % 2147483647) % n
+    )(7);
+    for (let round = 0; round < 300; round++) {
+      const target = document.createElement('div');
+      const count = 1 + random(3);
+      const make = () =>
+        Array.from({length: count}, () =>
+          Array.from({length: 1 + random(4)}, (_, i) =>
+            random(2) ? 't' + random(9) + ' ' : <i key={i}>e{random(9)}</i>,
+          ),
+        );
+      const App = ({parts}) =>
+        parts.map((part, i) => ReactDOM.createPortal(part, target, String(i)));
+      const testRoot = ReactDOMClient.createRoot(document.createElement('div'));
+      let parts = make();
+      await act(() => testRoot.render(<App parts={parts} />));
+      const foreign = document.createElement('hr');
+      if (random(2)) {
+        target.insertBefore(
+          foreign,
+          target.childNodes[random(target.childNodes.length + 1)] || null,
+        );
+      }
+      const texts = Array.from(target.childNodes).filter(n => n.nodeType === 3);
+      texts.forEach(text => {
+        if (random(2)) {
+          const font = document.createElement('font');
+          font.style.verticalAlign = 'inherit';
+          font.textContent = 'x';
+          text.replaceWith(font);
+        }
+      });
+      const hadFont = target.querySelector('font') !== null;
+      parts = parts.map(part =>
+        part.map((item, i) =>
+          typeof item === 'string' ? 'n' + random(9) + ' ' : item,
+        ),
+      );
+      await act(() => testRoot.render(<App parts={parts} />));
+      foreign.remove();
+      const expected = parts
+        .map(part =>
+          part
+            .map(item =>
+              typeof item === 'string' ? item : 'e' + item.props.children[1],
+            )
+            .join(''),
+        )
+        .join('');
+      if (hadFont && target.textContent !== expected) {
+        throw new Error(
+          'round ' +
+            round +
+            ': ' +
+            target.innerHTML +
+            ' instead of ' +
+            expected,
+        );
+      }
+      await act(() => testRoot.unmount());
+    }
   });
 
   it('repairs a container once if many portals in it change', async () => {
