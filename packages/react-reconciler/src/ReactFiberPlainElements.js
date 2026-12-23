@@ -411,8 +411,12 @@ function compareChildren(nextChildren: any): PlainStatus {
   for (let i = 0; i < count || prevItem < end; i++) {
     const isGone = i >= count;
     const isNew = prevItem >= end;
-    const prevChild = isNew ? null : prevItems[prevItem];
-    const nextChild = isGone ? null : isList ? nextChildren[i] : nextChildren;
+    const prevChild: any = isNew ? null : prevItems[prevItem];
+    const nextChild: any = isGone
+      ? null
+      : isList
+        ? nextChildren[i]
+        : nextChildren;
     const hadNode = !hasNoNode(prevChild);
     const hasNode = !hasNoNode(nextChild);
     let childStatus: PlainStatus = PlainUnchanged;
@@ -836,7 +840,7 @@ function getStandInForEvent(
   if (list === undefined) {
     list = olderStandIns.get(nodes) || {
       fibers: [],
-      items: null,
+      items: null as Array<any> | null,
       elements: [],
       parents: [],
     };
