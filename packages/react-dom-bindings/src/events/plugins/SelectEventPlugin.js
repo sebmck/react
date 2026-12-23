@@ -68,6 +68,11 @@ function getSelection(node: any) {
   }
 }
 
+// Whether something that can be selected has the focus.
+function isTracking(): boolean {
+  return activeElement !== null;
+}
+
 /**
  * Get document associated with the event target.
  */
@@ -195,4 +200,4 @@ function extractEvents(
   }
 }
 
-export {registerEvents, extractEvents};
+export {registerEvents, extractEvents, isTracking};
