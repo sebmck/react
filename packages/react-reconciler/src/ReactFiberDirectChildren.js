@@ -30,7 +30,15 @@ import {
   isText,
 } from './ReactFiberDirectUpdates';
 import {commitHostPlacement} from './ReactFiberCommitHostEffects';
-import {createFiberFromElement, createFiberFromText} from './ReactFiber';
+import {
+  createOffscreenInstance,
+  startsWithContent,
+} from './ReactFiberBeginWork';
+import {
+  createFiberFromElement,
+  createFiberFromOffscreen,
+  createFiberFromText,
+} from './ReactFiber';
 import {
   commitDirectDeletion,
   commitDirectPlacement,
@@ -47,7 +55,9 @@ import {
   supportsResources,
 } from './ReactFiberConfig';
 import {
+  LayoutStatic,
   NoFlags,
+  PassiveStatic,
   Placement,
   Ref,
   RefStatic,
@@ -68,9 +78,15 @@ import {
   mountEarly,
   takeMount,
 } from './ReactFiberEarlyRender';
+import {isCurrentTreeHidden} from './ReactFiberHiddenContext';
 import {NoLanes} from './ReactFiberLane';
+import {
+  OffscreenPassiveEffectsConnected,
+  OffscreenVisible,
+} from './ReactFiberOffscreenComponent';
 import {popProvider, pushProvider} from './ReactFiberNewContext';
 import {getProfilerTime} from './ReactProfilerTimer';
+import {canPauseRender} from './ReactFiberWorkLoop';
 import {NoMode, ProfileMode, StrictEffectsMode} from './ReactTypeOfMode';
 import {
   ClassComponent,
@@ -85,7 +101,9 @@ import {
   HostText,
   MemoComponent,
   Mode,
+  OffscreenComponent,
   SimpleMemoComponent,
+  SuspenseComponent,
 } from './ReactWorkTags';
 
 // Things like `{isOpen ? <b>open</b> : null}` add or remove an element in an update.
@@ -109,6 +127,18 @@ export function canRemoveTree(fiber: Fiber): boolean {
     case SimpleMemoComponent:
     case ForwardRef:
     case ClassComponent:
+      break;
+    case SuspenseComponent:
+    case OffscreenComponent:
+      if (
+        // It's often a whole page that another one replaces. That one doesn't fit between
+        // two pauses, and would need fibers in the end.
+        canPauseRender() ||
+        // It shows its fallback, or it's hidden.
+        fiber.memoizedState !== null
+      ) {
+        return false;
+      }
       break;
     case Fragment:
       if (fiber.ref !== null) {
@@ -302,8 +332,77 @@ function mountNode(
       return true;
     }
     default:
+      return mountRareNode(fiber, hostContext, container, renderLanes);
+  }
+}
+
+// Most updates don't add these, so browsers don't have to compile this for them.
+/** @noinline */
+function mountRareNode(
+  fiber: Fiber,
+  hostContext: HostContext,
+  container: Container,
+  renderLanes: Lanes,
+): boolean {
+  if (canPauseRender()) {
+    // See canRemoveTree.
+    return false;
+  }
+  const props = fiber.pendingProps;
+  switch (fiber.tag) {
+    case SuspenseComponent: {
+      if (!startsWithContent(fiber)) {
+        return false;
+      }
+      // If something in it suspends, this isn't enough, and it gets its fibers.
+      const content = createFiberFromOffscreen(
+        {mode: 'visible', children: props.children},
+        fiber.mode,
+        NoLanes,
+        null,
+      );
+      content.return = fiber;
+      fiber.child = content;
+      return mount(content, hostContext, container, renderLanes);
+    }
+    case OffscreenComponent: {
+      if (isCurrentTreeHidden()) {
+        return false;
+      }
+      fiber.flags = LayoutStatic | PassiveStatic;
+      fiber.stateNode = createOffscreenInstance(
+        OffscreenVisible | OffscreenPassiveEffectsConnected,
+      );
+      return mountChildren(
+        fiber,
+        props.children,
+        hostContext,
+        container,
+        renderLanes,
+      );
+    }
+    default:
       return false;
   }
+}
+
+function createInstancesOfChildren(
+  fiber: Fiber,
+  hostContext: HostContext,
+  container: Container,
+): void {
+  let subtreeFlags: Flags = NoFlags;
+  let child = fiber.child;
+  while (child !== null) {
+    if (__DEV__) {
+      runWithFiberInDEV(child, createInstances, child, hostContext, container);
+    } else {
+      createInstances(child, hostContext, container);
+    }
+    subtreeFlags |= getFlagsOfTree(child);
+    child = child.sibling;
+  }
+  fiber.subtreeFlags = subtreeFlags;
 }
 
 function createInstances(
@@ -321,29 +420,13 @@ function createInstances(
     return;
   }
   const isElement = fiber.tag === HostComponent;
-  let child = fiber.child;
-  let subtreeFlags: Flags = NoFlags;
-  if (child !== null) {
-    const childContext = isElement
+  createInstancesOfChildren(
+    fiber,
+    isElement && fiber.child !== null
       ? getChildHostContext(hostContext, fiber.type)
-      : hostContext;
-    while (child !== null) {
-      if (__DEV__) {
-        runWithFiberInDEV(
-          child,
-          createInstances,
-          child,
-          childContext,
-          container,
-        );
-      } else {
-        createInstances(child, childContext, container);
-      }
-      subtreeFlags |= getFlagsOfTree(child);
-      child = child.sibling;
-    }
-  }
-  fiber.subtreeFlags = subtreeFlags;
+      : hostContext,
+    container,
+  );
   if (isElement) {
     const {type, pendingProps: props} = fiber;
     const instance = createInstance(type, props, container, hostContext, fiber);

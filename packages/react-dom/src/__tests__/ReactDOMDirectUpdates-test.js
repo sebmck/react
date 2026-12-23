@@ -44,6 +44,30 @@ describe('ReactDOMDirectUpdates', () => {
 
   const render = element => act(() => root.render(element));
 
+  // Whether an element needs a second fiber for an update. It's gone again after that.
+  async function needsFiber(node, update) {
+    const fiber =
+      node[Object.keys(node).find(name => name.startsWith('__reactFiber'))];
+    let didGetOne = false;
+    let alternate = fiber.alternate;
+    Object.defineProperty(fiber, 'alternate', {
+      configurable: true,
+      get: () => alternate,
+      set(next) {
+        didGetOne = didGetOne || next !== null;
+        alternate = next;
+      },
+    });
+    await update();
+    Object.defineProperty(fiber, 'alternate', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: alternate,
+    });
+    return didGetOne;
+  }
+
   // How often an update looks at where the rows are. Times would depend on the machine.
   async function countReadsOfRows(App, count) {
     const list = document.createElement('div');
@@ -4806,5 +4830,365 @@ describe('ReactDOMDirectUpdates', () => {
       expect(container.textContent).toBe(`${count}done`);
     }
     expect(fibers).toBe(0);
+  });
+
+  describe('removes something with a boundary in it', () => {
+    let log;
+    const Effects = ({name}) => {
+      React.useInsertionEffect(() => () => log.push(`insertion ${name}`), []);
+      React.useLayoutEffect(() => () => log.push(`layout ${name}`), []);
+      React.useEffect(() => () => log.push(`effect ${name}`), []);
+      return (
+        <i ref={React.useCallback(() => () => log.push(`ref ${name}`), [])} />
+      );
+    };
+    let Cleanup;
+    const createData = () => {
+      let resolve;
+      const data = new Promise(r => (resolve = r));
+      return {data, resolve};
+    };
+    const Data = ({data}) => <b>{data === null ? 'text' : React.use(data)}</b>;
+
+    beforeEach(() => {
+      log = [];
+      Cleanup = class extends React.Component {
+        componentWillUnmount() {
+          log.push('class');
+        }
+        render() {
+          return this.props.children;
+        }
+      };
+    });
+
+    const parts = {
+      'a boundary': () => (
+        <React.Suspense fallback="waiting">
+          <Effects name="a" />
+          <Cleanup>
+            <Effects name="b" />
+          </Cleanup>
+        </React.Suspense>
+      ),
+      'a boundary in a boundary': () => (
+        <React.Suspense fallback="waiting">
+          <Effects name="a" />
+          <React.Suspense fallback="waiting">
+            <Effects name="b" />
+          </React.Suspense>
+        </React.Suspense>
+      ),
+      'an Activity': () => (
+        <React.Activity>
+          <Effects name="a" />
+        </React.Activity>
+      ),
+      'a hidden Activity in a boundary': () => (
+        <React.Suspense fallback="waiting">
+          <Effects name="a" />
+          <React.Activity mode="hidden">
+            <Effects name="b" />
+          </React.Activity>
+        </React.Suspense>
+      ),
+    };
+    Object.keys(parts).forEach(name => {
+      it(`${name}, with the same cleanups as if the root is removed`, async () => {
+        const Part = parts[name];
+        const App = ({isOpen, value}) => (
+          <main title={value}>
+            {isOpen ? (
+              <section>
+                <Part />
+              </section>
+            ) : null}
+            <p>{value}</p>
+          </main>
+        );
+        await render(<App isOpen={true} value="1" />);
+        log = [];
+        await render(<App isOpen={false} value="2" />);
+        const removed = log;
+        expect(container.innerHTML).toBe('<main title="2"><p>2</p></main>');
+        // The same, but the root is removed.
+        await render(<App isOpen={true} value="1" />);
+        log = [];
+        await act(() => root.unmount());
+        expect(removed).toEqual(log);
+        expect(removed.length).toBeGreaterThan(0);
+        root = ReactDOMClient.createRoot(container);
+      });
+    });
+
+    it('that waits, or that waited before', async () => {
+      const first = createData();
+      const App = ({isOpen, data}) => (
+        <main>
+          <p>{String(isOpen)}</p>
+          {isOpen ? (
+            <section>
+              <React.Suspense fallback="waiting">
+                <Data data={data} />
+              </React.Suspense>
+            </section>
+          ) : null}
+        </main>
+      );
+      // Its content is there, but what it waited for before isn't.
+      await render(<App isOpen={true} data={first.data} />);
+      expect(container.textContent).toBe('truewaiting');
+      await render(<App isOpen={true} data={null} />);
+      expect(container.textContent).toBe('truetext');
+      expect(
+        await needsFiber(container.firstChild, () =>
+          render(<App isOpen={false} data={null} />),
+        ),
+      ).toBe(false);
+      expect(container.innerHTML).toBe('<main><p>false</p></main>');
+      await act(() => first.resolve('late'));
+      expect(container.innerHTML).toBe('<main><p>false</p></main>');
+
+      // It still waits.
+      const second = createData();
+      await render(<App isOpen={true} data={second.data} />);
+      expect(container.textContent).toBe('truewaiting');
+      await render(<App isOpen={false} data={second.data} />);
+      expect(container.innerHTML).toBe('<main><p>false</p></main>');
+      await act(() => second.resolve('late'));
+      expect(container.innerHTML).toBe('<main><p>false</p></main>');
+      await render(<App isOpen={true} data={second.data} />);
+      expect(container.textContent).toBe('truelate');
+    });
+  });
+
+  describe('adds something with a boundary in it', () => {
+    let log;
+    let outside;
+
+    beforeEach(() => {
+      log = [];
+      outside = document.createElement('div');
+      document.body.appendChild(outside);
+    });
+
+    afterEach(() => {
+      document.body.removeChild(outside);
+    });
+
+    const Effects = ({name}) => {
+      React.useInsertionEffect(() => {
+        log.push(`insertion ${name}`);
+      }, []);
+      React.useLayoutEffect(() => {
+        log.push(`layout ${name} ${outside.textContent}`);
+      }, []);
+      React.useEffect(() => {
+        log.push(`effect ${name}`);
+      }, []);
+      const ref = React.useCallback(node => {
+        log.push(`ref ${name} ${node !== null && node.isConnected}`);
+      }, []);
+      return <i ref={ref}>{name}</i>;
+    };
+    const Toggle = ({isOpen, children}) => (
+      <main>
+        <p>{String(isOpen)}</p>
+        {isOpen ? <section>{children}</section> : null}
+      </main>
+    );
+    const parts = {
+      'a boundary': () => (
+        <React.Suspense fallback="waiting">
+          <Effects name="a" />
+          <b>text</b>
+          <Effects name="b" />
+        </React.Suspense>
+      ),
+      'a boundary in a boundary': () => (
+        <React.Suspense fallback="waiting">
+          <Effects name="a" />
+          <React.Suspense fallback="waiting">
+            <Effects name="b" />
+          </React.Suspense>
+        </React.Suspense>
+      ),
+    };
+    Object.keys(parts).forEach(name => {
+      it(`${name}, like when the page opens`, async () => {
+        const content = parts[name];
+        await render(<Toggle isOpen={true}>{content()}</Toggle>);
+        const expected = [log.slice(), container.innerHTML, outside.innerHTML];
+        await act(() => root.unmount());
+        root = ReactDOMClient.createRoot(container);
+        await render(<Toggle isOpen={false}>{content()}</Toggle>);
+        log = [];
+        expect(
+          await needsFiber(container.firstChild, () =>
+            render(<Toggle isOpen={true}>{content()}</Toggle>),
+          ),
+        ).toBe(false);
+        expect([log, container.innerHTML, outside.innerHTML]).toEqual(expected);
+        expect(
+          await needsFiber(container.firstChild, () =>
+            render(<Toggle isOpen={false}>{content()}</Toggle>),
+          ),
+        ).toBe(false);
+        expect(container.innerHTML).toBe('<main><p>false</p></main>');
+        expect(outside.innerHTML).toBe('');
+      });
+    });
+
+    // @gate enableCPUSuspense
+    it('a boundary that shows its fallback first', async () => {
+      const App = ({isOpen}) => (
+        <Toggle isOpen={isOpen}>
+          <React.Suspense defer={true} fallback="waiting">
+            <b>text</b>
+          </React.Suspense>
+        </Toggle>
+      );
+      await render(<App isOpen={false} />);
+      await act(() => {
+        ReactDOM.flushSync(() => root.render(<App isOpen={true} />));
+        expect(container.textContent).toBe('truewaiting');
+      });
+      expect(container.textContent).toBe('truetext');
+    });
+
+    // Production builds have no warnings, so this has no gate.
+    it('a boundary with a wrong prop', async () => {
+      const {assertConsoleErrorDev} = require('internal-test-utils');
+      const App = ({isOpen}) => (
+        <Toggle isOpen={isOpen}>
+          <React.Suspense unstable_throttle="soon" fallback="waiting">
+            <b>text</b>
+          </React.Suspense>
+        </Toggle>
+      );
+      await render(<App isOpen={false} />);
+      await render(<App isOpen={true} />);
+      assertConsoleErrorDev(
+        gate(flags => flags.enableSuspenseThrottleConfig)
+          ? [
+              'The `unstable_throttle` prop on <Suspense> must be a finite number greater ' +
+                'than or equal to 0, but received `string`. The default throttle will be ' +
+                'used instead.\n    in Suspense (at **)\n    in App (at **)',
+            ]
+          : [],
+      );
+      expect(container.textContent).toBe('truetext');
+    });
+
+    // @gate enableSuspenseList
+    it('a boundary in a list that waits as a whole', async () => {
+      const never = new Promise(() => {});
+      const Waits = () => React.use(never);
+      const App = ({isOpen}) => (
+        <React.unstable_SuspenseList revealOrder="together">
+          <Toggle key="1" isOpen={isOpen}>
+            <React.Suspense fallback="first waits">
+              <b>first</b>
+            </React.Suspense>
+          </Toggle>
+          <React.Suspense key="2" fallback=" second waits">
+            <Waits />
+          </React.Suspense>
+        </React.unstable_SuspenseList>
+      );
+      await render(<App isOpen={false} />);
+      await render(<App isOpen={true} />);
+      expect(container.textContent).toBe('truefirst waits second waits');
+    });
+
+    // @gate enableSuspenseList
+    it('a boundary in a fallback, in a list that waits as a whole', async () => {
+      const never = new Promise(() => {});
+      const Waits = () => React.use(never);
+      let setIsOpen;
+      const Fallback = () => {
+        const [isOpen, _setIsOpen] = React.useState(false);
+        setIsOpen = _setIsOpen;
+        return (
+          <Toggle isOpen={isOpen}>
+            <React.Suspense fallback=" inner waits">
+              <b> inner</b>
+            </React.Suspense>
+          </Toggle>
+        );
+      };
+      const App = ({value}) => (
+        <React.unstable_SuspenseList revealOrder="together">
+          <React.Suspense key="1" fallback={<Fallback />}>
+            <Waits />
+          </React.Suspense>
+          <React.Suspense key="2" fallback={` second waits ${value}`}>
+            <Waits />
+          </React.Suspense>
+        </React.unstable_SuspenseList>
+      );
+      await render(<App value={1} />);
+      await act(() => {
+        setIsOpen(true);
+        root.render(<App value={2} />);
+      });
+      expect(container.textContent).toBe('true inner waits second waits 2');
+    });
+
+    it('that waits, or throws', async () => {
+      let resolve;
+      const data = new Promise(r => (resolve = r));
+      const Data = () => <b>{React.use(data)}</b>;
+      const content = (
+        <>
+          <Effects name="a" />
+          {ReactDOM.createPortal(<Effects name="b" />, outside)}
+          <React.Suspense fallback={<i>waiting</i>}>
+            <Effects name="c" />
+            <Data />
+          </React.Suspense>
+        </>
+      );
+      await render(<Toggle isOpen={false}>{content}</Toggle>);
+      await render(<Toggle isOpen={true}>{content}</Toggle>);
+      expect(container.textContent).toBe('trueawaiting');
+      expect(outside.textContent).toBe('b');
+      await act(() => resolve('text'));
+      expect(container.querySelector('section').lastChild.textContent).toBe(
+        'text',
+      );
+      expect(outside.textContent).toBe('b');
+      expect(log.filter(entry => entry === 'effect b').length).toBe(1);
+      expect(log.filter(entry => entry === 'effect c').length).toBe(1);
+
+      class Boundary extends React.Component {
+        state = {error: null};
+        static getDerivedStateFromError(error) {
+          return {error};
+        }
+        render() {
+          return this.state.error !== null
+            ? this.state.error.message
+            : this.props.children;
+        }
+      }
+      const Throws = () => {
+        throw new Error('no');
+      };
+      const broken = (
+        <Boundary>
+          {ReactDOM.createPortal(
+            <p>
+              <Throws />
+            </p>,
+            outside,
+          )}
+        </Boundary>
+      );
+      await render(<Toggle isOpen={false}>{broken}</Toggle>);
+      await render(<Toggle isOpen={true}>{broken}</Toggle>);
+      expect(container.textContent).toBe('trueno');
+      expect(outside.innerHTML).toBe('');
+    });
   });
 });
