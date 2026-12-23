@@ -136,6 +136,7 @@ import {
   SomeRetryLane,
   includesSomeLane,
   includesOnlyRetries,
+  includesOnlyRetriesOrOffscreen,
   laneToLanes,
   removeLanes,
   mergeLanes,
@@ -211,7 +212,7 @@ import {
   reuseHiddenContextOnStack,
   isCurrentTreeHidden,
 } from './ReactFiberHiddenContext';
-import {findFirstSuspended} from './ReactFiberSuspenseComponent';
+import {findFirstSuspended, canBeLeftOut} from './ReactFiberSuspenseComponent';
 import {
   hasChangedProvider,
   pushProvider,
@@ -269,6 +270,7 @@ import {
   peekDeferredLane,
   markSuspenseListRetry,
   shouldThrottleSuspenseReveal,
+  trackSuspenseListReveal,
 } from './ReactFiberWorkLoop';
 import {enqueueConcurrentRenderForLane} from './ReactFiberConcurrentUpdates';
 import {
@@ -1091,7 +1093,7 @@ export function updateDehydratedActivityComponent(
   activityState: ActivityState,
   renderLanes: Lanes,
 ): null | Fiber {
-  markDehydratedBoundary(workInProgress);
+  markDehydratedBoundary(current, workInProgress);
   // We'll handle suspending since if something suspends we can just leave
   // it dehydrated. We push early and then pop if we enter non-dehydrated attempts.
   pushDehydratedActivitySuspenseHandler(workInProgress);
@@ -2413,7 +2415,14 @@ function updateSuspenseComponent(
       workInProgress.memoizedState = SUSPENDED_MARKER;
 
       return bailoutOffscreenComponent(null, primaryChildFragment);
-    } else if (enableCPUSuspense && nextProps.defer === true) {
+    } else if (
+      enableCPUSuspense &&
+      nextProps.defer === true &&
+      !(
+        includesOnlyRetriesOrOffscreen(renderLanes) &&
+        canBeLeftOut(workInProgress)
+      )
+    ) {
       // This is a CPU-bound tree. Skip this tree and show a placeholder to
       // unblock the surrounding content. Then immediately retry after the
       // initial commit.
@@ -2834,7 +2843,7 @@ export function updateDehydratedSuspenseComponent(
   suspenseState: SuspenseState,
   renderLanes: Lanes,
 ): null | Fiber {
-  markDehydratedBoundary(workInProgress);
+  markDehydratedBoundary(current, workInProgress);
   if (!didSuspend) {
     // This is the first render pass. Attempt to hydrate.
     pushPrimaryTreeSuspenseHandler(workInProgress);
@@ -3094,7 +3103,12 @@ function propagateSuspenseContextChange(list: Fiber, renderLanes: Lanes): void {
       if (state !== null) {
         scheduleContextWorkOnFiber(node, renderLanes, list);
       }
-    } else if (node.tag === SuspenseListComponent) {
+    } else if (
+      node.tag === SuspenseListComponent &&
+      // Otherwise it doesn't know that something in it was forced to show a fallback. That
+      // happens if it only passed on the context, and always for revealOrder="independent".
+      (node.flags & DidCapture) !== NoFlags
+    ) {
       // If the tail is hidden there might not be an Suspense boundaries
       // to schedule work on. In this case we have to schedule it on the
       // list itself.
@@ -3272,6 +3286,7 @@ function initSuspenseListRenderState(
     renderState.tailMode = tailMode;
     renderState.treeForkCount = treeForkCount;
   }
+  trackSuspenseListReveal(workInProgress.memoizedState, false);
 }
 
 function reverseChildren(fiber: Fiber): void {
@@ -3344,7 +3359,20 @@ function updateSuspenseListComponent(
     }
   }
 
-  switch (revealOrder) {
+  let renderOrder = revealOrder;
+  if (
+    getIsHydrating() &&
+    (revealOrder === 'backwards' || revealOrder === 'unstable_legacy-backwards')
+  ) {
+    // The rows are in the HTML already, so they have to hydrate in the order that they have
+    // there. Nothing is revealed by that. What's still a fallback has its own retry.
+    if (revealOrder === 'backwards') {
+      reverseChildren(workInProgress);
+    }
+    renderOrder = 'forwards';
+  }
+
+  switch (renderOrder) {
     case 'backwards': {
       // We're going to find the first row that has existing content.
       // We are also going to reverse the order of anything in the existing content
@@ -4084,6 +4112,7 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
         renderState.rendering = null;
         renderState.tail = null;
         renderState.lastEffect = null;
+        trackSuspenseListReveal(renderState, false);
       }
       pushSuspenseListContext(workInProgress, isFallbackForced());
 

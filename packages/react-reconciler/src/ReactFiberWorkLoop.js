@@ -17,7 +17,10 @@ import type {
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Lanes, Lane} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
-import type {SuspenseState} from './ReactFiberSuspenseComponent';
+import type {
+  SuspenseListRenderState,
+  SuspenseState,
+} from './ReactFiberSuspenseComponent';
 import type {OffscreenInstance} from './ReactFiberOffscreenComponent';
 import type {SuspenseProps} from 'shared/ReactTypes';
 import {
@@ -162,6 +165,7 @@ import {
   ShouldSuspendCommit,
   MaySuspendCommit,
   ScheduleRetry,
+  ShouldCapture,
   PassiveTransitionMask,
 } from './ReactFiberFlags';
 import {
@@ -392,6 +396,7 @@ import {
   getSuspenseHandler,
   getShellBoundary,
 } from './ReactFiberSuspenseContext';
+import {canBeLeftOut} from './ReactFiberSuspenseComponent';
 import {
   addChildrenWithWork,
   resetChildReconcilerOnUnwind,
@@ -1244,6 +1249,12 @@ function recoverFromConcurrentError(
   // The error may have been caused by a data race, so render everything again.
   discardUncommittedRenders(root);
 
+  if (enableSuspenseThrottleConfig) {
+    // Boundaries that this left for later still have to wait. Otherwise nothing could be
+    // shown yet, and it would render again right away, until the last one is due.
+    root.pendingRevealThrottleCutoff = workInProgressRootRevealThrottleCutoff;
+  }
+
   const wasRootDehydrated = supportsHydration && isRootDehydrated(root);
   if (wasRootDehydrated) {
     // The shell failed to hydrate. Set a flag to force a client rendering
@@ -1335,7 +1346,8 @@ function recoverFromConcurrentError(
 
 export function queueRecoverableErrors(errors: Array<CapturedValue<mixed>>) {
   if (workInProgressRootRecoverableErrors === null) {
-    workInProgressRootRecoverableErrors = errors;
+    // The array also belongs to a boundary.
+    workInProgressRootRecoverableErrors = errors.slice();
   } else {
     // $FlowFixMe[method-unbinding]
     workInProgressRootRecoverableErrors.push.apply(
@@ -1974,12 +1986,13 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
     includesBlockingLane(entangledLanes) ||
     isGestureRender(lanes) ||
     workInProgressSuspendedReason === SuspendedOnError ||
-    workInProgressRootRecoverableErrors !== null ||
     workInProgressRootRenderPhaseUpdatedLanes !== NoLanes ||
     // Some boundaries wait for the next retry, and that has to look at all of them.
     (enableSuspenseThrottleConfig &&
       workInProgressRootRevealThrottleCutoff !== -1) ||
-    getIsHydrating()
+    // A boundary that's hydrating starts over, but the page around it doesn't.
+    ((getIsHydrating() || workInProgressRootRecoverableErrors !== null) &&
+      isRootDehydrated(root))
   ) {
     return null;
   }
@@ -2003,6 +2016,10 @@ function getPausableRender(root: FiberRoot, lanes: Lanes): PausedRender | null {
 // The render got to the end. It may still not commit, for example because
 // something suspended. But it may also commit later, while another root renders.
 function markRenderFinished(root: FiberRoot, lanes: Lanes): void {
+  // $FlowFixMe[invalid-compare] it's null in an app that never hydrates.
+  if (hydration !== null) {
+    hydration.queueErrorsBeforePause();
+  }
   root.finishedRender =
     // After an error, all of it renders again.
     workInProgressRootConcurrentErrors === null
@@ -2051,6 +2068,10 @@ function pauseUncommittedRenders(root: FiberRoot): void {
     );
     if (interrupted !== null) {
       pauseRender(interruptedRoot, interrupted, workInProgress);
+    }
+    // $FlowFixMe[invalid-compare] it's null in an app that never hydrates.
+    if (hydration !== null && workInProgressSuspendedReason === NotSuspended) {
+      hydration.markInterrupted(interruptedRoot, workInProgress);
     }
   }
   const finished = root.finishedRender;
@@ -2567,7 +2588,16 @@ export function shouldRemainOnPreviousScreen(): boolean {
     // that suspending the work loop won't block an actual update, because
     // retries don't "update" anything; they fill in fallbacks that were left
     // behind by a previous transition.
-    return handler === getShellBoundary();
+    //
+    // A new row of a SuspenseList can also be directly in a boundary that shows its content.
+    // A retry never replaces that with a fallback, so it would wait forever.
+    return (
+      handler === getShellBoundary() ||
+      canBeLeftOut(handler) ||
+      (handler.tag === SuspenseComponent &&
+        handler.alternate !== null &&
+        handler.alternate.memoizedState === null)
+    );
   }
 
   // For all other Lanes besides Transitions and Retries, we should not wait
@@ -2996,15 +3026,26 @@ export function canPauseRender(): boolean {
   return isRenderingConcurrently;
 }
 
+function shouldFinishHydrating(): boolean {
+  return (
+    // $FlowFixMe[invalid-compare] it's null in an app that never hydrates.
+    hydration !== null &&
+    hydration.isStarved(workInProgressRoot, workInProgress)
+  );
+}
+
 export function shouldPauseRender(): boolean {
-  return isRenderingConcurrently && shouldYield();
+  return isRenderingConcurrently && shouldYield() && !shouldFinishHydrating();
 }
 
 /** @noinline */
 function workLoopConcurrentByScheduler() {
   isRenderingConcurrently = true;
   // Perform work until Scheduler asks us to yield
-  while (workInProgress !== null && !shouldYield()) {
+  while (
+    workInProgress !== null &&
+    (!shouldYield() || shouldFinishHydrating())
+  ) {
     // $FlowFixMe[incompatible-type] flow doesn't know that shouldYield() is side-effect free
     performUnitOfWork(workInProgress);
   }
@@ -3615,9 +3656,13 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
       // happen synchronously.
       returnFiber.flags |= Incomplete;
       returnFiber.subtreeFlags = NoFlags;
-      if ((returnFiber.flags & DirectUpdate) === NoFlags) {
+      if (
+        (returnFiber.flags & DirectUpdate) === NoFlags &&
+        (returnFiber.tag !== SuspenseListComponent ||
+          (returnFiber.flags & ShouldCapture) === NoFlags)
+      ) {
         returnFiber.deletions = null;
-      }
+      } // Otherwise it goes on without the new row, and doesn't look at its children again.
     }
 
     if (!skipSiblings) {
@@ -5654,6 +5699,24 @@ export function trackSuspenseBoundaryRetry(
       time,
     );
     workInProgressRootLastReveal = Math.max(workInProgressRootLastReveal, time);
+  }
+}
+
+// A SuspenseList can go through its rows again, and then doesn't show what was ready.
+export function trackSuspenseListReveal(
+  renderState: SuspenseListRenderState,
+  isSecondPass: boolean,
+): void {
+  if (enableSuspenseThrottleConfig) {
+    if (isSecondPass && renderState.revealTimesBefore !== undefined) {
+      [workInProgressRootFirstReveal, workInProgressRootLastReveal] =
+        renderState.revealTimesBefore;
+    } else {
+      renderState.revealTimesBefore = [
+        workInProgressRootFirstReveal,
+        workInProgressRootLastReveal,
+      ];
+    }
   }
 }
 

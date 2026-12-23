@@ -15,6 +15,7 @@ import {
   createRequest,
   startWork,
   startFlowing,
+  sendWholePageIfReady,
   abort,
 } from 'react-server/src/ReactFizzServer';
 
@@ -82,6 +83,8 @@ function renderToStringImpl(
   // If anything suspended and is still pending, we'll abort it before writing.
   // That way we write only client-rendered boundaries from the start.
   abort(request, abortReason);
+  // It can't be sent in pieces, so nothing has to be moved into place by scripts later.
+  sendWholePageIfReady(request);
   startFlowing(request, destination);
   if (didFatal && fatalError !== abortReason) {
     throw fatalError;

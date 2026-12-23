@@ -221,9 +221,6 @@ module.exports = {
       'react-aria': {
         cores: 8,
         command: `jest ${JEST}`,
-        different: {
-          'autoFocus works on every element': ['Picker closing closes on blur'],
-        },
       },
     },
   },

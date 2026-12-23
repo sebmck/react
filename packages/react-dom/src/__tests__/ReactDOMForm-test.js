@@ -471,6 +471,154 @@ describe('ReactDOMForm', () => {
     expect(innerCalled).toBe(1);
   });
 
+  // https://github.com/sebmck/react/issues/9
+  describe('in a portal', () => {
+    let outside;
+    let log;
+
+    beforeEach(() => {
+      outside = document.createElement('div');
+      document.body.appendChild(outside);
+      log = [];
+    });
+
+    afterEach(() => {
+      document.body.removeChild(outside);
+    });
+
+    const addTag = data => {
+      log.push('add ' + data.get('tag'));
+    };
+
+    async function render(element) {
+      const root = ReactDOMClient.createRoot(container);
+      await act(() => root.render(element));
+    }
+
+    it('runs the action if an outer form prevents its own submission', async () => {
+      function Status() {
+        const {pending, data} = useFormStatus();
+        return pending ? 'Adding ' + data.get('tag') : 'Idle';
+      }
+      const inner = React.createRef();
+      let finish;
+      await render(
+        <form
+          onSubmit={e => {
+            log.push('outer');
+            e.preventDefault();
+            log.push(e.isDefaultPrevented(), e.nativeEvent.defaultPrevented);
+          }}>
+          {ReactDOM.createPortal(
+            <form
+              ref={inner}
+              action={async data => {
+                addTag(data);
+                await new Promise(resolve => (finish = resolve));
+              }}>
+              <input name="tag" defaultValue="new" />
+              <Status />
+            </form>,
+            outside,
+          )}
+        </form>,
+      );
+      await submit(inner.current);
+      expect(log).toEqual(['outer', true, true, 'add new']);
+      expect(inner.current.textContent).toBe('Adding new');
+      await act(() => finish());
+      expect(inner.current.textContent).toBe('Idle');
+    });
+
+    it('ignores everything that was only prevented around the portal', async () => {
+      const inner = React.createRef();
+      const middle = document.createElement('div');
+      outside.appendChild(middle);
+      const prevent = name => e => {
+        log.push(name);
+        // Some libraries have their own reference to the event of the browser.
+        (name === 'capture' ? e.nativeEvent : e).preventDefault();
+      };
+      await render(
+        <form onSubmitCapture={prevent('capture')} onSubmit={prevent('outer')}>
+          {ReactDOM.createPortal(
+            <div onSubmit={prevent('middle')}>
+              {ReactDOM.createPortal(
+                <form ref={inner} action={addTag}>
+                  <input name="tag" defaultValue="new" />
+                </form>,
+                outside,
+              )}
+            </div>,
+            middle,
+          )}
+        </form>,
+      );
+      await submit(inner.current);
+      expect(log).toEqual(['capture', 'middle', 'outer', 'add new']);
+    });
+
+    it('runs the action of a button', async () => {
+      const button = React.createRef();
+      await render(
+        <form onSubmit={e => e.preventDefault()}>
+          {ReactDOM.createPortal(
+            <form>
+              <input name="tag" defaultValue="new" />
+              <button ref={button} formAction={addTag} />
+            </form>,
+            outside,
+          )}
+        </form>,
+      );
+      await submit(button.current);
+      expect(log).toEqual(['add new']);
+    });
+
+    it('does not run the action if something in the portal prevents it', async () => {
+      const prevent = e => e.preventDefault();
+      const forms = [];
+      const addForm = node => {
+        if (node !== null) {
+          forms.push(node);
+        }
+      };
+      const inPortal = children => (
+        <form onSubmitCapture={prevent} onSubmit={prevent}>
+          {ReactDOM.createPortal(children, outside)}
+        </form>
+      );
+      await render(
+        <>
+          {inPortal(<form ref={addForm} action={addTag} onSubmit={prevent} />)}
+          {inPortal(
+            <div onSubmitCapture={e => e.nativeEvent.preventDefault()}>
+              <form ref={addForm} action={addTag} />
+            </div>,
+          )}
+          {inPortal(<form ref={addForm} action={addTag} />)}
+        </>,
+      );
+      forms[2].addEventListener('submit', prevent);
+      expect(forms.length).toBe(3);
+      await submit(forms[0]);
+      await submit(forms[1]);
+      await submit(forms[2]);
+      expect(log).toEqual([]);
+    });
+
+    it('lets an outer form stop one that the browser would submit', async () => {
+      const inner = React.createRef();
+      await render(
+        <form onSubmit={e => e.preventDefault()}>
+          {ReactDOM.createPortal(<form ref={inner} action="/tags" />, outside)}
+        </form>,
+      );
+      // This throws if the browser would go to another page.
+      await submit(inner.current);
+    });
+  });
+
   it('can read the clicked button in the formdata event', async () => {
     const inputRef = React.createRef();
     const buttonRef = React.createRef();

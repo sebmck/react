@@ -57,7 +57,6 @@ import {
 
 import {
   createWorkInProgress,
-  resetWorkInProgress,
   createFiberFromElement,
   createFiberFromFragment,
   createFiberFromText,
@@ -2097,16 +2096,6 @@ export function cloneChildFibers(workInProgress: Fiber): void {
     newChild.return = workInProgress;
   }
   newChild.sibling = null;
-}
-
-// Reset a workInProgress child set to prepare it for a second pass.
-/** @noinline */
-export function resetChildFibers(workInProgress: Fiber, lanes: Lanes): void {
-  let child = workInProgress.child;
-  while (child !== null) {
-    resetWorkInProgress(child, lanes);
-    child = child.sibling;
-  }
 }
 
 function validateSuspenseListNestedChild(childSlot: mixed, index: number) {

@@ -16,6 +16,7 @@ import {
   createRequest as createFizzRequest,
   startWork as startFizzWork,
   startFlowing as startFizzFlowing,
+  sendWholePageIfReady as sendWholeFizzPageIfReady,
   attachAbortSignal as attachFizzAbortSignal,
 } from 'react-server/src/ReactFizzServer';
 
@@ -66,6 +67,12 @@ export function experimental_renderToHTML(
       options ? options.identifierPrefix : undefined,
       undefined,
     );
+    function onAllReady() {
+      // There are no scripts in this HTML that could move something into place later, so it
+      // can only be written once all of it is there.
+      sendWholeFizzPageIfReady(fizzRequest);
+      startFizzFlowing(fizzRequest, fizzDestination);
+    }
     const fizzRequest = createFizzRequest(
       children,
       resumableState,
@@ -81,17 +88,16 @@ export function experimental_renderToHTML(
       Infinity,
       handleError,
       undefined,
+      onAllReady,
       undefined,
       undefined,
-      undefined,
-      undefined,
+      reject,
       undefined,
     );
     if (options && options.signal) {
       attachFizzAbortSignal(fizzRequest, options.signal);
     }
     startFizzWork(fizzRequest);
-    startFizzFlowing(fizzRequest, fizzDestination);
   });
 }
 

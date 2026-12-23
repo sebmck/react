@@ -153,18 +153,22 @@ export type PausedRender = {
   deletions: Map<Fiber, Array<Fiber>>,
   // Suspense boundaries that switched to their fallback, as they were before.
   boundaries: Map<Fiber, SuspenseBoundaryCheckpoint>,
-  // Boundaries that have to begin again. Those that weren't hydrated, because
+  // Boundaries that have to begin again. Those that aren't hydrated yet, because
   // what was decided about them, like whether to give up on hydrating, may be
   // different now. Those that suspended, but can't go back to a checkpoint. And those
   // that handled an error, because it may be gone, or has to be reported again.
   boundariesToRestart: Set<Fiber>,
+  // Permanent fibers of boundaries that finished hydrating before a pause. If something in
+  // one changed since, all of it hydrates again, because nothing in it can be used for
+  // another place in the HTML.
+  hydratedBoundaries: Set<Fiber>,
   // Contexts that another tree changed since, and whether external stores were
   // read. Those can have changed without a change to the nodes that read them.
   changedContexts: Set<ReactContext<any>>,
   didReadStore: boolean,
   // What was mounting in boundaries that show their fallback instead, since the
   // last pause.
-  behindFallback: Map<Fiber, Fiber>,
+  behindFallback: Map<Fiber, MountsByParent>,
   // Fibers of this render whose node has another one now, although what's around the
   // node may not. Then nothing leads to them from there, see connectToPermanent.
   replacedWork: Set<Fiber>,
@@ -232,6 +236,9 @@ const childrenToReuse: Map<Fiber, Fiber> = new Map();
 // The same for those that were mounting. They have no current fiber, so they're
 // found by their parent, and their key or index in it.
 const mountsToReuse: Map<Fiber, Map<string | number, Fiber>> = new Map();
+// What was kept behind the fallback of a boundary that renders its content again. It's
+// only checked once its parent renders, because that's when it has the right contexts.
+let mountsBehindFallback: MountsByParent = new Map();
 
 // Whether the children of a node can continue without the node beginning again.
 // pushResumedWork has to push the same as beginWork did.
@@ -253,11 +260,9 @@ function canContinueInside(fiber: Fiber): boolean {
     case Profiler:
       return true;
     case ActivityComponent:
-      // Not dehydrated.
-      return fiber.memoizedState === null;
     case SuspenseComponent:
     case OffscreenComponent: {
-      // Showing its primary children, and did so before.
+      // Showing its primary children, and did so before. It may have just hydrated.
       const current = fiber.alternate;
       return (
         fiber.memoizedState === null &&
@@ -300,6 +305,7 @@ function createCollections(render: PausedRender): void {
     render.deletions = new Map();
     render.boundaries = new Map();
     render.boundariesToRestart = new Set();
+    render.hydratedBoundaries = new Set();
     render.changedContexts = new Set();
     render.behindFallback = new Map();
     render.mountsWithHooks = new WeakSet();
@@ -536,7 +542,7 @@ function markNotStarted(firstSibling: Fiber | null): void {
   }
 }
 
-function isDehydrated(boundary: Fiber | null): boolean {
+export function isDehydrated(boundary: Fiber | null): boolean {
   return (
     boundary !== null &&
     boundary.memoizedState !== null &&
@@ -553,13 +559,54 @@ function keepMountedContent(boundary: Fiber): void {
     boundary.memoizedState === null &&
     !isDehydrated(boundary.alternate) &&
     primaryChild !== null &&
-    primaryChild.tag === OffscreenComponent &&
-    primaryChild.child !== null &&
-    primaryChild.child.alternate === null &&
-    (primaryChild.alternate === null || primaryChild.alternate.child === null)
+    primaryChild.tag === OffscreenComponent
   ) {
-    behindFallback.set(boundary, primaryChild.child);
+    const mounts: MountsByParent = new Map();
+    // An Offscreen that's new is recreated each time, so what's in it goes by the boundary.
+    collectMounts(primaryChild, getPermanentFiber(boundary), mounts);
+    if (mounts.size !== 0) {
+      behindFallback.set(boundary, mounts);
+    }
   }
+}
+
+// Finds what's new in content that may have been there before. Returns whether there's
+// anything.
+function collectMounts(
+  parent: Fiber,
+  permanentParent: Fiber,
+  mounts: MountsByParent,
+): boolean {
+  let mounted: null | Array<Fiber> = null;
+  let hasMounts = false;
+  let child = parent.child;
+  // The others are permanent fibers, because this render didn't get to them.
+  while (child !== null && child.renderId === currentRenderId) {
+    if (child.alternate === null) {
+      if (mounted === null) {
+        mounted = [];
+      }
+      mounted.push(child);
+    } else if (
+      // If it's complete, its flags say whether anything was placed in it.
+      ((child.mode & IncompleteMode) !== NoMode ||
+        (child.subtreeFlags & Placement) !== NoFlags) &&
+      // Its content is kept on its own.
+      !isShowingFallback(child) &&
+      // It decides what its rows show.
+      child.tag !== SuspenseListComponent &&
+      collectMounts(child, getPermanentFiber(child), mounts)
+    ) {
+      hasMounts = true;
+    }
+    child = child.sibling;
+  }
+  if (mounted !== null || hasMounts) {
+    // Also without any of its own, so that the next render gets to those inside of it.
+    mounts.set(permanentParent, mounted);
+    return true;
+  }
+  return false;
 }
 
 // Called when a boundary has captured something, before it begins again.
@@ -658,6 +705,15 @@ export function pauseRender(
     isDeferredRender(paused.lanes, paused.entangledLanes),
   );
   boundariesToRestart.forEach(boundary => {
+    const permanent = boundary.alternate;
+    if (
+      permanent !== null &&
+      isDehydrated(permanent) &&
+      boundary.memoizedState === null
+    ) {
+      paused.hydratedBoundaries.add(permanent);
+      return;
+    }
     boundary.mode |= NotStartedMode;
     markParentsIncomplete(boundary, visited);
   });
@@ -715,6 +771,9 @@ function forgetAttempt(): void {
   }
   if (mountsToReuse.size !== 0) {
     mountsToReuse.clear();
+  }
+  if (mountsBehindFallback.size !== 0) {
+    mountsBehindFallback = new Map();
   }
   setMounts(null);
 }
@@ -874,8 +933,29 @@ export function releasePausedRendersOnCommit(root: FiberRoot): void {
 }
 
 // Called when a boundary that isn't hydrated yet begins.
-export function markDehydratedBoundary(workInProgress: Fiber): void {
-  getAttempt().boundariesToRestart.add(workInProgress);
+export function markDehydratedBoundary(
+  current: Fiber,
+  workInProgress: Fiber,
+): void {
+  const {boundariesToRestart, hydratedBoundaries} = getAttempt();
+  boundariesToRestart.add(workInProgress);
+  hydratedBoundaries.delete(current);
+  // It may not go wrong again.
+  current.memoizedState.hydrationErrors = null;
+}
+
+function didHydrateBefore(resumed: PausedRender, boundary: Fiber): boolean {
+  return (
+    boundary.alternate !== null &&
+    resumed.hydratedBoundaries.has(boundary.alternate)
+  );
+}
+
+export function getBoundariesHydratedBeforePause(): Set<Fiber> | null {
+  // Without a pause, there may be no collections, see getAttemptToKeep.
+  return attempt !== null && attempt.hydratedBoundaries !== undefined
+    ? attempt.hydratedBoundaries
+    : null;
 }
 
 // Called when a component reads from an external store.
@@ -985,6 +1065,7 @@ function collectChildrenToReuse(
   if (
     child === null ||
     child.renderId !== workInProgress.renderId ||
+    didHydrateBefore(resumed, workInProgress) ||
     // They're already in an instance that is going to be replaced.
     (hasUnmountedInstance(workInProgress) &&
       !canMoveInitialChildren(workInProgress.type))
@@ -1081,7 +1162,10 @@ export function rememberReplacedWork(work: Fiber | null): void {
 }
 
 export function hasChildToReuse(current: Fiber): boolean {
-  return childrenToReuse.size !== 0 && childrenToReuse.has(current);
+  return (
+    (childrenToReuse.size !== 0 && childrenToReuse.has(current)) ||
+    (mountsBehindFallback.size !== 0 && mountsBehindFallback.has(current))
+  );
 }
 
 // Whether something that a component rendered with has changed since. That's only
@@ -1171,11 +1255,14 @@ function reuseOnlyChildren(
 // It's dropped if the boundary commits something else, if there was an error, and by
 // Fast Refresh. It's never used to hydrate, or kept from a boundary that isn't hydrated
 // yet, because it has its own nodes. If something in it changed since, only that
-// renders again, see continueBehindFallback.
+// renders again, see continueWithMounts.
 type KeptBehindFallback = {
   isDeferred: boolean,
-  firstChild: Fiber,
+  mounts: MountsByParent,
 };
+
+// By the permanent fiber of the parent. Null if there are only some further down.
+type MountsByParent = Map<Fiber, null | Array<Fiber>>;
 
 // By the permanent fiber of the boundary.
 let keptBehindFallback: WeakMap<Fiber, KeptBehindFallback> = new WeakMap();
@@ -1195,11 +1282,11 @@ function keepBehindFallbacks(render: PausedRender, isDeferred: boolean): void {
     // Nothing suspended.
     return;
   }
-  behindFallback.forEach((firstChild, boundary) => {
+  behindFallback.forEach((mounts, boundary) => {
     if (boundary.memoizedState !== null) {
       keptBehindFallback.set(getPermanentFiber(boundary), {
         isDeferred,
-        firstChild,
+        mounts,
       });
     }
   });
@@ -1263,9 +1350,8 @@ function isWaiting(boundary: Fiber): boolean {
 }
 
 // Called when a boundary renders its children again after it showed its fallback.
-// From here on, this render continues with what was kept.
 /** @noinline */
-function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
+function continueBehindFallback(boundary: Fiber): void {
   const kept = keptBehindFallback.get(boundary);
   if (kept === undefined) {
     return;
@@ -1274,19 +1360,29 @@ function continueBehindFallback(boundary: Fiber, parent: Fiber): void {
   if (kept.isDeferred !== isCurrentRenderDeferred || getIsHydrating()) {
     return;
   }
+  kept.mounts.forEach((mounted, parent) => {
+    mountsBehindFallback.set(parent, mounted);
+  });
+}
+
+// Called when a parent renders that something new was kept in. From here on, this render
+// continues with that.
+/** @noinline */
+function continueWithMounts(parent: Fiber, mounted: Array<Fiber>): void {
   const current = getAttempt();
   const mounts: Map<string | number, Fiber> = new Map();
   const nodes: Array<Fiber> = [];
-  // Up to the boundary.
-  const top = kept.firstChild.return;
+  // Up to the parent. What's around it has already begun.
+  const top = mounted[0].return;
   const visited: Set<Fiber | null> = new Set([top]);
-  let child: Fiber | null = kept.firstChild;
-  while (child !== null) {
+  for (let i = 0; i < mounted.length; i++) {
+    const child = mounted[i];
+    // It could be the other fiber of the parent.
+    child.return = top;
     if ((child.mode & NotStartedMode) === NoMode) {
       mounts.set(getKeyOrIndex(child), child);
       nodes.push(child);
     }
-    child = child.sibling;
   }
   if (mounts.size === 0) {
     return;
@@ -1349,8 +1445,21 @@ export function reuseMountedChildren(
       ? boundary
       : returnFiber;
   const parent = workParent.alternate || workParent;
-  if (boundary !== null && boundary.tag === SuspenseComponent) {
-    continueBehindFallback(getPermanentFiber(boundary), parent);
+  const isContent = boundary !== null && boundary.tag === SuspenseComponent;
+  if (isContent) {
+    continueBehindFallback(getPermanentFiber(boundary as any));
+  }
+  if (mountsBehindFallback.size !== 0) {
+    const permanentParent = getPermanentFiber(
+      isContent ? (boundary as any) : returnFiber,
+    );
+    const mounted = mountsBehindFallback.get(permanentParent);
+    if (mounted !== undefined) {
+      mountsBehindFallback.delete(permanentParent);
+      if (mounted !== null) {
+        continueWithMounts(parent, mounted);
+      }
+    }
   }
   if (mountsToReuse.size === 0) {
     return firstChild;
@@ -1675,6 +1784,12 @@ export function continueWithRows(suspenseList: Fiber): void {
   }
 }
 
+// If a list goes through its rows again, what's in this Activity was on the page already.
+// Rendering it again would add it once more, because its HTML has been claimed.
+function didJustHydrate(fiber: Fiber): boolean {
+  return fiber.tag === ActivityComponent && isDehydrated(fiber.alternate);
+}
+
 // Boundaries inside of other ones don't depend on the list.
 function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
   if (fiber.tag === SuspenseComponent || fiber.tag === SuspenseListComponent) {
@@ -1688,6 +1803,9 @@ function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
     }
     fiber.mode |= NotStartedMode;
     markParentsIncomplete(fiber, visited);
+    return;
+  }
+  if (didJustHydrate(fiber)) {
     return;
   }
   let child = fiber.child;
@@ -1828,7 +1946,10 @@ export function getResumedWorkStatus(
   if (
     !isIncomplete &&
     changes.below <= since &&
-    !forgetRetries(workInProgress, renderLanes)
+    // What's left in a boundary that hydrated are others, which come after the commit.
+    (didHydrateBefore(resumed, workInProgress) ||
+      didJustHydrate(workInProgress) ||
+      !forgetRetries(workInProgress, renderLanes))
   ) {
     return AlreadyComplete;
   }

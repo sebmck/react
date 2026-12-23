@@ -641,8 +641,9 @@ Nothing should be slower than in React today, so this comes before everything el
 | `Activity` and `Suspense` | 🧪 `Suspense` is solved, but not merged yet: we [leave out a render that nobody needs](https://github.com/sebmck/react/issues/15). New data takes 12.0 µs to show then, and React today takes 15.7. The first 500 times take about as long as today. `Activity` is only 5% slower than today with the [smaller core](#in-progress), instead of 24% |
 | Swap or move one of a few rows | 🧪 Moving rows without fibers takes swapping two of 3 from 1.30 µs to 1.10, and React today takes 1.00. With 40 rows it's 7.65 µs, and React today takes 9.90. It waits for the smaller core |
 | `useTransition` and `startTransition` | 🧪 Each transition did the work for view transitions, even if the app has none. Without that, `useTransition` takes 3.15 µs after a warm-up instead of 3.95, and React today takes 3.70. The first 500 times still take 14 to 20% more instructions than today. It waits for the smaller core |
-| A store or an own state in 10,000 components | 🔨 Being looked at. They're 8 to 9% slower |
-| Go to another page, and back | 🧪 The [smaller core](#in-progress) takes back two thirds of it. But a component that's added in a transition takes 57% more steps with it, so that has to be fixed first |
+| A store or an own state in 10,000 components | 🔨 Own state was even with today in the newest counts on a server. A store still takes 5 to 10% longer, because the processor waits for memory during the commit |
+| Remove a root and add it again | 🧪 7.7% more instructions than today, and 1.4% with a fix that isn't merged yet |
+| Go to another page, and back | 🔨 What's left is compiling: the browser compiles 242 functions in that moment, and 161 with React today. If the build marks 97 of them, the browser compiles those while the page loads. Going to another page takes 22 ms then on a slow processor, and React today takes 26 to 28. We're checking that opening a page doesn't get slower because of it. Going back is still up to 10% slower |
 | Lists in Firefox | ⚪ Between 6% faster and 6% slower in the newest timing. Using objects again between updates would help there, but makes Chrome slower |
 
 ### In progress
@@ -765,9 +766,9 @@ Everything that an app could notice when it changes from React today to this bra
 | `onChange` runs for what someone typed before the page hydrated | The app doesn't know about it, and can overwrite it | Nothing |
 | `onChange` runs for a field that the browser filled in again, for example after going back | The app doesn't know what's in the field | Nothing |
 | While someone composes text, React doesn't write to the field, unless the app empties it. Otherwise letters appear twice | It writes | If an app formats a field while someone types, that shows once the composition ends |
-| `autoFocus` works on every element that can have the focus, like in HTML. That's [going back](https://github.com/sebmck/react/issues/8) to how React does it | Only on buttons and fields | Don't rely on it. Use a ref to focus another element |
 | An `<output>` with more than a text in it keeps its content when its form is reset. For that, it has an empty `form` attribute for a moment | Firefox and Safari replace the content with its text, and React can throw later | Nothing |
 | If someone types the same text again after a form was reset, `onChange` runs | It's lost | Nothing |
+| The `action` of a form in a portal, for example in a dialog, runs even if a form around the portal calls `preventDefault()` in its `onSubmit`. That one is still called | The action never runs, and what someone submitted [is lost](https://github.com/sebmck/react/issues/9) | If an outer form should stop the action, call `preventDefault()` in the inner form |
 | If the element under the mouse is removed, `onMouseLeave` still runs | It doesn't in Safari | Nothing |
 | `onLoad` of an empty `<iframe>` runs, right after the commit | It's missed | Nothing |
 
@@ -1296,7 +1297,6 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 | [#21801](https://github.com/react/react/issues/21801) | A checkbox or another field shows something other than its state after going back |
 | [#20065](https://github.com/react/react/issues/20065) | Text appears twice if the app changes a field while someone composes in it |
 | [#35446](https://github.com/react/react/issues/35446) | Events and properties of custom elements are lost when a page hydrates |
-| [#35656](https://github.com/react/react/issues/35656), [#26603](https://github.com/react/react/issues/26603) (closed) | `autoFocus` does nothing on a link |
 | [#37178](https://github.com/react/react/issues/37178) (closed) | A boundary never completes if the fallback of one inside of it still waits |
 | [#37078](https://github.com/react/react/issues/37078) (closed) | Content lands in the wrong place after a prerender is resumed |
 | [#37596](https://github.com/react/react/issues/37596) (closed) | Reading Server Components never ends if the stream is destroyed |
