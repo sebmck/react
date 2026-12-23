@@ -122,6 +122,48 @@ describe('ReactResumingFallback', () => {
     );
   });
 
+  // The deferred value is a lane on the component, and so is a context that changed. What's
+  // kept behind a fallback may only forget the second one.
+  it.each(['before', 'after'])(
+    'updates a deferred value of a component that reads a context and mounted %s something that waits',
+    async place => {
+      const Theme = React.createContext('light');
+      const resolvers = {};
+      const requests = {};
+      const load = name =>
+        requests[name] ||
+        (requests[name] = new Promise(resolve => (resolvers[name] = resolve)));
+      const Data = ({name}) => React.use(load(name));
+      function Reader() {
+        const theme = React.useContext(Theme);
+        const text = React.useDeferredValue('new', 'initial');
+        return `${theme} ${text} `;
+      }
+      const root = ReactNoop.createRoot();
+      await act(() =>
+        root.render(
+          <React.Suspense fallback="loading page">
+            <Data name="page" />
+            <React.Suspense fallback="loading">
+              {place === 'before' ? <Reader /> : null}
+              <Data name="content" />
+              {place === 'after' ? <Reader /> : null}
+            </React.Suspense>
+          </React.Suspense>,
+        ),
+      );
+      expect(root).toMatchRenderedOutput('loading page');
+      await act(() => resolvers.page('page '));
+      expect(root).toMatchRenderedOutput('page loading');
+      await act(() => resolvers.content('content'));
+      expect(root).toMatchRenderedOutput(
+        place === 'before'
+          ? 'page light new content'
+          : 'page contentlight new ',
+      );
+    },
+  );
+
   it('shows what mounted in an element that was created again before it suspended', async () => {
     let resolve;
     const promise = new Promise(_resolve => (resolve = _resolve));
