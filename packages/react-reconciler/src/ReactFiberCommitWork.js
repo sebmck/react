@@ -105,6 +105,7 @@ import {
   AffectedParentLayout,
   ViewTransitionNamedStatic,
   PortalStatic,
+  PassiveStatic,
 } from './ReactFiberFlags';
 import {
   commitStartTime,
@@ -4245,6 +4246,17 @@ function commitPassiveUnmountEffectsOfUpdate(leaf: Fiber): void {
   );
 }
 
+// For a removed tree without effects. Most have none.
+function detachTreeAfterEffects(fiber: Fiber): void {
+  let child = fiber.child;
+  while (child !== null) {
+    const sibling = child.sibling;
+    detachTreeAfterEffects(child);
+    child = sibling;
+  }
+  detachFiberAfterEffects(fiber);
+}
+
 function commitDirectPassiveUnmountEffects(
   first: ListedUpdate | null,
   beforeIndex: number,
@@ -4253,8 +4265,15 @@ function commitDirectPassiveUnmountEffects(
   while (update !== null && update.child.index < beforeIndex) {
     const {fiber, work} = update;
     if ((update.flags & ChildDeletion) !== NoFlags) {
-      nextEffect = fiber;
-      commitPassiveUnmountEffectsInsideOfDeletedTree_begin(fiber, update.props);
+      if (((fiber.flags | fiber.subtreeFlags) & PassiveStatic) !== NoFlags) {
+        nextEffect = fiber;
+        commitPassiveUnmountEffectsInsideOfDeletedTree_begin(
+          fiber,
+          update.props,
+        );
+      } else {
+        detachTreeAfterEffects(fiber);
+      }
     } else if (work !== null && hasEffectsInPhase(work, Passive)) {
       commitEffects(fiber, work, commitPassiveUnmountEffectsOfUpdate);
     }
