@@ -62,6 +62,7 @@ import {DidBailOut} from './ReactFiberBeginWork';
 import {NoLanes, includesSomeLane} from './ReactFiberLane';
 import {setRootHostContainer} from './ReactFiberHostContext';
 import {
+  PermanentFiberId,
   getChildrenWithWork,
   getPermanentFiber,
 } from './ReactFiberPermanentFiber';
@@ -439,24 +440,28 @@ export function compareOnlyComponent(
   let providers: Array<Fiber> | null = null;
   let child = updated;
   let parent = child.return;
-  while (parent !== root) {
+  while (true) {
     // If it was removed, it doesn't lead to the root anymore.
     if (parent === null) {
       return false;
     }
-    if (parent.alternate !== null && getPermanentFiber(parent) !== parent) {
-      // A render that was given up worked on it, for example because of an error. If the
-      // child was removed since, it still leads there.
-      parent = getPermanentFiber(parent);
-      let sibling = parent.child;
+    const permanentParent = getPermanentFiber(parent);
+    if (permanentParent !== parent || child.renderId !== PermanentFiberId) {
+      // It leads to the root as well if it never mounted, because something suspended or
+      // threw, or if it was removed after a render that was given up worked on its parent.
+      // Then it isn't one of the children. Each node is only looked for once.
+      let sibling = permanentParent.child;
       while (sibling !== child) {
         if (sibling === null) {
           return false;
         }
         sibling = sibling.sibling;
       }
-      child.return = parent;
-      continue;
+      child.renderId = PermanentFiberId;
+      child.return = parent = permanentParent;
+    }
+    if (parent === root) {
+      break;
     }
     if (
       !canGoInside(parent) ||
