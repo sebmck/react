@@ -997,6 +997,55 @@ describe('ReactSiblingPrerendering', () => {
     }
   }
 
+  it('yields when a transition revisits a fallback before its first retry', async () => {
+    const root = ReactNoop.createRoot();
+    const {request, requests} = createRequests();
+    let setCount;
+    function Counter() {
+      const [count, set] = React.useState(0);
+      setCount = set;
+      return count;
+    }
+    function Read({name}) {
+      return React.use(request(name));
+    }
+    function Sibling() {
+      Scheduler.log('Sibling');
+      return React.use(request('C'));
+    }
+    function App({next}) {
+      return (
+        <>
+          {next && <Read name="A" />}
+          <Suspense fallback="Loading">
+            {next && <Read name="B" />}
+            <Sibling />
+          </Suspense>
+          <Counter />
+        </>
+      );
+    }
+
+    ReactNoop.flushSync(() => root.render(<App next={false} />));
+    startTransition(() => root.render(<App next={true} />));
+    await flushRetries();
+    assertLog(['Sibling', 'Sibling']);
+    expect(root).toMatchRenderedOutput('Loading0');
+
+    // The counter update restarts the transition while A is still pending.
+    // Yield at B so the sibling is only prerendered once during the retry.
+    ReactNoop.flushSync(() => setCount(1));
+    await flushRetries();
+    assertLog(['Sibling']);
+    expect(root).toMatchRenderedOutput('Loading1');
+
+    await act(() => {
+      requests.forEach(({resolve}, name) => resolve(name));
+    });
+    assertLog(['Sibling']);
+    expect(root).toMatchRenderedOutput('ABC1');
+  });
+
   it('shares a pending promise across prerendered siblings', async () => {
     const root = ReactNoop.createRoot();
     let listeners = 0;

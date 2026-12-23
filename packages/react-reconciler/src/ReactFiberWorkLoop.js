@@ -5165,7 +5165,13 @@ function isRetryingPendingPromise(
     return false;
   }
   if (getCurrentFallback(shell) !== null) {
-    return hasPingListener(root, wakeable, lanes);
+    // A transition can revisit its own pending promise before the hidden
+    // tree has retried. Only skip the yield if we're retrying or picked up
+    // retry work from the hidden tree's base lanes.
+    return (
+      (isRetry || includesRetryLane(entangledRenderLanes)) &&
+      hasPingListener(root, wakeable, lanes)
+    );
   }
   // A delayed transition can replace the boundary showing the fallback.
   // If another render shares its first pending promise, yielding for each
