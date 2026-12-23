@@ -60,7 +60,6 @@ import {
   takeKeptEarlyRenders,
 } from './ReactFiberEarlyRender';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
-import {trackKeptBoundary} from './ReactFiberWorkLoop';
 import {
   DidCapture,
   DidPropagateContext,
@@ -75,7 +74,6 @@ import {
   Snapshot,
   StaticMask,
   StoreConsistency,
-  RemovedDirectly,
 } from './ReactFiberFlags';
 import {
   DeferredLane,
@@ -839,6 +837,26 @@ function forgetComparisons(): void {
   }
 }
 
+// The same as startRender if nothing is paused or kept, and the lane doesn't animate.
+export function startOnlyUpdate(root: FiberRoot, lanes: Lanes): void {
+  forgetComparisons();
+  currentRenderId = ++lastRenderId;
+  changeOfInstances = ++lastChange;
+  currentRootRenderLanes = lanes;
+  hasViewTransitions = (root.current.mode & HasViewTransitionMode) !== NoMode;
+  mayAnimateMoves = isCurrentRenderDeferred = false;
+  currentRoot = root;
+  uncommittedRenderIdBefore = lastUncommittedRenderId;
+  lastUncommittedRenderId = currentRenderId;
+  // A render that was given up can have left something.
+  forgetAttempt();
+}
+
+export function finishOnlyUpdate(): void {
+  currentRoot = null;
+  lastUncommittedRenderId = uncommittedRenderIdBefore;
+}
+
 // Called when a render starts. If it continues a paused one, returns that.
 export function startRender(
   root: FiberRoot,
@@ -1354,19 +1372,10 @@ function isShowingFallback(fiber: Fiber): boolean {
   return fiber.tag === SuspenseComponent && fiber.memoizedState !== null;
 }
 
-// A list with these has left a row out.
-function hasSuspended(fiber: Fiber): boolean {
-  return fiber.tag === SuspenseListComponent
-    ? fiber.updateQueue !== null
-    : isShowingFallback(fiber);
-}
-
-// Whether a boundary waits for one thing that hasn't arrived since it suspended. If it was
-// prerendered, it can wait for more. Then it would be retried for each of them, although only
-// the first one gets it further, and those retries can hold back another render.
+// Whether nothing that a boundary waits for has arrived since it suspended.
 function isWaiting(boundary: Fiber): boolean {
   const retryQueue: RetryQueue | null = boundary.updateQueue as any;
-  if (retryQueue === null || retryQueue.size > 1) {
+  if (retryQueue === null) {
     return false;
   }
   let result = true;
@@ -1376,45 +1385,6 @@ function isWaiting(boundary: Fiber): boolean {
     }
   });
   return result;
-}
-
-// Whether something that suspended would only do the same again. If not, what it waits for is
-// ready, or it could ask for more: a boundary left something out after what suspended, and a
-// list left out a row. The content of a boundary can wait for other data, which the boundary
-// doesn't know about. `waiting` gets all of those.
-function wouldSuspendAgain(suspended: Fiber, waiting: Array<Fiber>): boolean {
-  if (
-    suspended.tag === SuspenseListComponent ||
-    (suspended.flags & ScheduleRetry) !== NoFlags ||
-    !isWaiting(suspended)
-  ) {
-    return false;
-  }
-  waiting.push(suspended);
-  const kept = keptBehindFallback.get(getPermanentFiber(suspended));
-  if (kept !== undefined) {
-    const nodes: Array<Fiber> = [];
-    kept.mounts.forEach(mounted => {
-      if (mounted !== null) {
-        nodes.push(...mounted);
-      }
-    });
-    while (nodes.length > 0) {
-      const node: Fiber = nodes.pop() as any;
-      if (hasSuspended(node)) {
-        if (!wouldSuspendAgain(node, waiting)) {
-          return false;
-        }
-        continue;
-      }
-      let child = node.child;
-      while (child !== null) {
-        nodes.push(child);
-        child = child.sibling;
-      }
-    }
-  }
-  return true;
 }
 
 // Called when a boundary renders its children again after it showed its fallback.
@@ -1436,11 +1406,7 @@ function continueBehindFallback(boundary: Fiber): void {
 // Called when a parent renders that something new was kept in. From here on, this render
 // continues with that.
 /** @noinline */
-function continueWithMounts(
-  root: FiberRoot,
-  parent: Fiber,
-  mounted: Array<Fiber>,
-): void {
+function continueWithMounts(parent: Fiber, mounted: Array<Fiber>): void {
   const current = getAttempt();
   const mounts: Map<string | number, Fiber> = new Map();
   const nodes: Array<Fiber> = [];
@@ -1471,21 +1437,12 @@ function continueWithMounts(
       // The store can still change before this commits.
       current.didReadStore = true;
     }
-    let mustRetry = false;
-    if (hasSuspended(node)) {
-      const waiting: Array<Fiber> = [];
-      mustRetry = !wouldSuspendAgain(node, waiting);
-      if (mustRetry) {
-        node.updateQueue = null;
-      } else {
-        // This render still has to know when they're ready.
-        waiting.forEach(boundary => trackKeptBoundary(root, boundary));
-        // If it's paused, they can be ready when it continues.
-        current.boundariesToRestart.add(node);
-      }
+    const hasNewData = isShowingFallback(node) && !isWaiting(node);
+    if (hasNewData) {
+      node.updateQueue = null;
     }
     if (
-      mustRetry ||
+      hasNewData ||
       (node.mode & NotStartedMode) !== NoMode ||
       hasDifferentContextInTree(node, top) ||
       readsChangedStore(node) ||
@@ -1538,7 +1495,7 @@ export function reuseMountedChildren(
     if (mounted !== undefined) {
       mountsBehindFallback.delete(permanentParent);
       if (mounted !== null) {
-        continueWithMounts(root, parent, mounted);
+        continueWithMounts(parent, mounted);
       }
     }
   }
@@ -2064,7 +2021,7 @@ export function getResumedWorkStatus(
   // It may have completed before. What its children did then doesn't count if they begin
   // again, only what's in the list. The rest is found out when it completes.
   workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
-    ? StaticMask | Snapshot | RemovedDirectly
+    ? StaticMask | Snapshot
     : NoFlags;
   while (child !== null) {
     keptFibers.add(child);

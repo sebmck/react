@@ -70,7 +70,12 @@ import {
   hasPartialChildren,
   getChildrenWithWork,
 } from './ReactFiberPermanentFiber';
-import {NeedsFiberMode, NoMode, PartialChildrenMode} from './ReactTypeOfMode';
+import {
+  NeedsFiberMode,
+  NeedsFiberOnceMode,
+  NoMode,
+  PartialChildrenMode,
+} from './ReactTypeOfMode';
 import {
   canHaveDirectUpdates,
   discardDirectUpdates,
@@ -1676,6 +1681,8 @@ export function reconcileChildrenInPlace(
         : NeedsWork;
     const didCompareProps = comparison === HasDifferentProps;
     if (comparison === Unchanged) {
+      // Only its parent needed one, to compare it.
+      child.mode &= ~NeedsFiberOnceMode;
       disconnectUnusedWork(child, workInProgress);
     } else if (
       mayHaveDirectUpdates &&

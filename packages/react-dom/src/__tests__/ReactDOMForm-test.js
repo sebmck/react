@@ -1056,6 +1056,36 @@ describe('ReactDOMForm', () => {
     expect(methods).toEqual(['get', 'post']);
   });
 
+  it('useFormStatus has the status if only its component updates after an async action', async () => {
+    const statuses = [];
+    let update;
+    const Status = React.memo(() => {
+      const [, setCount] = useState(0);
+      update = () => setCount(c => c + 1);
+      statuses.push(useFormStatus());
+      return null;
+    });
+    const formRef = React.createRef();
+    function App() {
+      return (
+        <form ref={formRef} action={async () => {}}>
+          <Status />
+        </form>
+      );
+    }
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<App />));
+    await submit(formRef.current);
+    expect(statuses.map(({pending}) => pending)).toEqual([false, true, false]);
+
+    const notPending = statuses[0];
+    statuses.length = 0;
+    await act(() => update());
+    await act(() => startTransition(() => update()));
+    expect(statuses).toEqual([notPending, notPending]);
+    expect(statuses[0].pending).toBe(false);
+  });
+
   it('useFormStatus reads the status of a pending form action', async () => {
     const formRef = React.createRef();
 

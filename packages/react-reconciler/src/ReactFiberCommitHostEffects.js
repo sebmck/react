@@ -33,7 +33,6 @@ import {
   SuspenseComponent,
 } from './ReactWorkTags';
 import {
-  Callback,
   ContentReset,
   NoFlags,
   Hydrating,
@@ -313,12 +312,8 @@ export function commitEffectEvents(finishedWork: Fiber): void {
 }
 
 // Called before the children of the finished work commit.
-export function commitDirectEffectEvents(finishedWork: Fiber): void {
-  let update =
-    (finishedWork.flags & Callback) !== NoFlags
-      ? getFirstUpdate(finishedWork)
-      : null;
-  for (; update !== null; update = update.next) {
+export function commitDirectEffectEvents(first: ListedUpdate | null): void {
+  for (let update = first; update !== null; update = update.next) {
     const {work} = update;
     if (
       work !== null &&
