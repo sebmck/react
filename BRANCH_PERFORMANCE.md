@@ -190,7 +190,7 @@ This counts in how many tests, random apps and pages each feature is used. **The
 - **Until this table, no random app had** `forwardRef`, `Profiler`, a ref on a fragment, a custom element, `style`, `preload` or an IME. Now about 1,000 of 2,000 more use each of them, and they did the same as with React today.
 - **`useDebugValue` does nothing in production,** and random apps only run that here.
 - **The random apps with an IME didn't test it.** We counted 1,057, but they never focused the field, so React's code for it never ran. A review found that, and the next version does it.
-- **Code that breaks React's rules** isn't in the table either, and it was our largest gap. No random app changed an array in place, so we didn't notice that [all of our releases get it wrong](BRANCH.md#known-gaps). We're adding searches for that now.
+- **Code that breaks React's rules** isn't in the table either, and it was our largest gap. No random app changed an array in place, so we didn't notice that all of our releases before e3aeae89e4 got it wrong. Now, searches for that and for apps written like older ones run for each release.
 - **What isn't in the table:** the server and Server Components, see the files above. DevTools and the experimental channel have checks of their own, which aren't counted here. View transitions have 13 more pages for that channel.
 - **Safari:** nothing. WebKit from Playwright is close to it, but it isn't Safari.
 
@@ -557,13 +557,13 @@ Measured on [`7364769`](https://github.com/sebmck/react/commit/736476934b) and [
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 84.2 KB | 🔴 22% larger |
-| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 78.4 KB | 🔴 14% larger |
+| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 84.6 KB | 🔴 23% larger |
+| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 78.8 KB | 🔴 15% larger |
 | Memory of an ordinary page. After 200 updates | 2.55 MB | 2.69 MB | 🔴 6% more |
 | Memory after 10 interruptions. 10,000 rows | 21.4 MB | 15.7 MB | 🟢 27% less |
 | Memory after an update. 10,000 rows | 21.1 MB | 9.2 MB | 🟢 2.3x less |
 
-Measured on [`5242c7c`](https://github.com/sebmck/react/commit/5242c7c61f) and [`3e6c119`](https://github.com/sebmck/react/commit/3e6c119b69).
+Measured on [`e3aeae8`](https://github.com/sebmck/react/commit/e3aeae89e4) and [`3e6c119`](https://github.com/sebmck/react/commit/3e6c119b69).
 
 </details>
 
