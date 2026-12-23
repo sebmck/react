@@ -1,7 +1,52 @@
+diff --git a/packages/react-reconciler/src/ReactFiberRootScheduler.js b/packages/react-reconciler/src/ReactFiberRootScheduler.js
+index 5e2403a93f..59b4f4ff5d 100644
+--- a/packages/react-reconciler/src/ReactFiberRootScheduler.js
++++ b/packages/react-reconciler/src/ReactFiberRootScheduler.js
+@@ -218,6 +218,18 @@ function flushSyncWorkAcrossRoots_impl(syncTransitionLanes: Lanes | Lane) {
+   isFlushingWork = false;
+ }
+ 
++// Events that are replayed at the end of a commit are events of their own. So each of them
++// renders what it updated before the next one, also if something is being flushed right now.
++export function flushWorkDuring(replayEvents: () => void): void {
++  const wasFlushingWork = isFlushingWork;
++  isFlushingWork = false;
++  try {
++    replayEvents();
++  } finally {
++    isFlushingWork = wasFlushingWork;
++  }
++}
++
+ function processRootScheduleInImmediateTask() {
+   if (enableProfilerTimer && enableComponentPerformanceTrack) {
+     // Track the currently executing event if there is one so we can ignore this
+diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+index 2e042f34fc..6f35d4a61f 100644
+--- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
++++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+@@ -402,6 +402,7 @@ import {
+   flushSyncWorkOnAllRoots,
+   requestTransitionLane,
+   peekTransitionLane,
++  flushWorkDuring,
+ } from './ReactFiberRootScheduler';
+ import {getMaskedContext, getUnmaskedContext} from './ReactFiberLegacyContext';
+ import {logUncaughtError} from './ReactFiberErrorLogger';
+@@ -4500,7 +4501,7 @@ function flushSpawnedWork(): void {
+   // Eagerly flush any event replaying that we unblocked within this commit.
+   // This ensures that those are observed before we render any new changes.
+   if (supportsHydration) {
+-    flushHydrationEvents();
++    flushWorkDuring(flushHydrationEvents);
+   }
+ 
+   // If layout work was scheduled, flush it now.
 diff --git a/packages/shared/ReactFeatureFlags.js b/packages/shared/ReactFeatureFlags.js
+index 0ad6f0d52c..c36d133db4 100644
 --- a/packages/shared/ReactFeatureFlags.js
 +++ b/packages/shared/ReactFeatureFlags.js
-@@ -112,7 +112,7 @@
+@@ -112,7 +112,7 @@ export const enableFizzBlockingRender = __EXPERIMENTAL__; // rel="expect"
  
  export const enableSrcObject = __EXPERIMENTAL__;
  
