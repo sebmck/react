@@ -267,25 +267,28 @@ describe('ReactDOMSuspenseListFuzz', () => {
     }
   }
 
-  // Without a count, it does everything.
-  async function render(count) {
+  // Set by render().
+  let rendersUntilPause = Infinity;
+
+  // Stops after this many components, or a commit. Without a count, it does everything.
+  async function render(count = Infinity) {
+    rendersUntilPause = count;
     await waitForPromises();
-    if (count === undefined) {
-      Scheduler.unstable_flushAllWithoutAsserting();
-    } else {
-      try {
-        Scheduler.unstable_flushNumberOfYields(count);
-      } catch (error) {
-        // While something is suspended, React yields before the first component. If the
-        // task expired, the mock runs it again immediately, unlike the real Scheduler.
-        if (!/infinite loop/.test(error.message)) {
-          throw error;
-        }
-        global.infiniteLoopError = null;
+    let tasks = 0;
+    while (Scheduler.unstable_hasPendingWork()) {
+      if (++tasks > 5000) {
+        throw new Error('It schedules tasks again and again.');
+      }
+      // Like in a browser, each task begins with some time left. With
+      // unstable_flushNumberOfYields, a task that expired can have none, and never ends.
+      Scheduler.unstable_flushUntilNextPaint();
+      Scheduler.unstable_clearLog();
+      await waitForPromises();
+      if (count !== Infinity) {
+        break;
       }
     }
-    Scheduler.unstable_clearLog();
-    await waitForPromises();
+    rendersUntilPause = Infinity;
   }
 
   function letTimePass(time) {
@@ -303,7 +306,10 @@ describe('ReactDOMSuspenseListFuzz', () => {
     const maxRenders = 400 + 60 * getRowCount();
     let rendersAtEnd = null;
     const onRender = () => {
-      Scheduler.log('render');
+      if (--rendersUntilPause === 0) {
+        // React pauses before the next one.
+        Scheduler.unstable_requestPaint();
+      }
       if (rendersAtEnd !== null && ++rendersAtEnd > maxRenders) {
         throw new Error('It renders again and again.');
       }
