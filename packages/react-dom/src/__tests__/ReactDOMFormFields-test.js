@@ -1721,6 +1721,32 @@ describe('ReactDOMFormFields', () => {
     },
   );
 
+  it('calls onReset for an event of another element with that name', async () => {
+    const calls = [];
+    await act(() =>
+      root.render(
+        <form onReset={() => calls.push('form')}>
+          <my-filter onReset={() => calls.push('own')} />
+        </form>,
+      ),
+    );
+    const onError = event => {
+      event.preventDefault();
+      calls.push(event.error.message);
+    };
+    window.addEventListener('error', onError);
+    try {
+      await act(() => {
+        container
+          .querySelector('my-filter')
+          .dispatchEvent(new CustomEvent('reset', {bubbles: true}));
+      });
+    } finally {
+      window.removeEventListener('error', onError);
+    }
+    expect(calls).toEqual(['own', 'form']);
+  });
+
   it('keeps the text of a component in an <output> if the form is reset', async () => {
     function Text({value}) {
       return value;

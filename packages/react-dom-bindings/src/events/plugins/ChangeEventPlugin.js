@@ -108,7 +108,12 @@ function extractEvents(
       }
       return;
     case 'reset':
-      if (targetInst !== null && targetInst.stateNode === nativeEventTarget) {
+      if (
+        targetInst !== null &&
+        targetInst.stateNode === nativeEventTarget &&
+        // Scripts and custom elements can have an event of their own with this name.
+        targetInst.type === 'form'
+      ) {
         // The browser resets the fields after this event, but only if no handler
         // prevents that. Handlers can still find every field in the form.
         runAfterHandlers(dispatchQueue, nativeEvent, nativeEventTarget, () => {
