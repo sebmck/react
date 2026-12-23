@@ -577,6 +577,8 @@ Measured on [`e3aeae8`](https://github.com/sebmck/react/commit/e3aeae89e4) and [
 
 <!-- /numbers -->
 
+<!-- floor -->
+
 ## How far from the floor
 
 **Everything is well above what's needed, and the first click is the largest gap that someone can notice.** Two versions of React only show which one is faster, and not how much is left. So we wrote by hand the least that has to happen: call the app's own components once, and make exactly the same changes to the page, without React. We call that the floor.
@@ -656,6 +658,8 @@ The first row is what kind of work it is, and the second which function it was f
 </details>
 
 **How it's measured:** with commit [`0a64071`](https://github.com/sebmck/react/commit/0a64071c31), which is older than release 19, on Linux and not on the Mac that the other graphs are from. Each time is the median of 15 runs, and of 21 where the first click is split up. In the pictures, the length is that time, and how it's split comes from a profile. "Many updates" is after 40,000. Safari itself isn't measured, only its engine, and its clock only has whole milliseconds. [The README](fixtures/update-bench/README.md#how-far-it-is-from-the-floor) says how to repeat it.
+
+<!-- /floor -->
 
 ## Does the larger bundle matter?
 
