@@ -214,8 +214,10 @@ export function waitForFocusChange(containerInfo) {
 
 export function rememberFocus() {
   if (containerOfFocus !== null) {
-    selectionInformation = getSelectionInformation(containerOfFocus);
+    const containerInfo = containerOfFocus;
+    // If reading the selection throws, the next change doesn't try it again.
     containerOfFocus = null;
+    selectionInformation = getSelectionInformation(containerInfo);
   }
 }
 

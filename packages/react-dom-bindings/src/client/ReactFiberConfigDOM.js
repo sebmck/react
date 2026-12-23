@@ -115,10 +115,7 @@ import {
   validateTextNesting,
   updatedAncestorInfoDev,
 } from './validateDOMNesting';
-import {
-  isEnabled as ReactBrowserEventEmitterIsEnabled,
-  setEnabled as ReactBrowserEventEmitterSetEnabled,
-} from '../events/ReactDOMEventListener';
+import {setEnabled as ReactBrowserEventEmitterSetEnabled} from '../events/ReactDOMEventListener';
 import {SVG_NAMESPACE, MATH_NAMESPACE} from './DOMNamespaces';
 import {
   ELEMENT_NODE,
@@ -311,8 +308,6 @@ export const HostContextNamespaceNone: HostContextNamespace = 0;
 const HostContextNamespaceSvg: HostContextNamespace = 1;
 const HostContextNamespaceMath: HostContextNamespace = 2;
 
-let eventsEnabled: ?boolean = null;
-
 export * from 'react-reconciler/src/ReactFiberConfigWithNoPersistence';
 
 function getOwnerDocumentFromRootContainer(
@@ -409,7 +404,6 @@ export function getPublicInstance(instance: Instance): Instance {
 // Most updates only change attributes and texts. Looking for the focused element takes
 // longer than that, so it waits until the first thing that could move the focus.
 export function prepareForCommit(containerInfo: Container): Object | null {
-  eventsEnabled = ReactBrowserEventEmitterIsEnabled();
   ReactBrowserEventEmitterSetEnabled(false);
   startCheckingTexts(containerInfo);
   waitForFocusChange(containerInfo);
@@ -419,12 +413,15 @@ export function prepareForCommit(containerInfo: Container): Object | null {
 export const prepareForCallback = rememberFocus;
 
 export function resetAfterCommit(containerInfo: Container): void {
-  restoreFocus(containerInfo);
-  ReactBrowserEventEmitterSetEnabled(eventsEnabled);
-  eventsEnabled = null;
-  // This doesn't keep the container in memory.
-  startCheckingTexts(null);
-  stylesheetIndexes = null;
+  try {
+    // This calls focus() of the element, and an app can replace that.
+    restoreFocus(containerInfo);
+  } finally {
+    ReactBrowserEventEmitterSetEnabled(true);
+    // This doesn't keep the container in memory.
+    startCheckingTexts(null);
+    stylesheetIndexes = null;
+  }
 }
 
 // The reconciler doesn't create anything for the children of a hoistable.

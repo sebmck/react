@@ -230,61 +230,68 @@ function flushSyncWorkAcrossRoots_impl(lanesToForceSync: Lanes | Lane) {
   let didPerformSomeWork;
   let syncTransitionLanes = lanesToForceSync;
   isFlushingWork = true;
-  do {
-    didPerformSomeWork = false;
-    let root = firstScheduledRoot;
-    while (root !== null) {
-      didScheduleRoot = false;
-      if (
-        // Another update in that lane would be rendered together with this one.
-        (syncTransitionLanes === NoLanes ||
-          syncTransitionLanes === DefaultLane) &&
-        includesSyncLane(root.pendingLanes) &&
-        // Not to mount a root, because V8 would compile it for nothing.
-        root.current.child !== null &&
-        performOnlyUpdate(root)
-      ) {
-        didPerformSomeWork = didPerformSomeWork || didScheduleRoot;
-      } else if (syncTransitionLanes !== NoLanes) {
-        const nextLanes = getNextLanesToFlushSync(root, syncTransitionLanes);
-        if (nextLanes !== NoLanes) {
-          // This root has pending sync work. Flush it now.
-          didPerformSomeWork = true;
-          const didFinish = performSyncWorkOnRoot(
+  try {
+    do {
+      didPerformSomeWork = false;
+      let root = firstScheduledRoot;
+      while (root !== null) {
+        didScheduleRoot = false;
+        if (
+          // Another update in that lane would be rendered together with this one.
+          (syncTransitionLanes === NoLanes ||
+            syncTransitionLanes === DefaultLane) &&
+          includesSyncLane(root.pendingLanes) &&
+          // Not to mount a root, because V8 would compile it for nothing.
+          root.current.child !== null &&
+          performOnlyUpdate(root)
+        ) {
+          didPerformSomeWork = didPerformSomeWork || didScheduleRoot;
+        } else if (syncTransitionLanes !== NoLanes) {
+          const nextLanes = getNextLanesToFlushSync(root, syncTransitionLanes);
+          if (nextLanes !== NoLanes) {
+            // This root has pending sync work. Flush it now.
+            didPerformSomeWork = true;
+            const didFinish = performSyncWorkOnRoot(
+              root,
+              nextLanes,
+              includesTransitionLane(nextLanes & syncTransitionLanes),
+            );
+            if (!didFinish) {
+              // The same transitions wait in every root.
+              syncTransitionLanes = NoLanes;
+            }
+          }
+        } else {
+          const workInProgressRoot = getWorkInProgressRoot();
+          const workInProgressRootRenderLanes =
+            getWorkInProgressRootRenderLanes();
+          const rootHasPendingCommit =
+            root.cancelPendingCommit !== null ||
+            root.timeoutHandle !== noTimeout;
+          const nextLanes = getNextLanes(
             root,
-            nextLanes,
-            includesTransitionLane(nextLanes & syncTransitionLanes),
+            root === workInProgressRoot
+              ? workInProgressRootRenderLanes
+              : NoLanes,
+            rootHasPendingCommit,
           );
-          if (!didFinish) {
-            // The same transitions wait in every root.
-            syncTransitionLanes = NoLanes;
+          if (
+            (includesSyncLane(nextLanes) ||
+              (enableGestureTransition && isGestureRender(nextLanes))) &&
+            !checkIfRootIsPrerendering(root, nextLanes)
+          ) {
+            // This root has pending sync work. Flush it now.
+            didPerformSomeWork = true;
+            performSyncWorkOnRoot(root, nextLanes, false);
           }
         }
-      } else {
-        const workInProgressRoot = getWorkInProgressRoot();
-        const workInProgressRootRenderLanes =
-          getWorkInProgressRootRenderLanes();
-        const rootHasPendingCommit =
-          root.cancelPendingCommit !== null || root.timeoutHandle !== noTimeout;
-        const nextLanes = getNextLanes(
-          root,
-          root === workInProgressRoot ? workInProgressRootRenderLanes : NoLanes,
-          rootHasPendingCommit,
-        );
-        if (
-          (includesSyncLane(nextLanes) ||
-            (enableGestureTransition && isGestureRender(nextLanes))) &&
-          !checkIfRootIsPrerendering(root, nextLanes)
-        ) {
-          // This root has pending sync work. Flush it now.
-          didPerformSomeWork = true;
-          performSyncWorkOnRoot(root, nextLanes, false);
-        }
+        root = root.next;
       }
-      root = root.next;
-    }
-  } while (didPerformSomeWork);
-  isFlushingWork = false;
+    } while (didPerformSomeWork);
+  } finally {
+    // A commit can throw. Without this, nothing on the page would render after that.
+    isFlushingWork = false;
+  }
 }
 
 // Events that are replayed at the end of a commit are events of their own. So each of them

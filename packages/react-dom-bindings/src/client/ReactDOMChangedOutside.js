@@ -39,7 +39,7 @@ import {canUseDOM} from 'shared/ExecutionEnvironment';
 import {NoFlags, PortalStatic} from 'react-reconciler/src/ReactFiberFlags';
 
 import {forEachContainer} from '../events/DOMPluginEventSystem';
-import {isEnabled, setEnabled} from '../events/ReactDOMEventListener';
+import {setEnabled} from '../events/ReactDOMEventListener';
 import {TEXT_NODE} from './HTMLNodeType';
 import {getInstanceFromNode, isOwnedInstance} from './ReactDOMComponentTree';
 import {
@@ -360,7 +360,6 @@ function repairChangedParents(
 ): null | Array<CapturedValue<mixed>> {
   let errors = previousErrors;
   // If something moves, it must not lose the focus.
-  const wasEnabled = isEnabled();
   const selection = getSelectionInformation(null);
   setEnabled(false);
   changedParents.forEach(([fiber, error], parent) => {
@@ -383,8 +382,11 @@ function repairChangedParents(
   hostContainers = null;
   setRepairPage(null);
   startCheckingTexts(null);
-  restoreSelection(selection, null);
-  setEnabled(wasEnabled);
+  try {
+    restoreSelection(selection, null);
+  } finally {
+    setEnabled(true);
+  }
   return errors;
 }
 

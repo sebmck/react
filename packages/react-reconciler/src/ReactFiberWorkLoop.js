@@ -2428,21 +2428,30 @@ function performUpdateOfComponent(
     }
   }
   executionContext = CommitContext;
-  prepareForCommit(root.containerInfo);
-  const hasLayoutEffects = (flags & Callback) !== NoFlags;
-  if (hasLayoutEffects) {
-    commitDirectEffectEvents(updates);
+  let recoverableErrors = null;
+  try {
+    const hasLayoutEffects = (flags & Callback) !== NoFlags;
+    prepareForCommit(root.containerInfo);
+    try {
+      if (hasLayoutEffects) {
+        commitDirectEffectEvents(updates);
+      }
+      commitOnlyMutations(root, updates, flags, lanes);
+    } finally {
+      resetAfterCommit(root.containerInfo);
+    }
+    // Layout effects can read the texts that this puts right.
+    if (repairPage !== null) {
+      recoverableErrors = repairPage(null);
+    }
+    if (hasLayoutEffects) {
+      commitDirectLayoutEffects(root, lanes, updates, Infinity);
+    }
+  } finally {
+    executionContext = NoContext;
+    setCurrentUpdatePriority(previousPriority);
+    ReactSharedInternals.T = previousTransition;
   }
-  commitOnlyMutations(root, updates, flags, lanes);
-  resetAfterCommit(root.containerInfo);
-  // Layout effects can read the texts that this puts right.
-  const recoverableErrors = repairPage !== null ? repairPage(null) : null;
-  if (hasLayoutEffects) {
-    commitDirectLayoutEffects(root, lanes, updates, Infinity);
-  }
-  executionContext = NoContext;
-  setCurrentUpdatePriority(previousPriority);
-  ReactSharedInternals.T = previousTransition;
   finishOnlyUpdate();
   releaseComparedFibers();
   if (!hasPassiveEffects && (flags & Placement) !== NoFlags) {
@@ -4407,6 +4416,11 @@ function commitRoot(
       // state of the host tree right before we mutate it. This is where
       // getSnapshotBeforeUpdate is called.
       commitBeforeMutationEffects(root, finishedWork, lanes);
+    } catch (error) {
+      // This commit never gets to the mutations. Without this, the page would ignore all
+      // events from now on.
+      resetAfterCommit(root.containerInfo);
+      throw error;
     } finally {
       // Reset the priority to the previous non-sync value.
       executionContext = prevExecutionContext;
@@ -4579,9 +4593,11 @@ function flushMutationEffects(): void {
         prepareForCommit(root.containerInfo);
       }
       // The next phase is the mutation phase, where we mutate the host tree.
-      commitMutationEffects(root, finishedWork, lanes);
-
-      resetAfterCommit(root.containerInfo);
+      try {
+        commitMutationEffects(root, finishedWork, lanes);
+      } finally {
+        resetAfterCommit(root.containerInfo);
+      }
     } finally {
       // Reset the priority to the previous non-sync value.
       executionContext = prevExecutionContext;

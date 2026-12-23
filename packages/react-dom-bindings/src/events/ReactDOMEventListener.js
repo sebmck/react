@@ -79,12 +79,8 @@ export function setEventReplaying(implementation: EventReplaying): void {
 
 let _enabled: boolean = true;
 
-export function setEnabled(enabled: ?boolean): void {
-  _enabled = !!enabled;
-}
-
-export function isEnabled(): boolean {
-  return _enabled;
+export function setEnabled(enabled: boolean): void {
+  _enabled = enabled;
 }
 
 // These are the listeners for every event and every root. The browser tells which event
