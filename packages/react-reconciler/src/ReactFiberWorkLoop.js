@@ -466,6 +466,7 @@ import {
   finishOnlyUpdate,
   keepMemoCache,
   rendersWithKeptHooks,
+  rememberSuspended,
 } from './ReactFiberPausedRender';
 import type {ListedUpdate} from './ReactFiberDirectUpdates';
 import {commitDirectEffectEvents} from './ReactFiberCommitHostEffects';
@@ -3849,6 +3850,7 @@ function throwAndUnwindWorkLoop(
       // This is a prerender. Don't skip the siblings.
       skipSiblings = false;
     }
+    rememberSuspended(unitOfWork, getSuspenseHandler(), skipSiblings);
 
     unwindUnitOfWork(unitOfWork, skipSiblings);
   } else {

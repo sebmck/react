@@ -1424,12 +1424,42 @@ function hasSuspended(fiber: Fiber): boolean {
     : isShowingFallback(fiber);
 }
 
-// Whether a boundary waits for one thing that hasn't arrived since it suspended. If it was
-// prerendered, it can wait for more. Then it would be retried for each of them, although only
-// the first one gets it further, and those retries can hold back another render.
-function isWaiting(boundary: Fiber): boolean {
+// The component that a boundary waits for, by its queue, which is a new one for each attempt.
+// It's null if the boundary could get further than that: it skipped what comes after it, or
+// more than one suspended.
+const suspendedComponents: WeakMap<RetryQueue, Fiber | null> = new WeakMap();
+
+export function rememberSuspended(
+  component: Fiber,
+  boundary: Fiber | null,
+  didSkipSiblings: boolean,
+): void {
+  if (boundary !== null && boundary.tag === SuspenseComponent) {
+    const retryQueue: RetryQueue | null = boundary.updateQueue as any;
+    if (retryQueue !== null) {
+      suspendedComponents.set(
+        retryQueue,
+        didSkipSiblings || suspendedComponents.has(retryQueue)
+          ? null
+          : component,
+      );
+    }
+  }
+}
+
+// Whether the component that a boundary waits for would do the same again. It wouldn't if its
+// data has arrived, or if it read something that changed since, because then it can ask for
+// other data. `top` is what's around the content that was kept.
+function isStillWaiting(boundary: Fiber, top: Fiber | null): boolean {
   const retryQueue: RetryQueue | null = boundary.updateQueue as any;
-  if (retryQueue === null || retryQueue.size > 1) {
+  const component =
+    retryQueue !== null ? suspendedComponents.get(retryQueue) : null;
+  if (
+    retryQueue === null ||
+    component == null ||
+    hasDifferentContextInTree(component, top) ||
+    readsChangedStore(component)
+  ) {
     return false;
   }
   let result = true;
@@ -1441,15 +1471,17 @@ function isWaiting(boundary: Fiber): boolean {
   return result;
 }
 
-// Whether something that suspended would only do the same again. If not, what it waits for is
-// ready, or it could ask for more: a boundary left something out after what suspended, and a
-// list left out a row. The content of a boundary can wait for other data, which the boundary
-// doesn't know about. `waiting` gets all of those.
-function wouldSuspendAgain(suspended: Fiber, waiting: Array<Fiber>): boolean {
+// Whether something that suspended would only do the same again. If not, rendering it can
+// ask for more. A list that left out a row always could. The content of a boundary can wait
+// for other data, which the boundary doesn't know about. `waiting` gets all of those.
+function wouldSuspendAgain(
+  suspended: Fiber,
+  top: Fiber | null,
+  waiting: Array<Fiber>,
+): boolean {
   if (
     suspended.tag === SuspenseListComponent ||
-    (suspended.flags & ScheduleRetry) !== NoFlags ||
-    !isWaiting(suspended)
+    !isStillWaiting(suspended, top)
   ) {
     return false;
   }
@@ -1465,7 +1497,7 @@ function wouldSuspendAgain(suspended: Fiber, waiting: Array<Fiber>): boolean {
     while (nodes.length > 0) {
       const node: Fiber = nodes.pop() as any;
       if (hasSuspended(node)) {
-        if (!wouldSuspendAgain(node, waiting)) {
+        if (!wouldSuspendAgain(node, top, waiting)) {
           return false;
         }
         continue;
@@ -1537,7 +1569,7 @@ function continueWithMounts(
     let mustRetry = false;
     if (hasSuspended(node)) {
       const waiting: Array<Fiber> = [];
-      mustRetry = !wouldSuspendAgain(node, waiting);
+      mustRetry = !wouldSuspendAgain(node, top, waiting);
       if (mustRetry) {
         node.updateQueue = null;
       } else {

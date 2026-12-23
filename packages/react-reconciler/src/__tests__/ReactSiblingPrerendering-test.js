@@ -690,6 +690,107 @@ describe('ReactSiblingPrerendering', () => {
       return texts;
     }
 
+    it('requests what comes after a component in an inner boundary if the outer one waits for a promise that was thrown', async () => {
+      const Throws = ({text}) => {
+        throw request(text);
+      };
+      const App = ({text}) => (
+        <Suspense fallback="Loading outer">
+          <Suspense fallback="Loading inner">
+            <Data texts="A" />
+            <Data texts={text} />
+          </Suspense>
+          <Throws text="B" />
+        </Suspense>
+      );
+      const root = ReactNoop.createRoot();
+      root.render(<App text="C" />);
+      await finish();
+      await letTimePass();
+      expect(getRequests()).toEqual(['A', 'B', 'C']);
+      React.startTransition(() => root.render(<App text="D" />));
+      await finish();
+      await letTimePass();
+      expect(getRequests()).toEqual(['A', 'B', 'C', 'D']);
+    });
+
+    it('requests other data if what a component in an inner boundary has read changes', async () => {
+      const Context = React.createContext(null);
+      let storeValue = 'store 1';
+      const FromContext = () => React.use(request(React.use(Context)));
+      const FromStore = () =>
+        React.use(
+          request(
+            React.useSyncExternalStore(
+              () => () => {},
+              () => storeValue,
+            ),
+          ),
+        );
+      const content = (
+        <Suspense fallback="Loading outer">
+          <Suspense fallback="Loading A">
+            <FromContext />
+          </Suspense>
+          <Suspense fallback="Loading B">
+            <FromStore />
+          </Suspense>
+          <Data texts={['outer', 'outer 2']} />
+        </Suspense>
+      );
+      const App = ({value}) => <Context value={value}>{content}</Context>;
+      const root = ReactNoop.createRoot();
+      root.render(<App value="context 1" />);
+      await finish();
+      await letTimePass();
+      expect(getRequests()).toEqual(['context 1', 'outer', 'store 1']);
+
+      ReactNoop.flushSync(() => root.render(<App value="context 2" />));
+      await finish();
+      expect(getRequests()).toContain('context 2');
+
+      // Nothing listens to the store, because nothing in there is on the page.
+      storeValue = 'store 2';
+      await load('outer');
+      expect(getRequests()).toEqual([
+        'context 1',
+        'context 2',
+        'outer',
+        'outer 2',
+        'store 1',
+        'store 2',
+      ]);
+    });
+
+    it('comes to rest if a deferred value waits in an inner boundary, and the outer one for a promise that was thrown', async () => {
+      const Deferred = () =>
+        React.use(request(React.useDeferredValue('final', 'initial')));
+      const Throws = () => {
+        throw request('A');
+      };
+      const root = ReactNoop.createRoot();
+      root.render(
+        <Suspense fallback="Loading outer">
+          <Suspense fallback="Loading inner">
+            <Deferred />
+            <Data texts={['B']} />
+          </Suspense>
+          <Throws />
+        </Suspense>,
+      );
+      await finish();
+      await letTimePass();
+      let tasks = 0;
+      while (Scheduler.unstable_hasPendingWork() && tasks < 100) {
+        tasks++;
+        Scheduler.unstable_flushAllWithoutAsserting();
+        Scheduler.unstable_clearLog();
+        await waitForMicrotasks();
+      }
+      expect(tasks).toBeLessThan(100);
+      expect(getRequests()).toEqual(['A', 'B', 'initial']);
+    });
+
     it('listens to an inner boundary after a transition', async () => {
       function App({isNew}) {
         return (
