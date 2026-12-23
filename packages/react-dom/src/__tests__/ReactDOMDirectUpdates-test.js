@@ -14,6 +14,7 @@ let ReactDOMClient;
 let ReactDOM;
 let Scheduler;
 let act;
+let assertLog;
 let getFieldName;
 let waitFor;
 let waitForAll;
@@ -32,7 +33,13 @@ describe('ReactDOMDirectUpdates', () => {
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
     Scheduler = require('scheduler');
-    ({act, getFieldName, waitFor, waitForAll} = require('internal-test-utils'));
+    ({
+      act,
+      assertLog,
+      getFieldName,
+      waitFor,
+      waitForAll,
+    } = require('internal-test-utils'));
     container = document.createElement('div');
     document.body.appendChild(container);
     root = ReactDOMClient.createRoot(container);
@@ -4332,7 +4339,6 @@ describe('ReactDOMDirectUpdates', () => {
     let setTheme;
     let setValue;
     let errors;
-    let assertLog;
     let assertConsoleErrorDev;
 
     beforeEach(() => {
@@ -5427,6 +5433,70 @@ describe('ReactDOMDirectUpdates', () => {
     expect(seen.some(lanes => lanes !== 0)).toBe(true);
     // These have 31 bits in Chrome, and one is for the sign. With anything larger, V8 gives
     // all fibers another shape.
+    expect(Math.max(...seen)).toBeLessThan(2 ** 30);
+  });
+
+  it('only puts small integers in the lanes of fibers that read a context', async () => {
+    const Context = React.createContext('');
+    const seen = [];
+    let setValue;
+    const Reader = React.memo(function Reader({name}) {
+      return <b id={name}>{React.useContext(Context)}</b>;
+    });
+    const Readers = React.memo(() => (
+      <p>
+        <Reader name="first" />
+        <Reader name="second" />
+      </p>
+    ));
+    const Hidden = React.memo(() => (
+      <React.Activity mode="hidden">
+        <Reader name="hidden" />
+      </React.Activity>
+    ));
+    function App() {
+      const [value, set] = React.useState('');
+      setValue = set;
+      const deferred = React.useDeferredValue(value);
+      return (
+        <Context value={deferred}>
+          {/* It needs a fiber, so everything around it does, too. */}
+          {deferred !== '' ? (
+            <React.Activity key="new">new</React.Activity>
+          ) : null}
+          <Readers key="readers" />
+          <Hidden key="hidden" />
+        </Context>
+      );
+    }
+    await render(<App />);
+    // All that a component in there gets, also if it's gone when the render is done.
+    ['first', 'second', 'hidden'].forEach(id => {
+      const node = document.getElementById(id);
+      let fiber =
+        node[Object.keys(node).find(name => name.startsWith('__reactFiber'))];
+      while (fiber.return !== null) {
+        const owner = fiber;
+        ['lanes', 'childLanes'].forEach(field => {
+          const name = getFieldName(owner, field);
+          let lanes = owner[name];
+          if (Object.getOwnPropertyDescriptor(owner, name).set === undefined) {
+            Object.defineProperty(owner, name, {
+              get: () => lanes,
+              set(next) {
+                seen.push(next);
+                lanes = next;
+              },
+            });
+          }
+        });
+        fiber = fiber.return;
+      }
+    });
+    await act(() => setValue('a'));
+    expect(document.getElementById('first').textContent).toBe('a');
+    expect(document.getElementById('hidden').textContent).toBe('a');
+    expect(seen.some(lanes => lanes !== 0)).toBe(true);
     expect(Math.max(...seen)).toBeLessThan(2 ** 30);
   });
 });

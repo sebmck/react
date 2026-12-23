@@ -1,7 +1,14 @@
 // A search field whose list follows with useDeferredValue, like in React's docs. See
 // search-field.js and check-shapes.js.
 
-import {memo, useDeferredValue, useState} from 'react';
+import {
+  Activity,
+  createContext,
+  memo,
+  useContext,
+  useDeferredValue,
+  useState,
+} from 'react';
 import {createRoot} from 'react-dom/client';
 
 const WORDS = ['invoice', 'order', 'person', 'city', 'price', 'note', 'report'];
@@ -44,6 +51,33 @@ function Search({items, isFiltered}) {
   );
 }
 
+const Query = createContext('');
+const RowWithContext = memo(function RowWithContext({item}) {
+  return <Row item={item} isMatch={isMatch(item, useContext(Query))} />;
+});
+const ResultsWithContext = memo(function ResultsWithContext({items}) {
+  return items.map(item => <RowWithContext key={item.id} item={item} />);
+});
+
+// The same, but the rows get the value from a context. Something else appears with each other
+// letter, so that not all of it can be updated directly.
+function SearchWithContext({items}) {
+  const [query, setQuery] = useState('');
+  const shown = useDeferredValue(query);
+  return (
+    <main>
+      <input value={query} onChange={event => setQuery(event.target.value)} />
+      <output>{query}</output>
+      <ul data-query={shown}>
+        <Query value={shown}>
+          {shown.length % 2 === 1 ? <Activity key="new">new</Activity> : null}
+          <ResultsWithContext key="results" items={items} />
+        </Query>
+      </ul>
+    </main>
+  );
+}
+
 const nextTask = () =>
   new Promise(resolve => {
     const {port1, port2} = new MessageChannel();
@@ -54,14 +88,18 @@ const nextTask = () =>
     port2.postMessage(null);
   });
 
-window.openSearch = async (count, isFiltered) => {
+window.openSearch = async (count, kind) => {
   const items = Array.from({length: count}, (_, id) => ({
     id,
     name: `${WORDS[id % WORDS.length]} ${id}`,
     text: `text ${id * 7}`,
   }));
   createRoot(document.body.appendChild(document.createElement('div'))).render(
-    <Search items={items} isFiltered={isFiltered} />
+    kind === 'context' ? (
+      <SearchWithContext items={items} />
+    ) : (
+      <Search items={items} isFiltered={kind === 'filtered'} />
+    )
   );
   while (document.querySelector('ul') === null) {
     await nextTask();
@@ -76,7 +114,8 @@ const {set: setValue} = Object.getOwnPropertyDescriptor(
 let typed = 0;
 function type() {
   const field = document.querySelector('input');
-  const text = `q${typed}${LETTERS[++typed % LETTERS.length]}`;
+  // Sometimes it's longer, and sometimes shorter.
+  const text = `${'q'.repeat(1 + (typed % 2))}${typed % 9}${LETTERS[++typed % LETTERS.length]}`;
   setValue.call(field, text);
   field.dispatchEvent(new Event('input', {bubbles: true}));
   return text;

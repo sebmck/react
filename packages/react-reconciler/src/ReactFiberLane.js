@@ -879,18 +879,18 @@ export function mergeLanes(a: Lanes | Lane, b: Lanes | Lane): Lanes {
 
 // A node can have a second fiber, which needs to know about the same work.
 export function addLanesToNode(fiber: Fiber, lanes: Lanes): void {
-  fiber.lanes |= lanes;
+  fiber.lanes |= getLanesForFiber(lanes);
   const alternate = fiber.alternate;
   if (alternate !== null) {
-    alternate.lanes |= lanes;
+    alternate.lanes |= getLanesForFiber(lanes);
   }
 }
 
 export function addChildLanesToNode(fiber: Fiber, lanes: Lanes): void {
-  fiber.childLanes |= lanes;
+  fiber.childLanes |= getLanesForFiber(lanes);
   const alternate = fiber.alternate;
   if (alternate !== null) {
-    alternate.childLanes |= lanes;
+    alternate.childLanes |= getLanesForFiber(lanes);
   }
 }
 
@@ -902,15 +902,15 @@ export function intersectLanes(a: Lanes | Lane, b: Lanes | Lane): Lanes {
   return a & b;
 }
 
-// Seems redundant, but it changes the type from a single lane (used for
-// updates) to a group of lanes (used for flushing work).
-// The lanes of a fiber that gets work in this render. DeferredLane is the only lane that's not
+// The lanes for a fiber that gets work in this render. DeferredLane is the only lane that's not
 // a small integer in Chrome. If one fiber had it, all of them would get another shape, one by
 // one. A render that has it always has another lane, too.
 export function getLanesForFiber(renderLanes: Lanes): Lanes {
   return renderLanes & ~DeferredLane;
 }
 
+// Seems redundant, but it changes the type from a single lane (used for
+// updates) to a group of lanes (used for flushing work).
 export function laneToLanes(lane: Lane): Lanes {
   return lane;
 }

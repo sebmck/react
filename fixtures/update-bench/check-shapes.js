@@ -26,8 +26,8 @@ const runScenario = name => page =>
     it => window.runScenario(it, performance.now()).then(() => {}),
     name
   );
-const search = isFiltered => async page => {
-  await page.evaluate(it => window.openSearch(1000, it), isFiltered);
+const search = kind => async page => {
+  await page.evaluate(it => window.openSearch(1000, it), kind);
   await page.evaluate(() => window.typeLetters(5).then(() => {}));
   await page.evaluate(() => window.interruptLetters(10, 2).then(() => {}));
 };
@@ -37,9 +37,16 @@ const APPS = {
   'go to another page': ['src/scenarios-app.js', runScenario('navigate')],
   'a deferred list with the same rows': [
     'src/search-field-app.js',
-    search(false),
+    search('same rows'),
   ],
-  'a deferred list with other rows': ['src/search-field-app.js', search(true)],
+  'a deferred list with other rows': [
+    'src/search-field-app.js',
+    search('filtered'),
+  ],
+  'a deferred value in a context': [
+    'src/search-field-app.js',
+    search('context'),
+  ],
 };
 
 // The fields that were read when V8 found an object with an old shape, by how often.
