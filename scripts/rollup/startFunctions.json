@@ -114,12 +114,10 @@
     "commitDeletionEffectsOnFiber": [
       "commitFragmentInstanceDeletionEffects",
       "commitHostRemoveChild",
+      "getMutationFragments",
       "onCommitUnmount",
       "recursivelyTraverseDeletionEffects",
       "safelyDetachRef"
-    ],
-    "commitFragmentInstanceDeletionEffects": [
-      "forEachParentFragmentInstance"
     ],
     "commitHookLayoutEffects": [
       "commitHookEffectListMount"
@@ -183,6 +181,9 @@
       "commitMutationEffects",
       "resetAfterCommit"
     ],
+    "commitNewChildToFragmentInstances": [
+      "commitFragmentInstanceInsertionEffects"
+    ],
     "commitPassiveMountEffects": [
       "commitPassiveMountOnFiber"
     ],
@@ -194,8 +195,7 @@
       "commitPassiveUnmountOnFiber"
     ],
     "commitPassiveUnmountEffectsInsideOfDeletedTree_begin": [
-      "commitPassiveUnmountEffectsInsideOfDeletedTree_complete",
-      "commitPassiveUnmountInsideDeletedTreeOnFiber"
+      "commitPassiveUnmountEffectsInsideOfDeletedTree_complete"
     ],
     "commitPassiveUnmountEffectsInsideOfDeletedTree_complete": [
       "detachFiberAfterEffects"
@@ -207,7 +207,7 @@
     "commitPlacement": [
       "getHostParent",
       "getInsertionPoint",
-      "getParentFragmentInstances",
+      "getMutationFragments",
       "insertOrAppendPlacementNode"
     ],
     "commitReconciliationEffects": [
@@ -385,15 +385,12 @@
     "extractEvents": [
       "extractEvents$3",
       "extractEvents$4",
-      "extractEvents$6",
-      "extractEvents$7"
+      "extractEvents$7",
+      "isEnterLeaveEvent"
     ],
     "extractEvents$3": [
       "accumulateListeners",
       "queueEvent"
-    ],
-    "extractEvents$6": [
-      "isChangeEvent"
     ],
     "finalizeInitialChildren": [
       "setInitialProperties"
@@ -412,6 +409,7 @@
     ],
     "finishQueueingConcurrentUpdates": [
       "addPendingUpdate",
+      "getPermanentFiber",
       "isStillWaiting",
       "markUpdateLaneFromFiberToRoot"
     ],
@@ -460,6 +458,9 @@
     "flushPendingEffectsDelayed": [
       "flushPendingEffects"
     ],
+    "flushScheduledPassiveEffects": [
+      "flushPassiveEffects"
+    ],
     "flushSpawnedWork": [
       "countNestedUpdates",
       "ensureRootIsScheduled",
@@ -490,9 +491,8 @@
     "flushSyncWorkOnAllRoots": [
       "flushSyncWorkAcrossRoots_impl"
     ],
-    "forEachParentFragmentInstance": [
-      "isFragmentInstanceHostBoundary",
-      "isFragmentInstanceParent"
+    "forgetAttempt": [
+      "clearIfNotEmpty"
     ],
     "getActiveElementDeep": [
       "getActiveElement"
@@ -537,6 +537,9 @@
     "getListener": [
       "isInteractive"
     ],
+    "getMutationFragments": [
+      "getParentFragmentInstances"
+    ],
     "getNextHook": [
       "checkIsRendering",
       "createHook"
@@ -555,7 +558,8 @@
       "pickArbitraryLaneIndex"
     ],
     "getParentFragmentInstances": [
-      "forEachParentFragmentInstance"
+      "isFragmentInstanceHostBoundary",
+      "isFragmentInstanceParent"
     ],
     "getPausableRender": [
       "getAttemptToKeep",
@@ -612,10 +616,8 @@
       "commitNewChildToFragmentInstances",
       "insertBefore",
       "isHostContainer",
+      "skipSingleChildren",
       "trackHostMutation"
-    ],
-    "isChangeEvent": [
-      "isCustomElement"
     ],
     "isIterableChild": [
       "isArray"
@@ -690,10 +692,11 @@
       "hasSameAttributes"
     ],
     "onBubbledEvent": [
+      "canSkipUnhandledEvent",
       "dispatchEventWithPriority"
     ],
     "onCapturedEvent": [
-      "dispatchEventWithPriority"
+      "canSkipUnhandledEvent"
     ],
     "performSyncWorkOnRoot": [
       "flushPendingEffects",
@@ -782,6 +785,9 @@
       "hasChangedProvider",
       "propagateContextChanges"
     ],
+    "pushEffect": [
+      "getComponentUpdateQueue"
+    ],
     "pushEffectOfHook": [
       "areHookInputsEqual",
       "getNextHook",
@@ -789,7 +795,6 @@
     ],
     "pushHostContainer": [
       "getRootHostContext",
-      "pop",
       "push"
     ],
     "pushHostContext": [
@@ -810,7 +815,7 @@
       "withoutContext"
     ],
     "pushSimpleEffect": [
-      "getComponentUpdateQueue"
+      "pushEffect"
     ],
     "readContext": [
       "readContextOfHooks"
@@ -853,19 +858,29 @@
       "reuseOrCreateWork",
       "unwrapTopLevelFragment"
     ],
+    "recursivelyTraverseDeletionEffects": [
+      "hasDevToolsHook"
+    ],
     "recursivelyTraverseLayoutEffects": [
-      "commitLayoutEffectOnFiber"
+      "commitLayoutEffectOnFiber",
+      "needsEffectVisit",
+      "skipToEffect"
     ],
     "recursivelyTraverseMutationEffects": [
       "commitDeletionEffects",
-      "commitMutationEffectsOnFiber"
+      "commitMutationEffectsOnFiber",
+      "skipToEffect"
     ],
     "recursivelyTraversePassiveMountEffects": [
-      "commitPassiveMountOnFiber"
+      "commitPassiveMountOnFiber",
+      "needsEffectVisit",
+      "skipToEffect"
     ],
     "recursivelyTraversePassiveUnmountEffects": [
       "commitPassiveUnmountEffectsInsideOfDeletedTree_begin",
-      "commitPassiveUnmountOnFiber"
+      "commitPassiveUnmountOnFiber",
+      "needsEffectVisit",
+      "skipToEffect"
     ],
     "releasePausedRendersOnCommit": [
       "forgetAttempt",
@@ -957,8 +972,7 @@
       "markRootUpdated"
     ],
     "setBuiltInProp": [
-      "getAttributeAlias",
-      "setValueForAttribute",
+      "setValueForKnownAttribute",
       "trackHostMutation"
     ],
     "setChangedProps": [
@@ -976,10 +990,6 @@
       "setTextContent",
       "trackHostMutation",
       "validateNoContent"
-    ],
-    "setValueForAttribute": [
-      "isAttributeNameSafe",
-      "setValueForKnownAttribute"
     ],
     "setValueForKnownAttribute": [
       "isAttributeValue"
@@ -1095,8 +1105,6 @@
     "disconnectUnusedWork",
     "flushSyncWork$1",
     "forgetAttempt",
-    "forgetChildrenWithWork",
-    "getAttributeAlias",
     "getChildHostContext",
     "getChildHostContextProd",
     "getCurrentFiber",
@@ -1109,15 +1117,17 @@
     "isStillWaiting",
     "markRootUpdated",
     "markRootUpdated$1",
+    "markUpdatedWhilePaused",
     "popHostContainer",
     "popHostContext",
     "popTreeContext",
     "prepareForCommit",
+    "prepareHooksToReadContext",
     "pushHostContainer",
     "pushHostRootContext",
     "rendersNothing",
+    "resetContextDependencies",
     "resetHydrationState",
-    "resolveUpdatePriority",
     "reuseChild",
     "startCheckingTexts",
     "suspendIfUpdateReadFromEntangledAsyncAction",
