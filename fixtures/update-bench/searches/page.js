@@ -5,6 +5,7 @@
 
 const {JSDOM} = require('jsdom');
 const {createClock, installGlobals} = require('../src/compare-runs');
+const {changeValue, findMissing, getSetters} = require('../src/final-check');
 
 const nextTask = () => new Promise(resolve => setImmediate(resolve));
 
@@ -103,6 +104,42 @@ function createPage(version, options) {
   }
   Scheduler = react.Scheduler;
 
+  // Half of the apps are in something that can hide them, and change the default of each
+  // context. The others have nothing around them, because React does less then.
+  const contexts = new Map();
+  const wrappers = [];
+  // Those of the app itself. Hooks like useOptimistic have some too.
+  const setters = new WeakSet();
+  const {createContext, useReducer, useState} = React;
+  const rememberSetter = result => {
+    setters.add(result[1]);
+    return result;
+  };
+  React = {
+    ...React,
+    createContext(defaultValue) {
+      const context = createContext(defaultValue);
+      contexts.set(context, defaultValue);
+      return context;
+    },
+    useReducer: (...args) => rememberSetter(useReducer(...args)),
+    useState: (...args) => rememberSetter(useState(...args)),
+  };
+  function Wrapper({children, initialValues}) {
+    const [isHidden, setHidden] = useState(false);
+    const [values, setValues] = useState(initialValues);
+    wrappers.push({setHidden, setValues});
+    let app = children;
+    values.forEach((value, context) => {
+      app = React.createElement(context.Provider, {value}, app);
+    });
+    return React.createElement(
+      React.Activity,
+      {mode: isHidden ? 'hidden' : 'visible'},
+      app
+    );
+  }
+
   const containers = [];
   const roots = [];
   const steps = [];
@@ -191,10 +228,15 @@ function createPage(version, options) {
         }
       );
       roots.push(root);
+      let initialValues = null;
       return {
         container,
         unmount: () => root.unmount(),
-        render(element) {
+        render(givenElement) {
+          initialValues ??= new Map(contexts);
+          const element = options.hasWrapper
+            ? React.createElement(Wrapper, {initialValues}, givenElement)
+            : givenElement;
           const app = isWholeDocument
             ? React.createElement(
                 'html',
@@ -347,6 +389,10 @@ function createPage(version, options) {
           document.documentElement.append(container);
         }
       }
+      const missing = [document, ...containers].flatMap(findMissing);
+      if (missing.length > 0) {
+        page.fail(`React forgot something in its tree: ${missing[0]}`);
+      }
       steps.push({
         description,
         pauseCount,
@@ -355,7 +401,8 @@ function createPage(version, options) {
         html: [document.head, ...containers].map(getHTML).join('\n'),
         elements: [],
         inputs: getFocus(document),
-        errors: errors.splice(0),
+        // Then it's also different from React today.
+        errors: [...errors.splice(0), ...missing],
         log: calls,
       });
       calls = [];
@@ -367,6 +414,78 @@ function createPage(version, options) {
   return {
     page,
     keys,
+    // The page can look right although React's tree isn't. Then something of this is missing.
+    async checkEverything() {
+      const finish = async description => {
+        await page.settle();
+        // What arrives can be what asks for more.
+        for (let i = 0; i < 3; i++) {
+          page.resolve();
+          await page.settle();
+        }
+        page.step(description);
+      };
+      const getOwnSetters = () =>
+        [document, ...containers].flatMap(container =>
+          getSetters(container, setters)
+        );
+      const changeStates = async description => {
+        page.update('urgent', () =>
+          getOwnSetters().forEach(change => change())
+        );
+        await finish(description);
+      };
+      const forEachWrapper = async (priority, callback, description) => {
+        // Each of them has the same setters every time that it renders.
+        const setters = new Map(wrappers.map(w => [w.setHidden, w.setValues]));
+        page.update(priority, () =>
+          setters.forEach((setValues, setHidden) =>
+            callback(setHidden, setValues)
+          )
+        );
+        await finish(description);
+      };
+      const changeContexts = (_, setValues) =>
+        setValues(
+          values =>
+            new Map(
+              Array.from(values, ([context, value]) => [
+                context,
+                changeValue(value),
+              ])
+            )
+        );
+      await finish('at the end');
+      if (options.hasWrapper) {
+        await forEachWrapper(
+          'transition',
+          changeContexts,
+          'change every context'
+        );
+        await forEachWrapper(
+          'urgent',
+          setHidden => setHidden(true),
+          'hide everything'
+        );
+        await changeStates('change every state while it is hidden');
+        await forEachWrapper(
+          'urgent',
+          changeContexts,
+          'change every context while they are hidden'
+        );
+        await forEachWrapper(
+          'transition',
+          setHidden => setHidden(false),
+          'show everything'
+        );
+      }
+      await changeStates('change every state');
+      for (const change of getOwnSetters()) {
+        page.update('default', change);
+        await page.tasks();
+      }
+      await finish('change one state after the other');
+    },
     async unmount() {
       page.update('urgent', () => roots.forEach(root => root.unmount()));
       await page.settle();
@@ -379,9 +498,13 @@ function createPage(version, options) {
 
 // Runs a random app of a search. Returns its steps, and what's wrong without comparing it.
 async function runApp(search, version, random, options) {
-  const {page, keys, unmount, restoreGlobals} = createPage(version, options);
+  const {page, keys, checkEverything, unmount, restoreGlobals} = createPage(
+    version,
+    options
+  );
   try {
     await search.run(page, random);
+    await checkEverything();
     await unmount();
   } catch (error) {
     page.fail(`The search itself failed: ${error.stack}`);

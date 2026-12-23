@@ -9,6 +9,7 @@
 // This comes from the root of the repository.
 const {JSDOM, VirtualConsole} = require('jsdom');
 const {createClock, installGlobals} = require('./compare-runs');
+const {findMissing} = require('./final-check');
 const {createServerApp, createServerAppState} = require('./random-server-app');
 
 const EMPTY_PAGE = '<!doctype html><html><head></head><body></body></html>';
@@ -631,6 +632,9 @@ async function checkHydration(version, tree, page, root, counts, problems) {
   }
   for (const error of errors) {
     problems.push(`hydration: ${error}`);
+  }
+  for (const message of findMissing(root)) {
+    problems.push(`React forgot something in its tree: ${message}`);
   }
   // In production, React doesn't say if a prop is different than in the HTML.
   for (const node of document.querySelectorAll('[id^="_R_"]')) {

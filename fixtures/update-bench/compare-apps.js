@@ -175,6 +175,7 @@ const {
   printDifference,
   printDifferences,
 } = require('./src/compare-runs');
+const {findMissing} = require('./src/final-check');
 const {checkLoadedFiles, getLoadedFiles} = require('./src/loaded-files');
 const {installViewTransitions} = require('./src/stand-in-view-transitions');
 const {
@@ -1981,7 +1982,10 @@ function saveStep(session, description) {
         // An urgent update can skip a view transition, and that depends on the time.
         (/^(uncaught|recoverable) /.test(line) && !/abort|skip/i.test(line))
     ),
-    errors: reportedErrors.splice(0),
+    errors: [
+      ...reportedErrors.splice(0),
+      ...findMissing(window.document.getElementById('root')),
+    ],
   });
 }
 
@@ -2353,8 +2357,21 @@ async function runSteps(session, trees) {
 
   await resolveAllRequests(session);
   saveStep(session, 'resolve all promises');
+  if (app.time === null) {
+    await changeEveryState(session);
+  }
   roots.forEach(root => root.unmount());
   await finishStep(session, 'unmount');
+}
+
+// The page can look right although React has forgotten something in its tree. Then something
+// isn't updated or cleaned up here.
+async function changeEveryState(session) {
+  const {app, ReactDOM} = session;
+  [...app.setters.keys()].sort().forEach(id => {
+    ReactDOM.flushSync(() => app.setters.get(id)?.(count => count + 1));
+  });
+  await finishStep(session, 'change every state');
 }
 
 // Makes up the app of this seed, and runs it with one version.

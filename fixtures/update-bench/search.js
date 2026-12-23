@@ -21,6 +21,11 @@
 //
 // Every fourth app renders the whole document, with <html>, if it has a root of its own.
 //
+// At the end of each app, every state changes once more, also while everything is hidden, and in
+// every second app every context too. The page can look right for long after React forgot
+// something. After each step, what each parent in React's tree says is compared with what's
+// in it as well.
+//
 // The builds can be those that FAST=1 makes.
 //
 // `--today` is for comparing with React today, which finds bugs that all of our versions
@@ -66,6 +71,12 @@ const options = {
   neverPauses: process.env.PAUSE === '0',
 };
 
+const getOptions = seed => ({
+  ...options,
+  isDocument: seed % 4 === 0,
+  hasWrapper: seed % 2 === 1,
+});
+
 const allNames = fs
   .readdirSync(FOLDER)
   .filter(file => file.endsWith('.js') && file !== 'page.js')
@@ -93,7 +104,7 @@ async function runPart({name, folders, seeds, isForToday, isShrinking}) {
         seed,
         today: a,
         version: b,
-        options: {...options, isDocument: seed % 4 === 0},
+        options: getOptions(seed),
       };
       if (isShrinking) {
         const smallest = await findSmallest(app);
@@ -110,10 +121,7 @@ async function runPart({name, folders, seeds, isForToday, isShrinking}) {
     process.send({seed, version: version.name});
     // For coverage.js.
     globalThis.currentRandomApp = `${name} ${seed}`;
-    return runApp(search, version, createRandom(seed), {
-      ...options,
-      isDocument: seed % 4 === 0,
-    });
+    return runApp(search, version, createRandom(seed), getOptions(seed));
   };
   for (const seed of seeds) {
     const runA = await run(a, seed);

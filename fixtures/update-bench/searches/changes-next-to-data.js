@@ -4,6 +4,7 @@
 // boundary of its own. Once the data is there, all of it shows. What happens after that is
 // what counts here: a context changes, or the content is hidden, shown again or removed. This
 // knows what has to be on the page then, and that nothing in a hidden tree has an effect.
+// While the data is missing, some components begin to read the context in an urgent update.
 
 module.exports = {
   description: 'what changed next to data that was missing, later',
@@ -26,7 +27,15 @@ module.exports = {
     const reads = id => value => h('b', {key: 'b', 'data-reader': id}, value);
 
     // Each of them does something in some versions, and nothing in others.
+    const toggles = new Map();
     const kinds = [
+      React.memo(function UsesAfterUpdate({id}) {
+        const [isReading, setReading] = React.useState(false);
+        toggles.set(id, () => setReading(is => !is));
+        return isReading
+          ? reads(id)(React.use(SomeContext))
+          : h('b', {key: 'b'});
+      }),
       function Uses({id, isOn}) {
         return isOn ? reads(id)(React.use(SomeContext)) : h('b', {key: 'b'});
       },
@@ -208,6 +217,11 @@ module.exports = {
       }
       await page.settle();
       page.step(`version ${next}, without its data`);
+      const toggle = [...toggles.keys()].sort()[random(4)];
+      if (toggle !== undefined) {
+        page.update('urgent', toggles.get(toggle));
+        page.step(`toggle ${toggle}`);
+      }
       if (random(4) === 0) {
         page.resolve(random(20));
         await page.settle();

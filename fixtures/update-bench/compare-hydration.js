@@ -136,6 +136,7 @@ const {
   printDifferences,
   printEveryStep,
 } = require('./src/compare-runs');
+const {findMissing} = require('./src/final-check');
 const {checkLoadedFiles} = require('./src/loaded-files');
 const {
   EXTRA_FEATURES,
@@ -445,7 +446,8 @@ function saveStep(session, description) {
     ),
     inputs: fields.map(field => `${field.value} ${field.checked}`),
     log: app.log.splice(0),
-    errors: reportedErrors.splice(0),
+    // The page can look right although React has forgotten something in its tree.
+    errors: [...reportedErrors.splice(0), ...findMissing(root)],
   };
   session.steps.push(step);
   reportProgress(session);
