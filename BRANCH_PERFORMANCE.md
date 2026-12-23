@@ -30,7 +30,7 @@ All performance numbers of [this branch](BRANCH.md), compared with React today. 
 
 | Question | Where we are | What speaks against it |
 | --- | --- | --- |
-| **Is it faster?** | Small updates and long lists mostly are: in Chrome, 37 of 53 small cases are faster and 3 slower. **An ordinary app mostly isn't:** [opening pages and going to another one](#the-ordinary-app-in-each-browser) take 7 to 18% longer until React is done | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.4x as long](BRANCH.md#known-gaps) |
+| **Is it faster?** | Small updates and long lists mostly are: in Chrome's engine, 42 of 53 small cases are faster and 6 slower. **An ordinary app mostly isn't:** [opening pages and going to another one](#the-ordinary-app-in-each-browser) take 7 to 18% longer until React is done | [What's slower](#whats-slower) is mostly the first time that something runs. In Firefox, [some updates take up to 1.4x as long](BRANCH.md#known-gaps) |
 | **Does the larger bundle matter?** | [Yes, a little, on each first visit](#does-the-larger-bundle-matter). A page can be used 6 to 25 ms later than with React today on a fast connection, and 50 to 80 ms later on a slow one | In our small app and in tldraw, faster updates never make up for it. In react-admin and antd they may, after 50 to 80 clicks or keys, but we can't say that for sure. For people who come back with the script in their cache, we couldn't measure a difference |
 | **Do we measure and test enough?** | [Every case is in the graphs](#how-the-numbers-stay-honest), small updates, lists, an app and four real ones. Our checks [run 98% of the functions](#how-much-our-tests-reach) that a browser loads | Much of the code for servers never runs in them, only 59% of the functions for the edge. The small cases are measured in [three browsers](#in-each-browser), and so is an ordinary app. Long lists only in Chrome so far. Real Safari and phones aren't measured at all |
 | **Do we pick cases that favor us?** | Once we did, without knowing it: [opening a page](#an-ordinary-app) was only measured with a bundler that's better for us than Vite 8 and webpack. Those are measured now, and the first click is slower. Otherwise not on purpose, and [a set of rules](#how-the-numbers-stay-honest) is there to stop it. We started with long lists, which this branch is best at, and the graphs for each browser only had those until December 23. Now they have [all 53 small cases](#in-each-browser) | Nearly all benchmarks are our own. In [Speedometer 3](#speedometer-3), which others made, this branch needs 4% less time overall in Chrome, 4 of 8 apps are clearly faster and none clearly slower. Two of its steps in a social network take 6% longer |
@@ -390,15 +390,17 @@ Most of what's slower above takes microseconds, so we also measured four apps: r
 
 ## In each browser
 
-This has all 53 of our small cases in three browsers, the slowest first: updates, clicks, keys, dialogs, rows, `Suspense` and `Activity`. They ran on a Mac with [release 2379473430](https://github.com/sebmck/react/releases/tag/one-update-path-2379473430). For many of them, the runs overlap too much to be sure:
+This has all 53 of our small cases in three browsers, the slowest first: updates, clicks, keys, dialogs, rows, `Suspense` and `Activity`. They ran on a Mac with [release 63677c336f](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f). For many of them, the runs overlap too much to be sure:
 
 | | Slower | Faster | Similar or unclear |
 | --- | --- | --- | --- |
-| Google Chrome 159 | 🔴 3 | 🟢 37 | 13 |
-| WebKit 27.2, Safari's engine | 🔴 2 | 🟢 13 | 38 |
-| Firefox 159 | 🔴 9 | 🟢 24 | 20 |
+| Chromium 161, Chrome's engine | 🔴 6 | 🟢 42 | 5 |
+| WebKit 27.2, Safari's engine | 🔴 2 | 🟢 19 | 32 |
+| Firefox 159 | 🔴 7 | 🟢 34 | 12 |
 
-**The first updates of a row next to content that waits are the largest loss.** They take 1.35x as long in Chrome and 1.43x in Firefox. **Firefox has the most losses:** 40 nested components, 4,000 rows with their own comparison, `Suspense` and a click in 200 rows take about 1.2x as long there. Rows with their own comparison took 1.5x in release a225940c1c.
+**The first updates of a row next to content that waits are still the largest loss in Chrome's engine.** They take 1.4x as long there, and 1.3x in Firefox. **Firefox has the most losses:** hiding and showing an `Activity` takes 1.4x as long there, `Suspense` with new data 1.3x, and 40 nested components 1.2x. A click in a page with 200 rows and 4,000 rows with their own comparison were 1.2x before. Now the click's runs overlap, and the rows take 1.09x.
+
+WebKit's clock only counts in half microseconds here, so its smallest numbers are rough: 1.0 against 0.5 µs shows as 2x.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="branch-graphs/browsers-dark.png">
@@ -940,7 +942,7 @@ The numbers in this file are from this machine. Times from another one can't be 
 | Memory | 48 GB |
 | System | macOS 26.7.3, on AC power, without low power mode |
 | Node | 26.15.1 |
-| Browser | Chromium 161.0.8219.4, from Playwright 1.66.1, without a window. The numbers for each browser are from Google Chrome 159, Firefox 159 and WebKit 27.2 |
+| Browser | Chromium 161.0.8219.4, from Playwright 1.66.1, without a window. The small cases for each browser are from the same Chromium, Firefox 159 and WebKit 27.2. The ordinary app's are from Google Chrome 159 |
 
 Every time in [Status](BRANCH.md#-status) can be repeated: `yarn updates` has the updates, reversing, mounting and removing, `yarn interruptions` opening and switching pages, `yarn lists` filling a list, and `yarn hydration` hydrating.
 
