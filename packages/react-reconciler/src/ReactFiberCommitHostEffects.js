@@ -22,7 +22,6 @@ import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 
 import {
-  MemoComponent,
   ClassComponent,
   HostRoot,
   HostComponent,
@@ -35,7 +34,6 @@ import {
 } from './ReactWorkTags';
 import {
   Callback,
-  PerformedWork,
   ContentReset,
   NoFlags,
   Hydrating,
@@ -280,9 +278,6 @@ function commitDirectUpdate(
     commitEarlyRender(leaf, work, permanentParent);
   } else if (leaf.tag === SuspenseComponent) {
     discardBehindFallback(leaf);
-  } else if (leaf.tag === MemoComponent) {
-    // React DevTools reads this flag.
-    leaf.flags |= PerformedWork;
   }
   if (nextRef !== undefined) {
     leaf.ref = nextRef;
@@ -686,7 +681,9 @@ function getInsertionPoint(finishedWork: Fiber): ?Instance {
 
 // Called when everything is inserted. Some may be left if an effect threw.
 export function resetInsertionPoints(): void {
-  nextInsertions.length = 0;
+  if (nextInsertions.length !== 0) {
+    nextInsertions.length = 0;
+  }
   emptySiblingTargets = null;
 }
 

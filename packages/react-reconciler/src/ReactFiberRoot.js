@@ -49,7 +49,6 @@ function FiberRootNode(
   onUncaughtError: any,
   onCaughtError: any,
   onRecoverableError: any,
-  onDefaultTransitionIndicator: any,
   formState: ReactFormState<any, any> | null,
 ) {
   this.tag = ConcurrentRoot;
@@ -89,7 +88,7 @@ function FiberRootNode(
   this.onRecoverableError = onRecoverableError;
 
   if (enableDefaultTransitionIndicator) {
-    this.onDefaultTransitionIndicator = onDefaultTransitionIndicator;
+    this.onDefaultTransitionIndicator = null as any;
     this.pendingIndicator = null;
   }
 
@@ -164,9 +163,11 @@ export function createFiberRoot(
     onUncaughtError,
     onCaughtError,
     onRecoverableError,
-    onDefaultTransitionIndicator,
     formState,
   ) as any;
+  if (enableDefaultTransitionIndicator) {
+    root.onDefaultTransitionIndicator = onDefaultTransitionIndicator;
+  }
 
   // Cyclic construction. This cheats the type system right now because
   // stateNode is any.

@@ -12,10 +12,6 @@ import {
   getOwnerStackByFiberInDev,
   getSourceLocationByFiber,
 } from 'react-devtools-shared/src/backend/fiber/DevToolsFiberComponentStack';
-import {
-  createCommittedTree,
-  getPermanentFiber,
-} from 'react-devtools-shared/src/backend/fiber/shared/DevToolsFiberCommittedTree';
 import {getDispatcherRef} from 'react-devtools-shared/src/backend/shared/DevToolsReactDispatcher';
 import {inspectHooksOfFiberWithoutDefaultDispatcher} from 'react-debug-tools';
 
@@ -295,26 +291,17 @@ export function createTreeTools(
   // Persistent uid state — survives across calls so the same fiber
   // always maps to the same uid, even after React re-renders (which
   // swap fiber objects via double-buffering / alternates).
-  const fiberToUid: WeakMap<Fiber, string> = new WeakMap();
-  // A root may not have run its passive effects yet. Until then, its tree doesn't
-  // have the children that didn't change.
-  // Each renderer creates the fibers of its own elements that have none.
-  let currentInternals: RendererInternals | null = null;
-  const {markCommitted, getFirstChild, getSibling} = createCommittedTree(
-    undefined,
-    fiber =>
-      currentInternals !== null && currentInternals.getFirstStandIn
-        ? currentInternals.getFirstStandIn(fiber)
-        : null,
-  );
-  function startAtRoot(internals: RendererInternals, root: Fiber): void {
-    currentInternals = internals;
-    markCommitted(root);
-  }
+  // With React versions that describe their tree, the key is what stands for the node.
+  const fiberToUid: WeakMap<any, string> = new WeakMap();
   let nextId: number = 0;
 
-  function getUid(anyFiber: Fiber): string {
-    const fiber = getPermanentFiber(anyFiber);
+  // The tools can be called at any time, also before a commit is done.
+  function getCurrentTree(root: any): Fiber {
+    return typeof root.readNow === 'function' ? root.readNow() : root.current;
+  }
+
+  function getUid(fiberOrVersion: any): string {
+    const fiber = fiberOrVersion.node || fiberOrVersion;
     let uid = fiberToUid.get(fiber);
     if (uid != null) return uid;
     const alt = fiber.alternate;
@@ -333,10 +320,10 @@ export function createTreeTools(
   // Collect direct children of a fiber via the child/sibling linked list.
   function collectChildren(fiber: Fiber): Array<Fiber> {
     const result: Array<Fiber> = [];
-    let child = getFirstChild(fiber);
+    let child = fiber.child;
     while (child !== null) {
       result.push(child);
-      child = getSibling(child);
+      child = child.sibling;
     }
     return result;
   }
@@ -401,8 +388,7 @@ export function createTreeTools(
       }
       // eslint-disable-next-line no-for-of-loops/no-for-of-loops
       for (const root of roots) {
-        startAtRoot(internals, root.current);
-        const fiber = findByUid(root.current, uid);
+        const fiber = findByUid(getCurrentTree(root), uid);
         if (fiber != null) return {fiber, internals, error: null};
       }
     }
@@ -448,17 +434,24 @@ export function createTreeTools(
     root: Fiber,
     hostInstance: mixed,
   ): Fiber | null {
-    const pending = [root];
-    while (pending.length > 0) {
-      const fiber: Fiber = pending.pop() as any;
-      if (getHostInstanceForFiber(internals, fiber) === hostInstance) {
-        return fiber;
+    let current: Fiber | null = root;
+    while (current !== null) {
+      if (getHostInstanceForFiber(internals, current) === hostInstance) {
+        return current;
       }
-      const children = collectChildren(fiber);
-      // The first one goes on top.
-      for (let i = children.length - 1; i >= 0; i--) {
-        pending.push(children[i]);
+
+      if (current.child !== null) {
+        current = current.child;
+        continue;
       }
+
+      while (current !== null && current !== root && current.sibling === null) {
+        current = current.return;
+      }
+      if (current === null || current === root) {
+        return null;
+      }
+      current = current.sibling;
     }
     return null;
   }
@@ -548,8 +541,7 @@ export function createTreeTools(
         return {error: 'Missing internals for renderer ' + rendererID};
       }
       roots.forEach(root => {
-        startAtRoot(internals, root.current);
-        collectNodes(internals, root.current, depth, 0, nodes);
+        collectNodes(internals, getCurrentTree(root), depth, 0, nodes);
       });
     }
     if (nodes.length === 0) {
@@ -606,10 +598,9 @@ export function createTreeTools(
       // eslint-disable-next-line no-for-of-loops/no-for-of-loops
       for (const root of roots) {
         sawRoot = true;
-        startAtRoot(internals, root.current);
         const hostFiber = findByHostInstance(
           internals,
-          root.current,
+          getCurrentTree(root),
           hostInstance,
         );
         if (hostFiber !== null) {
@@ -624,32 +615,27 @@ export function createTreeTools(
     return {error: 'Host instance is not managed by React'};
   }
 
-  type FiberMatch = {
-    fiber: Fiber,
-    internals: RendererInternals,
-    firstChild: Fiber | null,
-  };
-
   function collectMatches(
     internals: RendererInternals,
     fiber: Fiber,
     query: string,
-    matches: Array<FiberMatch>,
+    matches: Array<Fiber>,
   ): void {
-    const children = collectChildren(fiber);
     const displayName = internals.getDisplayNameForFiber(fiber);
     if (
       displayName != null &&
       displayName.toLowerCase().indexOf(query) !== -1
     ) {
-      // The next root may be from another render, so this can't be read later.
-      const firstChild = children.length > 0 ? children[0] : null;
-      matches.push({fiber, internals, firstChild});
+      matches.push(fiber);
     }
-    for (let i = 0; i < children.length; i++) {
-      collectMatches(internals, children[i], query, matches);
+    let child = fiber.child;
+    while (child !== null) {
+      collectMatches(internals, child, query, matches);
+      child = child.sibling;
     }
   }
+
+  type FiberMatch = {fiber: Fiber, internals: RendererInternals};
 
   /**
    * Searches for components by name (case-insensitive substring match).
@@ -674,7 +660,11 @@ export function createTreeTools(
       if (found.error != null) {
         return {error: found.error};
       }
-      collectMatches(found.internals, found.fiber, query, allMatches);
+      const fibers: Array<Fiber> = [];
+      collectMatches(found.internals, found.fiber, query, fibers);
+      for (let i = 0; i < fibers.length; i++) {
+        allMatches.push({fiber: fibers[i], internals: found.internals});
+      }
     } else {
       // eslint-disable-next-line no-for-of-loops/no-for-of-loops
       for (const [rendererID, roots] of fiberRoots) {
@@ -683,8 +673,11 @@ export function createTreeTools(
           return {error: 'Missing internals for renderer ' + rendererID};
         }
         roots.forEach(root => {
-          startAtRoot(internals, root.current);
-          collectMatches(internals, root.current, query, allMatches);
+          const fibers: Array<Fiber> = [];
+          collectMatches(internals, getCurrentTree(root), query, fibers);
+          for (let i = 0; i < fibers.length; i++) {
+            allMatches.push({fiber: fibers[i], internals});
+          }
         });
       }
     }
@@ -697,13 +690,14 @@ export function createTreeTools(
 
     const rows: Array<TreeNode> = [];
     for (let i = 0; i < pageMatches.length; i++) {
-      const {fiber, internals, firstChild} = pageMatches[i];
+      const {fiber, internals} = pageMatches[i];
+      const children = collectChildren(fiber);
       rows.push({
         uid: getUid(fiber),
         type: getTypeTagForFiber(internals, fiber),
         name: getDisplayName(internals, fiber),
         key: fiber.key != null ? String(fiber.key) : null,
-        firstChild: firstChild !== null ? getUid(firstChild) : null,
+        firstChild: children.length > 0 ? getUid(children[0]) : null,
         nextSibling: null,
       });
     }

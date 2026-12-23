@@ -16,7 +16,10 @@ import type {FizzAsyncContext} from 'react-server/src/ReactFizzServer';
 import type {Transition} from './ReactStartTransition';
 import type {GestureProvider, GestureOptions} from 'shared/ReactTypes';
 
-import {enableGestureTransition} from 'shared/ReactFeatureFlags';
+import {
+  disableClientCache,
+  enableGestureTransition,
+} from 'shared/ReactFeatureFlags';
 
 type onStartTransitionFinish = (Transition, mixed) => void;
 type onStartGestureTransitionFinish = (
@@ -77,9 +80,11 @@ const ReactSharedInternals: SharedStateClient = {
   S: null,
   E: false,
   R: null,
-  C: null,
-  asyncContext: null,
 } as any;
+if (!disableClientCache) {
+  ReactSharedInternals.C = null;
+  ReactSharedInternals.asyncContext = null;
+}
 if (enableGestureTransition) {
   ReactSharedInternals.G = null;
 }

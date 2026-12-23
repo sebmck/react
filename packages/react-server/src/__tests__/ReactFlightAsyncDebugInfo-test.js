@@ -468,14 +468,14 @@ describe('ReactFlightAsyncDebugInfo', () => {
   });
 
   it('adds a description to I/O', async () => {
+    // The description comes from the value of the promise, but React doesn't keep the
+    // promise in memory. So it would be missing if garbage is collected before the
+    // component is done.
+    const promises = [];
     async function getData(url) {
-      // just wait a macrotask for this call to get picked up
-      await new Promise(resolve => {
-        setTimeout(() => {
-          const fakeResponse = {url};
-          resolve(fakeResponse);
-        }, 1);
-      });
+      const promise = new Promise(r => setTimeout(() => r({url}), 1));
+      promises.push(promise);
+      await promise;
     }
 
     async function Component() {
@@ -3579,19 +3579,23 @@ describe('ReactFlightAsyncDebugInfo', () => {
   });
 
   it('omits large debug strings to avoid blocking the main thread when parsing', async () => {
+    // Without this, the values are missing if garbage is collected too early.
+    const promises = [];
     async function Component() {
       // This promise's value is expected to show up in the debug info below.
-      const small = await new Promise(resolve => {
+      promises[0] = new Promise(resolve => {
         setTimeout(() => resolve('hello'), 1);
       });
+      const small = await promises[0];
 
       // This promise's value exceeds the threshold for debug string length and
       // is expected to show up as a placeholder in the debug info below.
       // Reconstructing a multi-megabyte string on the client would block the
       // main thread for too long.
-      const large = await new Promise(resolve => {
+      promises[1] = new Promise(resolve => {
         setTimeout(() => resolve('x'.repeat(1000001)), 1);
       });
+      const large = await promises[1];
 
       return small + ' ' + large.length;
     }
@@ -3628,7 +3632,7 @@ describe('ReactFlightAsyncDebugInfo', () => {
               [
                 "Object.<anonymous>",
                 "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                3600,
+                3604,
                 19,
                 3581,
                 82,
@@ -3660,7 +3664,7 @@ describe('ReactFlightAsyncDebugInfo', () => {
                   [
                     "Object.<anonymous>",
                     "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                    3600,
+                    3604,
                     19,
                     3581,
                     82,
@@ -3679,9 +3683,9 @@ describe('ReactFlightAsyncDebugInfo', () => {
                 [
                   "Component",
                   "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
+                  3586,
+                  21,
                   3584,
-                  25,
-                  3582,
                   5,
                 ],
               ],
@@ -3700,7 +3704,7 @@ describe('ReactFlightAsyncDebugInfo', () => {
                 [
                   "Object.<anonymous>",
                   "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                  3600,
+                  3604,
                   19,
                   3581,
                   82,
@@ -3719,9 +3723,9 @@ describe('ReactFlightAsyncDebugInfo', () => {
               [
                 "Component",
                 "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
+                3589,
+                33,
                 3584,
-                25,
-                3582,
                 5,
               ],
             ],
@@ -3746,7 +3750,7 @@ describe('ReactFlightAsyncDebugInfo', () => {
                   [
                     "Object.<anonymous>",
                     "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                    3600,
+                    3604,
                     19,
                     3581,
                     82,
@@ -3765,9 +3769,9 @@ describe('ReactFlightAsyncDebugInfo', () => {
                 [
                   "Component",
                   "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                  3592,
-                  25,
-                  3582,
+                  3595,
+                  21,
+                  3584,
                   5,
                 ],
               ],
@@ -3786,7 +3790,7 @@ describe('ReactFlightAsyncDebugInfo', () => {
                 [
                   "Object.<anonymous>",
                   "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                  3600,
+                  3604,
                   19,
                   3581,
                   82,
@@ -3805,9 +3809,9 @@ describe('ReactFlightAsyncDebugInfo', () => {
               [
                 "Component",
                 "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                3592,
-                25,
-                3582,
+                3598,
+                33,
+                3584,
                 5,
               ],
             ],
@@ -3936,9 +3940,9 @@ describe('ReactFlightAsyncDebugInfo', () => {
               [
                 "Object.<anonymous>",
                 "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                3897,
+                3901,
                 109,
-                3838,
+                3842,
                 87,
               ],
             ],
@@ -3960,9 +3964,9 @@ describe('ReactFlightAsyncDebugInfo', () => {
                   [
                     "Object.<anonymous>",
                     "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                    3897,
+                    3901,
                     109,
-                    3838,
+                    3842,
                     87,
                   ],
                 ],
@@ -3979,17 +3983,17 @@ describe('ReactFlightAsyncDebugInfo', () => {
                 [
                   "getData",
                   "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                  3859,
+                  3863,
                   21,
-                  3858,
+                  3862,
                   5,
                 ],
                 [
                   "Component",
                   "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                  3885,
+                  3889,
                   26,
-                  3884,
+                  3888,
                   5,
                 ],
               ],
@@ -4008,9 +4012,9 @@ describe('ReactFlightAsyncDebugInfo', () => {
                 [
                   "Object.<anonymous>",
                   "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                  3897,
+                  3901,
                   109,
-                  3838,
+                  3842,
                   87,
                 ],
               ],
@@ -4019,17 +4023,17 @@ describe('ReactFlightAsyncDebugInfo', () => {
               [
                 "getData",
                 "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                3861,
+                3865,
                 7,
-                3858,
+                3862,
                 5,
               ],
               [
                 "Component",
                 "/packages/react-server/src/__tests__/ReactFlightAsyncDebugInfo-test.js",
-                3885,
+                3889,
                 26,
-                3884,
+                3888,
                 5,
               ],
             ],

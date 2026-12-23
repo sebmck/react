@@ -18,6 +18,7 @@ import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 import {
   enableOptimisticKey,
   enableProfilerTimer,
+  enableSuspenseThrottleConfig,
 } from 'shared/ReactFeatureFlags';
 
 import is from 'shared/objectIs';
@@ -71,6 +72,7 @@ import {
   Snapshot,
   StaticMask,
   StoreConsistency,
+  RemovedDirectly,
 } from './ReactFiberFlags';
 import {
   DeferredLane,
@@ -270,8 +272,12 @@ function canContinueInside(fiber: Fiber): boolean {
   }
 }
 
-export function getAttempt(): PausedRender {
+// The current render if it's paused or finished. Most renders commit right after that, and
+// nothing in them suspended or threw. So its collections are only created once they're
+// needed, by getAttempt or pauseRender.
+export function getAttemptToKeep(): PausedRender {
   if (attempt === null) {
+    // The type is for what it has after that.
     attempt = {
       id: currentRenderId,
       root: null as any,
@@ -279,23 +285,36 @@ export function getAttempt(): PausedRender {
       entangledLanes: NoLanes,
       skippedLanes: NoLanes,
       deferredLane: NoLane,
-      revealTimes: null,
       startedAt: lastChange,
-      renderedAt: new WeakMap(),
-      deletions: new Map(),
-      boundaries: new Map(),
-      boundariesToRestart: new Set(),
-      changedContexts: new Set(),
       didReadStore: false,
-      behindFallback: new Map(),
       earlyRenders: null,
-      mountsWithHooks: new WeakSet(),
-      memoCaches: new WeakMap(),
-      replacedWork: new Set(),
       mustStartOver: false,
-    };
+    } as any;
+    if (enableSuspenseThrottleConfig) {
+      (attempt as any).revealTimes = null;
+    }
   }
-  return attempt;
+  return attempt as any;
+}
+
+function createCollections(render: PausedRender): void {
+  if (render.renderedAt === undefined) {
+    render.renderedAt = new WeakMap();
+    render.deletions = new Map();
+    render.boundaries = new Map();
+    render.boundariesToRestart = new Set();
+    render.changedContexts = new Set();
+    render.behindFallback = new Map();
+    render.mountsWithHooks = new WeakSet();
+    render.memoCaches = new WeakMap();
+    render.replacedWork = new Set();
+  }
+}
+
+export function getAttempt(): PausedRender {
+  const render = getAttemptToKeep();
+  createCollections(render);
+  return render;
 }
 
 const NoChanges: NodeChanges = {self: 0, below: 0};
@@ -574,6 +593,7 @@ export function pauseRender(
   if (paused.mustStartOver) {
     return;
   }
+  createCollections(paused);
   const {deletions, boundaries, boundariesToRestart} = paused;
   if (next !== null) {
     if (!keptFibers.has(next)) {
@@ -797,7 +817,7 @@ export function markDehydratedBoundary(workInProgress: Fiber): void {
 
 // Called when a component reads from an external store.
 export function markDidReadStore(): void {
-  getAttempt().didReadStore = true;
+  getAttemptToKeep().didReadStore = true;
 }
 
 // Marks the components that read something that has a different value now.
@@ -1035,11 +1055,12 @@ export function isRenderOutdated(
   );
 }
 
-// The same for a component that mounts, which can't have changed otherwise.
+// The same for a component that mounts, which can't have changed otherwise. The same element
+// can also be in another place, where it reads another value.
 export function isMountOutdated(work: Fiber, since: number): boolean {
   return (
-    since !== lastChange &&
-    (hasDifferentContext(work) || readsChangedStore(work))
+    hasDifferentContext(work) ||
+    (since !== lastChange && readsChangedStore(work))
   );
 }
 
@@ -1120,6 +1141,10 @@ export function discardBehindFallback(boundary: Fiber): void {
 
 function keepBehindFallbacks(render: PausedRender, isDeferred: boolean): void {
   const {behindFallback} = render;
+  if (behindFallback === undefined) {
+    // Nothing suspended.
+    return;
+  }
   behindFallback.forEach((firstChild, boundary) => {
     if (boundary.memoizedState !== null) {
       keptBehindFallback.set(getPermanentFiber(boundary), {
@@ -1744,7 +1769,7 @@ export function getResumedWorkStatus(
   // It may have completed before. What its children did then doesn't count if they begin
   // again, only what's in the list. The rest is found out when it completes.
   workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
-    ? StaticMask | Snapshot
+    ? StaticMask | Snapshot | RemovedDirectly
     : NoFlags;
   while (child !== null) {
     keptFibers.add(child);

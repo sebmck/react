@@ -22,9 +22,12 @@ export const allNativeEvents: Set<DOMEventName> = new Set([
 
 /**
  * The name of every prop that is a listener. It's an object, because then checking a
- * name is a single lookup.
+ * name is a single lookup. The value is `true`, or a native event that isn't in
+ * allNativeEvents until an element has this prop.
  */
-export const registrationNames: {[registrationName: string]: true} = {};
+export const registrationNames: {
+  [registrationName: string]: true | DOMEventName,
+} = {};
 
 /**
  * Mapping from lowercase registration names to the properly cased version,
@@ -37,12 +40,18 @@ export const possibleRegistrationNames: {
 } = __DEV__ ? {} : (null as any);
 // Trust the developer to only use possibleRegistrationNames in __DEV__
 
-export function registerTwoPhaseEvent(registrationName: string): void {
-  registerDirectEvent(registrationName);
-  registerDirectEvent(registrationName + 'Capture');
+export function registerTwoPhaseEvent(
+  registrationName: string,
+  lateEvent?: DOMEventName,
+): void {
+  registerDirectEvent(registrationName, lateEvent);
+  registerDirectEvent(registrationName + 'Capture', lateEvent);
 }
 
-export function registerDirectEvent(registrationName: string): void {
+export function registerDirectEvent(
+  registrationName: string,
+  lateEvent?: DOMEventName,
+): void {
   if (__DEV__) {
     if (registrationNames[registrationName]) {
       console.error(
@@ -53,7 +62,11 @@ export function registerDirectEvent(registrationName: string): void {
     }
   }
 
-  registrationNames[registrationName] = true;
+  registrationNames[registrationName] = lateEvent || true;
+  if (lateEvent && typeof WeakRef !== 'function') {
+    // Then we can't find the roots later.
+    allNativeEvents.add(lateEvent);
+  }
 
   if (__DEV__) {
     const lowerCasedName = registrationName.toLowerCase();

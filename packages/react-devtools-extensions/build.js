@@ -57,9 +57,9 @@ const build = async (tempPath, manifestPath, envExtension = {}) => {
   const zipPath = join(tempPath, 'zip');
   const mergedEnv = {...process.env, ...envExtension};
 
-  const webpackPath = join(__dirname, 'node_modules', '.bin', 'webpack');
+  const webpackPath = require.resolve('webpack-cli/bin/cli.js');
   execSync(
-    `${webpackPath} --config webpack.config.js --output-path ${binPath}`,
+    `"${process.execPath}" "${webpackPath}" --config webpack.config.js --output-path "${binPath}"`,
     {
       cwd: __dirname,
       env: mergedEnv,
@@ -97,7 +97,11 @@ const build = async (tempPath, manifestPath, envExtension = {}) => {
   );
 
   const commit = getGitCommit();
-  const manifest = JSON.parse(readFileSync(copiedManifestPath).toString());
+  const manifest = {
+    ...JSON.parse(readFileSync(copiedManifestPath).toString()),
+    // For builds that have to look different from the ones in the stores.
+    ...JSON.parse(process.env.MANIFEST_CHANGES || '{}'),
+  };
   manifest.description += `\n\nCreated from revision ${commit}.`;
 
   if (process.env.NODE_ENV === 'development') {
