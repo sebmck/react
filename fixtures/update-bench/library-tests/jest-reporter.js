@@ -13,6 +13,7 @@ module.exports = class {
       assertionResults: file.testResults.map(test => ({
         fullName: test.fullName,
         status: test.status,
+        duration: test.duration,
         failureMessages: test.failureMessages.map(String),
       })),
     }));

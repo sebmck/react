@@ -27,6 +27,10 @@
 //   LOGS=/tmp/logs     Where the logs go, so that two of these don't share them. Without
 //                      this, they're in the folder of the libraries.
 //   SHARED=<folder>    The tests can also write to this one. coverage.js needs that.
+//   BEFORE=/tmp/logs   The LOGS of a run with another build. Tests that take much longer now run
+//                      again with both builds in turns, and it prints those that are slower
+//                      each time. A slow test passes until it reaches its time limit, so
+//                      nothing else notices it.
 //   CORES=32           How many cores it can use. Without this, all of them.
 //
 // If a test fails, its file runs two more times, and it only counts if it fails each
@@ -37,6 +41,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const libraries = require('./library-tests/libraries');
+const {findSlowerTests, isSlower} = require('./library-tests/slower-tests');
 const {makeProductionBuild} = require('./library-tests/production-build');
 
 const HERE = path.join(__dirname, 'library-tests');
@@ -224,10 +229,16 @@ function readReport(run, reactVersion) {
     return tests;
   }
   const report = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const add = (testFile, fullName, status, message) => {
+  const add = (testFile, fullName, status, message, duration) => {
     // Lexical has the version in the names of some.
     const name = fullName.replaceAll(reactVersion, '<version>');
-    tests.set(`${testFile} > ${name}`, {file: testFile, name, status, message});
+    tests.set(`${testFile} > ${name}`, {
+      file: testFile,
+      name,
+      status,
+      message,
+      duration,
+    });
   };
   for (const result of report.testResults || []) {
     const testFile = result.name.replace('/mnt/library/', '');
@@ -235,18 +246,25 @@ function readReport(run, reactVersion) {
       add(testFile, WHOLE_FILE, 'failed', result.message);
     }
     for (const test of result.assertionResults) {
-      add(testFile, test.fullName, test.status, test.failureMessages?.[0]);
+      add(
+        testFile,
+        test.fullName,
+        test.status,
+        test.failureMessages?.[0],
+        test.duration
+      );
     }
   }
   // Playwright has groups in groups.
   const addGroup = (group, names) => {
     for (const spec of group.specs || []) {
-      const error = spec.tests[0]?.results[0]?.error;
+      const result = spec.tests[0]?.results[0];
       add(
         spec.file,
         [...names, spec.title].join(' '),
         spec.ok ? 'passed' : 'failed',
-        error?.message
+        result?.error?.message,
+        result?.duration
       );
     }
     for (const inner of group.suites || []) {
@@ -263,8 +281,34 @@ function getFailed(tests) {
   return [...tests].filter(([, test]) => test.status === 'failed');
 }
 
+// These are patterns, and the suite can start in another folder than the names do. So it's only
+// the end of each name, but with the folder: all of Ariakit's are test.ts.
+function getPatterns(tests) {
+  return [...new Set(tests.map(test => test.file))]
+    .map(file => file.split('/').slice(-2).join('/'))
+    .join(' ');
+}
+
+// How long the tests of a suite took in the run that BEFORE says, and its build.
+function readRunBefore(logName) {
+  if (!process.env.BEFORE) {
+    return null;
+  }
+  const read = name =>
+    JSON.parse(fs.readFileSync(path.resolve(process.env.BEFORE, name), 'utf8'));
+  const {folder: build} = read('build.json');
+  if (!fs.existsSync(build)) {
+    throw new Error(`BEFORE needs its build too, and ${build} isn't there.`);
+  }
+  return fs.existsSync(
+    path.resolve(process.env.BEFORE, `${logName}-times.json`)
+  )
+    ? {build, times: read(`${logName}-times.json`)}
+    : null;
+}
+
 async function runSuite(
-  {library, suite, name, logName, isProduction},
+  {library, suite, name, logName, isProduction, before},
   build,
   today
 ) {
@@ -297,6 +341,7 @@ async function runSuite(
   // The failures so far, with the message of the first time.
   let failures;
   let failedFirst = [];
+  let durations = {};
   let files = '';
   for (; attempt <= ATTEMPTS; attempt++) {
     const run = `${logName}-${attempt}`;
@@ -322,6 +367,12 @@ async function runSuite(
       all = tests;
       failures = new Map(failed);
       failedFirst = [...failures.keys()];
+      // Only what takes long enough to compare. If a test ran out of time, it's in here too.
+      durations = Object.fromEntries(
+        [...tests]
+          .filter(([, {duration}]) => duration > 50)
+          .map(([id, {duration}]) => [id, Math.round(duration)])
+      );
     } else {
       // If a file didn't load the first time, its tests only show up now.
       const loaded = new Set();
@@ -352,11 +403,33 @@ async function runSuite(
     if (failures.size === 0) {
       break;
     }
-    // These are patterns, and the suite can start in another folder than the names do. So
-    // it's only the end of each name, but with the folder: all of Ariakit's are test.ts.
-    files = [...new Set([...failures.values()].map(test => test.file))]
-      .map(file => file.split('/').slice(-2).join('/'))
-      .join(' ');
+    files = getPatterns([...failures.values()]);
+  }
+  let slower = before === null ? [] : findSlowerTests(before.times, durations);
+  for (let i = 1; i <= ATTEMPTS && slower.length > 0; i++) {
+    const testPatterns = getPatterns(slower.map(({id}) => all.get(id)));
+    const pair = [];
+    for (const [which, testedBuild] of [
+      ['before', before.build],
+      ['after', build],
+    ]) {
+      const run = `${logName}-slower-${which}-${i}`;
+      await runInSandbox(library, run, command, {
+        REACT: testedBuild,
+        COPIES: copies,
+        FILES: testPatterns,
+        suiteCores: suite.cores,
+      });
+      pair.push(readReport(run, reactVersion));
+      removeFolder(getRunFolder(run));
+    }
+    slower = slower
+      .map(({id}) => ({
+        id,
+        before: Math.round(pair[0].get(id)?.duration),
+        after: Math.round(pair[1].get(id)?.duration),
+      }))
+      .filter(isSlower);
   }
   const flaky = [...failedFirst].filter(id => !failures.has(id));
   return {
@@ -364,6 +437,8 @@ async function runSuite(
     failures,
     flaky,
     known,
+    durations,
+    slower,
     seconds: Math.round((Date.now() - start) / 1000),
     attempts: Math.min(attempt, ATTEMPTS),
   };
@@ -475,6 +550,10 @@ async function main() {
       testedBuild = path.join(folder, 'runs', `${process.pid}-build`);
       makeProductionBuild(build, testedBuild, isModules);
     }
+    fs.writeFileSync(
+      path.join(logs, 'build.json'),
+      JSON.stringify({folder: fs.realpathSync(build)})
+    );
     const jobs = [];
     for (const library of installed) {
       for (const [name, suite] of Object.entries(libraries[library].suites)) {
@@ -488,7 +567,14 @@ async function main() {
           cores: suite.cores || 4,
           run: () =>
             runSuite(
-              {library, suite, name, logName: getLogName(name), isProduction},
+              {
+                library,
+                suite,
+                name,
+                logName: getLogName(name),
+                isProduction,
+                before: isProduction ? null : readRunBefore(getLogName(name)),
+              },
               testedBuild,
               known || {failed: [], tests: 0}
             ),
@@ -500,6 +586,7 @@ async function main() {
     let suites = 0;
     let knownProblems = 0;
     const times = [];
+    const slower = [];
     await runAll(jobs, ({name}, result) => {
       const {tests, failures, flaky, error} = result;
       if (error) {
@@ -508,6 +595,11 @@ async function main() {
       suites++;
       times.push({name, seconds: result.seconds, attempts: result.attempts});
       count += tests;
+      fs.writeFileSync(
+        path.join(logs, `${getLogName(name)}-times.json`),
+        JSON.stringify(result.durations)
+      );
+      slower.push(...result.slower.map(test => ({suite: name, ...test})));
       const log = path.join(logs, `${getLogName(name)}-failures.txt`);
       fs.writeFileSync(
         log,
@@ -549,6 +641,15 @@ async function main() {
     });
     if (isProduction) {
       removeFolder(testedBuild);
+    }
+    if (slower.length > 0) {
+      console.log(
+        `\nSLOWER: ${slower.length} tests take longer than with the build of` +
+          ` ${process.env.BEFORE}, each time in ${ATTEMPTS} turns:`
+      );
+      for (const {suite, id, before, after} of slower) {
+        console.log(`  ${suite}: ${before} ms, now ${after} ms\n    ${id}`);
+      }
     }
     times.sort((a, b) => b.seconds - a.seconds);
     console.log(
