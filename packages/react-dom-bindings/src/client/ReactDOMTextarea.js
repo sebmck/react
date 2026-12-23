@@ -65,6 +65,11 @@ export function validateTextareaProps(element: Element, props: Object) {
   }
 }
 
+// Children are like a default value, see initTextarea.
+function getOnlyChild(children: any): any {
+  return isArray(children) ? children[0] : children;
+}
+
 export function updateTextarea(
   element: Element,
   {value, defaultValue, children}: Object,
@@ -80,14 +85,10 @@ export function updateTextarea(
   ) {
     node.value = stringValue;
   }
-  // Children are like a default value, see initTextarea. Without them, the next render
-  // would empty a field that the server sent.
+  // Without the children, the next render would empty a field that the server sent.
   updateDefaultValue(
     node as any,
-    defaultValue ??
-      stringValue ??
-      (isArray(children) ? children[0] : children) ??
-      '',
+    defaultValue ?? stringValue ?? getOnlyChild(children) ?? '',
     defaultValue == null && stringValue !== null,
   );
 }
@@ -150,17 +151,10 @@ export function initTextarea(element: Element, props: Object): void {
 /** @noinline */
 export function hydrateTextarea(
   element: Element,
-  value: ?string,
-  defaultValue: ?string,
+  {value, defaultValue, children}: Object,
 ): void {
   const node: HTMLTextAreaElement = element as any;
-  let initialValue = value;
-  if (initialValue == null) {
-    if (defaultValue == null) {
-      defaultValue = '';
-    }
-    initialValue = defaultValue;
-  }
+  const initialValue = value ?? defaultValue ?? getOnlyChild(children) ?? '';
   // Track the value that we last observed which is the hydrated value so
   // that any change event that fires will trigger onChange on the actual
   // current value.

@@ -478,6 +478,9 @@ describe('ReactDOMTextarea', () => {
       'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
         '    in textarea (at **)',
     ]);
+    // It didn't render again yet.
+    expect(node.value).toBe('text');
+    expect(node.defaultValue).toBe('text');
     await act(() => {
       root.render(<textarea title="b">text</textarea>);
     });
@@ -496,6 +499,31 @@ describe('ReactDOMTextarea', () => {
     });
     expect(node.value).toBe('typed');
     expect(node.defaultValue).toBe('text');
+  });
+
+  it('keeps what someone typed over its children before it hydrates', async () => {
+    const form = document.createElement('form');
+    form.innerHTML = '<textarea>text</textarea>';
+    const node = form.firstChild;
+    node.value = 'typed';
+    const values = [];
+    await act(() => {
+      ReactDOMClient.hydrateRoot(
+        form,
+        <textarea onChange={event => values.push(event.target.value)}>
+          {['text']}
+        </textarea>,
+      );
+    });
+    assertConsoleErrorDev([
+      'Use the `defaultValue` or `value` props instead of setting children on <textarea>.\n' +
+        '    in textarea (at **)',
+    ]);
+    expect(form.firstChild).toBe(node);
+    expect(node.value).toBe('typed');
+    expect(values).toEqual(['typed']);
+    form.reset();
+    expect(node.value).toBe('text');
   });
 
   it('should keep value when switching to uncontrolled element if not changed', async () => {

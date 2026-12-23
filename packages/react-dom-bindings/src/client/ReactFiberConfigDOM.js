@@ -952,7 +952,7 @@ export function commitHydratedInstance(
     }
     case 'textarea':
       rememberFocus();
-      hydrateTextarea(domElement, props.value, props.defaultValue);
+      hydrateTextarea(domElement, props);
       break;
     case 'img': {
       // It failed before anything listened. Setting the source again loads it again, and then
