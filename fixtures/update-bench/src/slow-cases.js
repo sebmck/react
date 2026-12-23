@@ -68,4 +68,18 @@ module.exports = [
     [list(100, 'component'), node(2, 'toggle', [node(3, 'portal')])],
     {do: 'update', ids: [1, 2], how: 'sync'}
   ),
+  // Slow in a build where a component that updates itself needs a fiber again, because
+  // something in it needed one before.
+  {
+    name: '24. a component updates after something in it waited',
+    app: {
+      tree: node('root', 'state', [node(1, 'reducer', [node(2, 'suspense')])]),
+      steps: [{do: 'mount'}, {do: 'resolve'}, update(1)],
+    },
+  },
+  createCase(
+    '25. a component with a deferred value',
+    [node(1, 'deferred')],
+    update(1, 'default')
+  ),
 ];
