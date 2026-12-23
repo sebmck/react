@@ -1,36 +1,31 @@
 {
   "apps-today": {
-    "Seed 1277, step 2: different DOM [b737f645]": "React today empties a <textarea> that has children",
-    "Seed 1440, step 4: different DOM [8ff45cd1]": "React today shows an old value of a context that is a child of an element"
+    "Seed 1143, step 0: different log [1bca2c4d]": "No view transition starts if data arrives, but nothing on the page changes. React today starts an empty one",
+    "Seed 1348, step 0: different log [0fab016c]": "No view transition starts if nothing on the page changes, and React today empties a <textarea> that has children"
   },
   "hydration-today": {
-    "Seed 1425, step 9: different inputs [cac3a6b9]": "What someone typed before the page hydrated also reaches onChange",
-    "Seed 980, step 7: different log [0ace6291]": "What someone typed before the page hydrated also reaches onChange"
+    "Seed 176, step 7: different log [3b19d873]": "onMouseEnter runs once for a parent. In React today, it can run twice while the page hydrates",
+    "Seed 464, step 6: different log [65183bd9]": "HTML that arrives while its content is hidden hydrates. In React today, it stays as the server sent it",
+    "Seed 470, step 10: different DOM [29c2e075]": "HTML that arrives while its content is hidden hydrates. In React today, it stays as the server sent it",
+    "Seed 980, step 7: different log [fb5c2536]": "What someone typed before the page hydrated also reaches onChange",
+    "Seed 1422, step 9: different log [533f917b]": "onMouseEnter runs once for a parent. In React today, it can run twice while the page hydrates",
+    "Seed 1425, step 9: different inputs [32d1104c]": "What someone typed before the page hydrated also reaches onChange",
+    "Seed 1931, step 12: different log [b5212b05]": "onMouseEnter runs once for a parent. In React today, it can run twice while the page hydrates"
   },
   "props-today": {
-    "Seed 145, step 12: input on <input> [62dd5395]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 285, step 0: render <dialog> with noModule: true, spellCheck: \"true\", onGotPointerCapture: undefined, o: false, dangerouslySetInnerHTML: null, autoFocus: 2.5, name: object, onTouchMove: listener, muted: object [d68bc820]": "A dialog has the autofocus attribute, so that it gets the focus each time it opens",
-    "Seed 395, step 0: render <dialog> with onClickCapture: listener, height: \"\", onClick: listener, autoFocus: true [53fee98b]": "A dialog has the autofocus attribute, so that it gets the focus each time it opens",
-    "Seed 1003, step 21: render <input> with xlinkRole: -1, suppressHydrationWarning: 3, viewBox: bigint, value: \"c\", min: null, camelCase: true [e7f2b866]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 1107, step 7: render <textarea> with children: child element, rel: \"\", media: undefined, onPlay: listener [8cfdb6a4]": "React today empties a <textarea> that has children",
-    "Seed 1435, step 26: render <input> with value: 0, formEncType: \"true\", onMouseDown: listener, crossOrigin: object, onLoad: listener, onCut: listener, onAnimationEnd: listener, className: \"\" [43035451]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 1527, step 20: render <select> with onTouchMove: listener, xlinkRole: \"true\", value: object, onFocusCapture: \"\", className: 3, onClose: listener, xlinkArcrole: \"true\", type: \"hidden\", onInput: listener, preserveAlpha: -1 [c4287c3d]": "A value is turned into a text once more or less often",
-    "Seed 1746, step 27: render <textarea> with onSelectCapture: listener, reversed: false, scoped: -1, onFocus: listener, xHeight: true, value: \"c\" [f43322b2]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 1754, step 35: render <input> with open: bigint, defaultValue: object, onCompositionStart: listener, strokeWidth: \"x\", onPlay: listener, onMouseEnter: listener [2318aa20]": "A value is turned into a text once more or less often",
-    "Seed 1759, step 20: render <input> with innerText: \"\", value: \"1\", noModule: null [442cb1d8]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 2067, step 6: render <textarea> with value: \"b\", onClickCapture: listener, on: true, onTouchStart: listener, width: bigint, async: true, itemProp: null, allowFullScreen: 0 [eb042ac4]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 2079, step 7: render <input> with onPointerLeave: listener, value: object, onBeforeToggle: listener, name: \"true\" [082312b3]": "A value is turned into a text once more or less often",
-    "Seed 2180, step 28: render <textarea> with onPointerDown: listener, onAuxClick: listener, value: array a, is: null, focusable: \"y\" [fd7712b7]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 2182, step 29: keydown on <input> [3fe5ea65]": "onSelect goes on after a mousedown without a mouseup (#26165)",
-    "Seed 2183, step 20: render <input> with onPointerLeave: false, onAbort: listener, onChange: listener, onMouseDown: listener, ref: null, autoReverse: true, onPaste: listener, onReset: listener, hidden: 0, value: true, onKeyDownCapture: listener [f9c180dc]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 2396, step 21: render <input> with download: 0, xlinkTitle: -1, on: true, xlinkArcrole: 0, checked: 1, clipPath: \"y\" [17321a4f]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 2503, step 33: input on <input> [874fbb37]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 2618, step 28: render <input> with defaultValue: object, onClick: listener, reversed: \"true\", download: -1, onClickCapture: listener, autoFocus: false [2318aa20]": "A value is turned into a text once more or less often",
-    "Seed 2619, step 28: render <input> with rows: \"true\", max: null, innerHTML: 3, loop: \"true\", checked: \"x\", autoFocus: 0 [1b5d1489]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 2719, step 14: render <input> with defaultValue: \"\", hidden: \"true\", acceptCharset: true, tabIndex: \"5\", value: array a, xmlSpace: \"true\", span: \"\", onUnknown: listener [3670f3e2]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 2940, step 21: render <input> with name: false, onKeyDown: listener, onKeyUp: listener, checked: \"\" [fc746101]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 891, step 7: render <textarea> with onChange: listener, children: 5, bad\"name: bigint, srcSet: object [eebcab6b]": "React today empties a <textarea> that has children",
-    "Seed 999, step 28: render <input> with preserveAlpha: object, disabled: false, type: \"email\", onMouseEnter: listener, value: array a b, onResize: listener, encType: bigint, onToggle: listener, tabIndex: \"y\", onScroll: listener [0d3e1081]": "While someone composes text, React does not write to the field (#20065)"
+    "Seed 145, step 12: input on <input> [b53cc8af]": "While someone composes text, React does not write to the field (#20065)",
+    "Seed 285, step 0: render <dialog> with noModule: true, spellCheck: \"true\", onGotPointerCapture: undefined, o: false, dangerouslySetInnerHTML: null, autoFocus: 2.5, name: object, onTouchMove: listener, muted: object [33738c76]": "A dialog has the autofocus attribute, so that it gets the focus each time it opens",
+    "Seed 395, step 0: render <dialog> with onClickCapture: listener, height: \"\", onClick: listener, autoFocus: true [75ea59b7]": "A dialog has the autofocus attribute, so that it gets the focus each time it opens",
+    "Seed 891, step 7: render <textarea> with onChange: listener, children: 5, bad\"name: bigint, srcSet: object [88143752]": "React today empties a <textarea> that has children",
+    "Seed 1107, step 7: render <textarea> with children: child element, rel: \"\", media: undefined, onPlay: listener [0e8c32c4]": "React today empties a <textarea> that has children",
+    "Seed 1527, step 20: render <select> with onTouchMove: listener, xlinkRole: \"true\", value: object, onFocusCapture: \"\", className: 3, onClose: listener, xlinkArcrole: \"true\", type: \"hidden\", onInput: listener, preserveAlpha: -1 [873c27e6]": "A value is turned into a text once more or less often",
+    "Seed 1754, step 35: render <input> with open: bigint, defaultValue: object, onCompositionStart: listener, strokeWidth: \"x\", onPlay: listener, onMouseEnter: listener [94a25d73]": "A value is turned into a text once more or less often",
+    "Seed 2079, step 7: render <input> with onPointerLeave: listener, value: object, onBeforeToggle: listener, name: \"true\" [e1f8e549]": "A value is turned into a text once more or less often",
+    "Seed 2182, step 29: keydown on <input> [be8aec40]": "onSelect goes on after a mousedown without a mouseup (#26165)",
+    "Seed 2396, step 21: render <input> with download: 0, xlinkTitle: -1, on: true, xlinkArcrole: 0, checked: 1, clipPath: \"y\" [a9411c82]": "While someone composes text, React does not write to the field (#20065)",
+    "Seed 2618, step 28: render <input> with defaultValue: object, onClick: listener, reversed: \"true\", download: -1, onClickCapture: listener, autoFocus: false [94a25d73]": "A value is turned into a text once more or less often",
+    "Seed 2619, step 28: render <input> with rows: \"true\", max: null, innerHTML: 3, loop: \"true\", checked: \"x\", autoFocus: 0 [a4118a6d]": "While someone composes text, React does not write to the field (#20065)",
+    "Seed 2940, step 21: render <input> with name: false, onKeyDown: listener, onKeyUp: listener, checked: \"\" [85e2a3d8]": "While someone composes text, React does not write to the field (#20065)"
   },
   "browsers": {
     "selectionInText different [54c58878]": "onSelect also runs if a script selects a text in a field. React today ignores the event that browsers send for that",

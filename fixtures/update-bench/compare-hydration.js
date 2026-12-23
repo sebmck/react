@@ -129,6 +129,7 @@ const {
   installGlobals,
   compareStep,
   findDifference,
+  findOtherDifferences,
   printDifferences,
   printEveryStep,
 } = require('./src/compare-runs');
@@ -1597,7 +1598,13 @@ async function main() {
           continue;
         }
       }
-      differences.push({seed, ...difference});
+      differences.push({
+        seed,
+        ...difference,
+        // Without moving any stops. How far that search gets depends on how busy the
+        // computer is.
+        others: findOtherDifferences(firstRunA, runB, difference),
+      });
       if (didGiveUp) {
         seedsWithoutEnd.push(seed);
       }

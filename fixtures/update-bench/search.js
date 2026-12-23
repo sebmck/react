@@ -47,6 +47,7 @@ const {
   createRandom,
   loadVersion,
   findDifference,
+  findOtherDifferences,
   printDifferences,
 } = require('./src/compare-runs');
 const {
@@ -119,7 +120,11 @@ async function runPart({name, folders, seeds, isForToday, isShrinking}) {
     const runB = await run(b, seed);
     const difference = findDifference(runA, runB);
     if (difference !== null) {
-      results.push({...difference, seed});
+      results.push({
+        ...difference,
+        seed,
+        others: findOtherDifferences(runA, runB, difference),
+      });
     }
     [runA, runB].forEach(({wrong}, i) => {
       if (wrong.length > 0) {
@@ -215,7 +220,9 @@ function printWrong(results, shown) {
     // The scorecard asks for all of it, so that it can tell if it's still the same.
     const maxLines = Number(process.env.DIFF_LINES || 5);
     wrong.slice(0, maxLines).forEach(({step, message}) => {
-      console.log(`  Step ${step}: ${message}`);
+      // Everything of it is indented, so that the scorecard knows where it ends.
+      const text = message.replace(/\n\s*/g, '\n    ');
+      console.log(`  Step ${step}: ${text}`);
     });
     if (wrong.length > maxLines) {
       console.log(`  (${wrong.length - maxLines} more lines)`);

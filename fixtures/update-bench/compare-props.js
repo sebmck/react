@@ -558,8 +558,27 @@ function printDifference(seed, stepsA, stepsB, index) {
   if (lastRender !== stepsA[index]) {
     console.log(`After: ${lastRender.title}`);
   }
-  const linesA = [stepsA[index].title, ...stepsA[index].lines];
-  const linesB = [stepsB[index].title, ...stepsB[index].lines];
+  printLines(stepsA[index], stepsB[index]);
+  const others = stepsA
+    .map((_, i) => i)
+    .filter(i => i !== index && !isSameStep(stepsA[i], stepsB[i]));
+  console.log(
+    `  Also different: ${others.length > 0 ? `steps ${others.join(', ')}` : 'nothing else'}`
+  );
+  // The scorecard asks for all of it, so that it can tell if it's still the same.
+  if (process.env.DIFF_LINES !== undefined) {
+    for (const i of others) {
+      console.log(`  Step ${i}: ${stepsA[i].title}`);
+      printLines(stepsA[i], stepsB[i]);
+    }
+  }
+}
+
+const isSameStep = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function printLines(stepA, stepB) {
+  const linesA = [stepA.title, ...stepA.lines];
+  const linesB = [stepB?.title, ...(stepB?.lines ?? [])];
   for (let i = 0; i < Math.max(linesA.length, linesB.length); i++) {
     if (linesA[i] !== linesB[i]) {
       console.log(`  a: ${linesA[i] ?? ''}\n  b: ${linesB[i] ?? ''}`);
@@ -598,8 +617,7 @@ async function main() {
         console.log([step.title, ...step.lines].join('\n  ') + '\n');
       }
     }
-    const isSame = (step, i) =>
-      JSON.stringify(step) === JSON.stringify(stepsB[i]);
+    const isSame = (step, i) => isSameStep(step, stepsB[i]);
     const index = stepsA.findIndex((step, i) => !isSame(step, i));
     if (index !== -1) {
       const decision = decisions.find(version =>

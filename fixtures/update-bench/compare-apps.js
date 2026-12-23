@@ -144,7 +144,6 @@ const fs = require('fs');
 const path = require('path');
 const esbuild = require('esbuild');
 // These come from the root of the repository.
-const {diff} = require('jest-diff');
 const {JSDOM} = require('jsdom');
 const {installDevTools, inspectComponents} = require('./src/devtools-backend');
 const {STRICT, findBuilds} = require('./builds');
@@ -167,6 +166,11 @@ const {
   workUntil,
   createClock,
   loadDecisions,
+  compareStep,
+  findDifference,
+  findOtherDifferences,
+  printDifference,
+  printDifferences,
 } = require('./src/compare-runs');
 const {checkLoadedFiles, getLoadedFiles} = require('./src/loaded-files');
 const {installViewTransitions} = require('./src/stand-in-view-transitions');
@@ -208,7 +212,6 @@ const APP_FEATURES = ['time', 'roots'];
 // See above. With `time`, it compares less.
 const NOT_IN_ALL = ['deep', ...APP_FEATURES];
 const STEPS_PER_APP = 18;
-const MAX_DIFF_LINES = 40;
 
 const IS_DEV = process.env.DEV === '1';
 
@@ -2418,47 +2421,6 @@ async function runApp(
 // Comparing two runs
 // -----------------------------------------------------------------------------
 
-function areListsEqual(a, b) {
-  return a.length === b.length && a.every((item, i) => item === b[i]);
-}
-
-function compareStep(a, b) {
-  if (!a || !b || a.description !== b.description) {
-    // The updates are picked from what's mounted, so something was different
-    // before, and the rest can't be compared.
-    return {
-      kind: 'different steps',
-      a: [a ? a.description : 'no more steps'],
-      b: [b ? b.description : 'no more steps'],
-    };
-  }
-  if (a.html !== b.html) {
-    return {
-      kind: 'different DOM',
-      a: splitHTML(a.html),
-      b: splitHTML(b.html),
-    };
-  }
-  if (!areListsEqual(a.inputs, b.inputs)) {
-    return {kind: 'different inputs', a: a.inputs, b: b.inputs};
-  }
-  if (!areListsEqual(a.errors, b.errors)) {
-    return {kind: 'different errors', a: a.errors, b: b.errors};
-  }
-  if (!areListsEqual(a.log, b.log)) {
-    const isSameWhenSorted = areListsEqual(
-      [...a.log].sort(),
-      [...b.log].sort()
-    );
-    return {
-      kind: isSameWhenSorted ? 'different order' : 'different log',
-      a: a.log,
-      b: b.log,
-    };
-  }
-  return null;
-}
-
 // What the apps log when something mounts, and when it's cleaned up. The first group is
 // what both have in common.
 const MOUNTS_AND_CLEANUPS = [
@@ -2523,19 +2485,6 @@ function findLostCleanups(run) {
   return problems;
 }
 
-// Only finds the first one, because what's after it is often a result of it.
-function findDifference(runA, runB) {
-  const stepCount = Math.max(runA.steps.length, runB.steps.length);
-  for (let i = 0; i < stepCount; i++) {
-    const difference = compareStep(runA.steps[i], runB.steps[i]);
-    if (difference !== null) {
-      const step = runA.steps[i] || runB.steps[i];
-      return {...difference, stepIndex: i, description: step.description};
-    }
-  }
-  return null;
-}
-
 // Returns the decision that explains why an app is different, or null.
 async function findDecision(runB, decisions, seed, options) {
   for (const version of decisions) {
@@ -2550,31 +2499,6 @@ async function findDecision(runB, decisions, seed, options) {
 // -----------------------------------------------------------------------------
 // Printing the result
 // -----------------------------------------------------------------------------
-
-// Prints what's only in a with a minus, and what's only in b with a plus.
-function printLineDifference(a, b) {
-  const lines = diff(a.join('\n'), b.join('\n'), {
-    aAnnotation: 'a',
-    bAnnotation: 'b',
-    contextLines: 2,
-    expand: false,
-  }).split('\n');
-  const shown = lines.slice(0, MAX_DIFF_LINES);
-  if (shown.length < lines.length) {
-    shown.push(`(${lines.length - shown.length} more lines)`);
-  }
-  console.log(shown.map(line => ('    ' + line).trimEnd()).join('\n'));
-}
-
-function splitHTML(html) {
-  return html.replace(/></g, '>\n<').split('\n');
-}
-
-function printDifference({seed, kind, stepIndex, description, a, b}) {
-  console.log(`\nSeed ${seed}, step ${stepIndex}: ${kind}`);
-  console.log(`  The step: ${description}\n`);
-  printLineDifference(a, b);
-}
 
 function printEveryStep(seed, runA, runB) {
   console.log(`\nSeed ${seed}`);
@@ -2771,18 +2695,16 @@ async function main() {
           {a: runA, b: runB},
           difference,
           (name, movePause) =>
-            runApp(
-              name === 'a' ? versionA : versionB,
-              seed,
-              options,
-              movePause
-            ),
-          compareStep
+            runApp(name === 'a' ? versionA : versionB, seed, options, movePause)
         ))
       ) {
         totals.onlyPauses++;
       } else if (decision === null) {
-        differences.push({seed, ...difference});
+        differences.push({
+          seed,
+          ...difference,
+          others: findOtherDifferences(runA, runB, difference),
+        });
       } else {
         const seeds = totals.explained.get(decision) || [];
         totals.explained.set(decision, [...seeds, seed]);
@@ -2791,13 +2713,7 @@ async function main() {
   }
 
   printSummary(totals, differences);
-  differences.slice(0, options.maxShown).forEach(printDifference);
-  if (differences.length > options.maxShown) {
-    console.log(
-      `\n${differences.length - options.maxShown} more are different. ` +
-        'Use SHOW=<number> to see them.'
-    );
-  }
+  printDifferences(differences, options.maxShown);
   console.log(
     '\napps where something was not cleaned up exactly once: ' +
       `${totals.lostInA} in a, ${lostCleanups.length} in b`

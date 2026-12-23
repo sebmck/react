@@ -12,7 +12,14 @@ const os = require('os');
 const path = require('path');
 const accepted = require('./scorecard-accepted.json');
 const {CHECKS} = require('./scorecard-checks');
-const {addUp, createTable, getState, readJob} = require('./scorecard');
+const {
+  addUp,
+  checkPackages,
+  createTable,
+  getState,
+  readJob,
+} = require('./scorecard');
+const {findDifference, findOtherDifferences} = require('./src/compare-runs');
 
 const COMMIT = 'a'.repeat(40);
 const findCheck = id => CHECKS.find(check => check.id === id);
@@ -100,7 +107,7 @@ check(
     ])
   );
   assert(
-    text.includes('1 of 50 failed, and 1 are different for a known reason'),
+    text.includes('1 of 50 failed, and 1 is different for a known reason'),
     text
   );
   console.log('ok   an open difference and a known one');
@@ -184,6 +191,54 @@ for (const [title, failures, expected, isComplete = true] of [
   ]) {
     check(`a search finds ${title} in that app`, getSearch(message), 'failed');
   }
+}
+
+// A new bug must not hide behind a known one, in the same step or after it.
+{
+  const createRun = steps => ({
+    steps: steps.map(step => ({description: 'x', html: '', log: [], ...step})),
+  });
+  const find = (a, b) => {
+    const [runA, runB] = [createRun(a), createRun(b)];
+    return findOtherDifferences(runA, runB, findDifference(runA, runB)).map(
+      ({stepIndex, kind}) => `${stepIndex} ${kind}`
+    );
+  };
+  const before = [{html: 'a'}, {}, {}];
+  assert.deepStrictEqual(find(before, [{html: 'b'}, {}, {}]), []);
+  assert.deepStrictEqual(find(before, [{html: 'b', log: ['1']}, {}, {}]), [
+    '0 different log',
+  ]);
+  assert.deepStrictEqual(find(before, [{html: 'b'}, {}, {log: ['1']}]), [
+    '2 different log',
+  ]);
+  // The steps after that are others, so they can't be compared.
+  assert.deepStrictEqual(
+    find(before, [{html: 'b'}, {description: 'y'}, {log: ['1']}]),
+    ['1 different steps']
+  );
+  console.log('ok   what else is different after the first difference');
+}
+
+// The packages of another checkout.
+{
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'checkouts-'));
+  for (const name of ['a', 'b']) {
+    fs.mkdirSync(path.join(folder, name, 'packages/react'), {recursive: true});
+  }
+  fs.mkdirSync(path.join(folder, 'a/node_modules'));
+  fs.symlinkSync(
+    '../packages/react',
+    path.join(folder, 'a/node_modules/react')
+  );
+  fs.symlinkSync('../a/node_modules', path.join(folder, 'b/node_modules'));
+  checkPackages(path.join(folder, 'a'));
+  assert.throws(
+    () => checkPackages(path.join(folder, 'b')),
+    /isn't the package/
+  );
+  fs.rmSync(folder, {recursive: true});
+  console.log('ok   packages that are linked to another checkout');
 }
 
 // 2. The exit code.

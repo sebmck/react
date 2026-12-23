@@ -120,22 +120,32 @@ function splitHTML(html) {
   return html.replace(/></g, '>\n<').split('\n');
 }
 
-function compareStep(a, b) {
+// Everything that's different in a step. What's different in the page can also be in the log,
+// but another bug can be in there too.
+function findDifferencesInStep(a, b) {
   if (!a || !b || a.description !== b.description) {
     // The updates are picked from what's mounted, so something was different
     // before, and the rest can't be compared.
-    return {
-      kind: 'different steps',
-      a: [a ? a.description : 'no more steps'],
-      b: [b ? b.description : 'no more steps'],
-    };
+    return [
+      {
+        kind: 'different steps',
+        a: [a ? a.description : 'no more steps'],
+        b: [b ? b.description : 'no more steps'],
+      },
+    ];
   }
+  const differences = [];
   if (a.html !== b.html) {
-    return {kind: 'different DOM', a: splitHTML(a.html), b: splitHTML(b.html)};
+    differences.push({
+      kind: 'different DOM',
+      a: splitHTML(a.html),
+      b: splitHTML(b.html),
+    });
   }
+  // Not every script has all of these.
   for (const name of ['elements', 'inputs', 'errors']) {
-    if (!areListsEqual(a[name], b[name])) {
-      return {kind: `different ${name}`, a: a[name], b: b[name]};
+    if (a[name] !== undefined && !areListsEqual(a[name], b[name])) {
+      differences.push({kind: `different ${name}`, a: a[name], b: b[name]});
     }
   }
   if (!areListsEqual(a.log, b.log)) {
@@ -143,16 +153,19 @@ function compareStep(a, b) {
       [...a.log].sort(),
       [...b.log].sort()
     );
-    return {
+    differences.push({
       kind: isSameWhenSorted ? 'different order' : 'different log',
       a: a.log,
       b: b.log,
-    };
+    });
+  } else if (a.commits !== undefined && !areListsEqual(a.commits, b.commits)) {
+    differences.push({kind: 'different commits', a: a.commits, b: b.commits});
   }
-  if (a.commits !== undefined && !areListsEqual(a.commits, b.commits)) {
-    return {kind: 'different commits', a: a.commits, b: b.commits};
-  }
-  return null;
+  return differences;
+}
+
+function compareStep(a, b) {
+  return findDifferencesInStep(a, b)[0] ?? null;
 }
 
 // Only finds the first one, because what's after it is often a result of it.
@@ -166,6 +179,26 @@ function findDifference(runA, runB) {
     }
   }
   return null;
+}
+
+// Everything else that's different in these runs, also after the first difference. Much of it
+// is often a result of that one. But if only the first one counted, a new bug could hide behind
+// a known one.
+function findOtherDifferences(runA, runB, {stepIndex, kind}) {
+  const others = [];
+  const stepCount = Math.max(runA.steps.length, runB.steps.length);
+  for (let i = 0; i < stepCount; i++) {
+    const found = findDifferencesInStep(runA.steps[i], runB.steps[i]);
+    others.push(
+      ...found
+        .filter(other => i !== stepIndex || other.kind !== kind)
+        .map(other => ({...other, stepIndex: i}))
+    );
+    if (found.some(other => other.kind === 'different steps')) {
+      break;
+    }
+  }
+  return others;
 }
 
 // Prints what's only in a with a minus, and what's only in b with a plus.
@@ -183,13 +216,28 @@ function printLineDifference(a, b) {
   console.log(shown.map(line => ('    ' + line).trimEnd()).join('\n'));
 }
 
-function printDifferences(differences, maxShown) {
-  for (const difference of differences.slice(0, maxShown)) {
-    const {seed, kind, stepIndex, description, a, b} = difference;
-    console.log(`\nSeed ${seed}, step ${stepIndex}: ${kind}`);
-    console.log(`  The step: ${description}\n`);
-    printLineDifference(a, b);
+function printDifference({seed, kind, stepIndex, description, a, b, others}) {
+  console.log(`\nSeed ${seed}, step ${stepIndex}: ${kind}`);
+  console.log(`  The step: ${description}\n`);
+  printLineDifference(a, b);
+  if (others === undefined) {
+    return;
   }
+  const list = others.map(other => `step ${other.stepIndex} (${other.kind})`);
+  console.log(
+    `\n  Also different: ${list.length > 0 ? list.join(', ') : 'nothing else'}`
+  );
+  // The scorecard asks for all of it, so that it can tell if it's still the same.
+  if (process.env.DIFF_LINES !== undefined) {
+    for (const other of others) {
+      console.log(`\n  Step ${other.stepIndex}, ${other.kind}`);
+      printLineDifference(other.a, other.b);
+    }
+  }
+}
+
+function printDifferences(differences, maxShown) {
+  differences.slice(0, maxShown).forEach(printDifference);
   if (differences.length > maxShown) {
     console.log(
       `\n${differences.length - maxShown} more are different. ` +
@@ -308,6 +356,8 @@ module.exports = {
   installGlobals,
   compareStep,
   findDifference,
+  findOtherDifferences,
+  printDifference,
   printDifferences,
   printEveryStep,
 };

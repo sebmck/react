@@ -112,6 +112,19 @@ async function run(args, {env = {}, cores = 1, cwd = __dirname, log}) {
   }
 }
 
+// React's own tests load its packages through node_modules. If that's a link to another
+// checkout, they test the files there, and many fail for no reason.
+function checkPackages(repository) {
+  const found = path.join(repository, 'node_modules/react');
+  const expected = path.join(fs.realpathSync(repository), 'packages/react');
+  if (!fs.existsSync(found) || fs.realpathSync(found) !== expected) {
+    throw new Error(
+      `${found} isn't the package in this checkout. Install the packages here, ` +
+        "or copy node_modules, but don't link to those of another checkout."
+    );
+  }
+}
+
 // -----------------------------------------------------------------------------
 // Builds
 // -----------------------------------------------------------------------------
@@ -506,7 +519,7 @@ function describe(result) {
             : `, at most ${format(countNewFailures(result))} of them new, because the last release didn’t finish`) +
         (open === result.failed
           ? ''
-          : `, and ${format(result.failed - open)} are different for a known reason`) +
+          : `, and ${format(result.failed - open)} ${result.failed - open === 1 ? 'is' : 'are'} different for a known reason`) +
         (result.isComplete ? '' : ', and it didn’t finish')
       : !result.isComplete
         ? `Not finished: ${format(result.cases)} of ${format(result.expected)}`
@@ -663,6 +676,7 @@ async function main() {
   const lastCommit = last && git('rev-parse', '--verify', `${last}^{commit}`);
 
   if (!isOnlyTable) {
+    checkPackages(REPOSITORY);
     const getFolder = hash => path.join(folder, 'builds', hash.slice(0, 10));
     const [ours, stableOfLast] = await Promise.all([
       createBuilds(getFolder(commit), commit),
@@ -765,7 +779,7 @@ async function main() {
     counts.failed + counts.unfinished > 0 || hasNoResult ? 1 : 0;
 }
 
-module.exports = {addUp, createTable, getState, readJob};
+module.exports = {checkPackages, addUp, createTable, getState, readJob};
 
 if (require.main === module) {
   main().catch(error => {
