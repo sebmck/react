@@ -1174,6 +1174,7 @@ const MAX_ADDED_AT_ONCE = 20;
 function matchChildren(
   parent: Fiber,
   nextChildren: Array<any>,
+  isList: boolean,
   {index: firstIndex, child: firstChild}: FirstDifference,
 ): Array<Fiber | null> | null {
   if (
@@ -1189,7 +1190,12 @@ function matchChildren(
     if (enableOptimisticKey && child.key === REACT_OPTIMISTIC_KEY) {
       return null;
     }
-    const place = getPlace(child.key, child.index);
+    const place =
+      !isList && child.key === null && !existing.has(0)
+        ? // If it isn't in a list, the next one can be the first without a key, wherever that
+          // was.
+          0
+        : getPlace(child.key, child.index);
     if (existing.has(place)) {
       // Only one of those with the same key would be found, and the others would stay in
       // the page for good.
@@ -1209,7 +1215,12 @@ function matchChildren(
       const key = isText(nextChild) ? null : nextChild.key;
       const place = getPlace(key, i);
       const previous = existing.get(place);
-      if (previous !== undefined && isSameNode(previous, nextChild)) {
+      if (
+        previous !== undefined &&
+        isSameNode(previous, nextChild) &&
+        // Unlike an element, a text is only the same if nothing was before it.
+        (isList || previous === firstChild || !isText(nextChild))
+      ) {
         if (previous.index < lastIndex) {
           return null;
         }
@@ -1433,18 +1444,12 @@ function updateChildren(
       ? {index: 0, child: parent.child}
       : findDifference(parent, nextChildren, isList, count);
   if (difference !== null) {
-    const firstChild = parent.child;
-    matches =
-      isList ||
-      // Otherwise it can be any of the previous ones.
-      firstChild === null ||
-      (firstChild.index === 0 && firstChild.sibling === null)
-        ? matchChildren(
-            parent,
-            isList ? nextChildren : [nextChildren],
-            difference,
-          )
-        : null;
+    matches = matchChildren(
+      parent,
+      isList ? nextChildren : [nextChildren],
+      isList,
+      difference,
+    );
     if (matches === null) {
       return compareWithFiber(parent, nextProps, nextRef, earlyWork, before);
     }

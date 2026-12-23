@@ -1824,6 +1824,54 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  it('keeps the same nodes as React always did if a list becomes a single child', async () => {
+    const lists = [
+      [<b key="b" />, <i>i</i>, <i>second</i>],
+      [null, <i>i</i>],
+      ['text', <i>i</i>],
+      [<b key="b" />, 'text'],
+      ['text', <b key="b" />],
+      [<i key="i">i</i>, <b key="b" />],
+      [<b key="b" />, <i key="i">i</i>],
+    ];
+    const singles = [<i>i</i>, <i key="i">i</i>, 'text', <b key="b" />, null];
+    // With a ViewTransition in a transition, they always get fibers.
+    const App = ({children, isAnimated}) => (
+      <>
+        {isAnimated && <React.ViewTransition>animated</React.ViewTransition>}
+        {React.createElement('main', null, ...[].concat(children))}
+      </>
+    );
+    const getKept = async (list, single, isAnimated) => {
+      const element = document.createElement('div');
+      const otherRoot = ReactDOMClient.createRoot(element);
+      const update = children =>
+        act(() =>
+          React.startTransition(() =>
+            otherRoot.render(<App isAnimated={isAnimated}>{children}</App>),
+          ),
+        );
+      await update(list);
+      const before = Array.from(element.querySelector('main').childNodes);
+      await update(single);
+      return Array.from(element.querySelector('main').childNodes).map(node => [
+        node.nodeName,
+        node.textContent,
+        before.indexOf(node),
+      ]);
+    };
+    for (let i = 0; i < lists.length * singles.length; i++) {
+      const list = lists[i % lists.length];
+      const single = singles[Math.floor(i / lists.length)];
+      expect(await getKept(list, single, false)).toEqual(
+        await getKept(list, single, true),
+      );
+      expect(await getKept(single, list, false)).toEqual(
+        await getKept(single, list, true),
+      );
+    }
+  });
+
   it('compares everything only once if something moves', async () => {
     const {jsx} = require('react/jsx-runtime');
     let reads = 0;
