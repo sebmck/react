@@ -1261,7 +1261,8 @@ export function isRenderOutdated(
   );
 }
 
-// The same for a component that mounts, which can't have changed otherwise.
+// The same for a component that mounts. If it got an update, that has nowhere to go, because
+// what queued it never mounted. So the component starts again without it.
 //
 // Everything that uses finished work again has to ask one of these two, and content that
 // was kept behind a fallback asks hasDifferentContextInTree. The contexts are always
@@ -1269,9 +1270,14 @@ export function isRenderOutdated(
 // render that didn't get to it and was thrown away.
 export function isMountOutdated(work: Fiber, since: number): boolean {
   return (
+    gotUpdateBeforeMount(work) ||
     hasDifferentContext(work) ||
     (since !== lastChange && readsChangedStore(work))
   );
+}
+
+function gotUpdateBeforeMount(work: Fiber): boolean {
+  return work.alternate === null && includesUpdate(work.lanes);
 }
 
 // Returns the fiber of a child that was kept, if it would render the same with
@@ -1486,8 +1492,7 @@ function continueWithMounts(parent: Fiber, mounted: Array<Fiber>): void {
       readsChangedStore(node) ||
       // It handled an error, which may be gone now.
       (node.tag === ClassComponent && (node.flags & DidCapture) !== NoFlags) ||
-      // An update to something that never mounted has nowhere to go.
-      includesUpdate(node.lanes)
+      gotUpdateBeforeMount(node)
     ) {
       node.mode |= NotStartedMode;
       markParentsIncomplete(node, visited);
@@ -1618,8 +1623,7 @@ function canKeepHooks(mounted: Fiber, nextProps: any): boolean {
     (mounted.tag === FunctionComponent || mounted.tag === ForwardRef) &&
     mounted.memoizedState !== null &&
     shallowEqual(mounted.memoizedProps, nextProps) &&
-    // An update to something that never mounted has nowhere to go.
-    !includesUpdate(mounted.lanes) &&
+    !gotUpdateBeforeMount(mounted) &&
     !hasPendingUpdate(mounted.memoizedState)
   );
 }
@@ -1748,6 +1752,8 @@ function findOutdatedChildren(
       // Something in it may have an update that this render hasn't seen. What's in the
       // list keeps its lanes until this commits, so it can also be only that.
       includesSomeLane(child.lanes | child.childLanes, renderLanes) ||
+      // The same as gotUpdateBeforeMount, for everything in what's added.
+      (change === Added && includesUpdate(fiber.lanes | fiber.childLanes)) ||
       // Whether something can be removed without a fiber, and what has to be cleaned up
       // then, was decided by what was in it. An effect may have mounted in there since.
       (change === Removed && readNodeChanges(root, fiber).below > since) ||

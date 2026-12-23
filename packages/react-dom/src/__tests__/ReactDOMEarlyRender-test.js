@@ -2788,4 +2788,84 @@ describe('ReactDOMEarlyRender', () => {
     expect(container.textContent).toBe('30 2 1');
     expect(renders).toBe(0);
   });
+
+  // Like a request that starts while a component renders. React today starts such a component
+  // again, so this may show the row of another try. But it must not show one that got an
+  // update without that update.
+  describe('if a component gets an update before it is on the page', () => {
+    it.each([
+      [1, true, false],
+      [2, true, false],
+      [3, true, false],
+      [1, true, true],
+      [2, true, true],
+      [3, true, true],
+      [1, false, false],
+      [2, false, false],
+      [3, false, false],
+      [1, false, true],
+      [2, false, true],
+      [3, false, true],
+    ])(
+      'shows it (stops after %s, in the list: %s, with a ref: %s)',
+      async (count, isInList, hasRef) => {
+        spyOnDev(console, 'error').mockImplementation(() => {});
+        const setters = [];
+        function Row() {
+          const [id] = React.useState(() => setters.length);
+          const [value, setValue] = React.useState('old');
+          const ref = React.useRef(null);
+          setters[id] = setValue;
+          Scheduler.log('row');
+          return (
+            <b data-id={id} ref={hasRef ? ref : null}>
+              {value}
+            </b>
+          );
+        }
+        function Slow() {
+          Scheduler.log('slow');
+          return null;
+        }
+        let setShown;
+        function App() {
+          const [isShown, _setShown] = React.useState(false);
+          setShown = _setShown;
+          const slow = [1, 2, 3].map(key => (
+            <Slow key={key} isShown={isShown} />
+          ));
+          return (
+            <main>
+              <ul>
+                <li>first</li>
+                {isShown ? (
+                  <li>
+                    <Row />
+                  </li>
+                ) : null}
+                {isInList ? slow : null}
+              </ul>
+              {isInList ? null : slow}
+            </main>
+          );
+        }
+        container = document.createElement('div');
+        root = ReactDOMClient.createRoot(container);
+        await act(() => root.render(<App />));
+        Scheduler.unstable_clearLog();
+        await act(async () => {
+          React.startTransition(() => setShown(true));
+          await waitFor(['row', 'slow', 'slow'].slice(0, count));
+          expect(container.querySelector('b')).toBe(null);
+          ReactDOM.flushSync(() => setters[0]('new'));
+        });
+        Scheduler.unstable_clearLog();
+        const {textContent, dataset} = container.querySelector('b');
+        expect({id: dataset.id, textContent}).toEqual({
+          id: dataset.id,
+          textContent: dataset.id === '0' ? 'new' : 'old',
+        });
+      },
+    );
+  });
 });
