@@ -2487,6 +2487,7 @@ export function hydrateProperties(
 // Sets what isn't in the HTML of a custom element: the listeners for its own events, and
 // the properties that can't be sent as an attribute, or that are a string there. This
 // happens in the same order as when it mounts.
+/** @noinline */
 export function hydrateCustomElement(
   domElement: Element,
   tag: string,

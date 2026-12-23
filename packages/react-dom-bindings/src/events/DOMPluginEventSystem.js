@@ -172,7 +172,12 @@ function extractEvents(
       targetContainer,
     );
   }
-  if (enableScrollEndPolyfill) {
+  if (
+    enableScrollEndPolyfill &&
+    // The other events are only for the polyfill.
+    (domEventName === 'scrollend' ||
+      !ScrollEndEventPlugin.isScrollEndEventSupported)
+  ) {
     ScrollEndEventPlugin.extractEvents(
       dispatchQueue,
       domEventName,

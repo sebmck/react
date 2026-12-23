@@ -1280,6 +1280,111 @@ function completeSuspenseListComponent(
   return null;
 }
 
+/** @noinline */
+function completeHoistable(
+  current: Fiber | null,
+  workInProgress: Fiber,
+  renderLanes: Lanes,
+): null {
+  const newProps = workInProgress.pendingProps;
+  // The branching here is more complicated than you might expect because
+  // a HostHoistable sometimes corresponds to a Resource and sometimes
+  // corresponds to an Instance. It can also switch during an update.
+
+  const type = workInProgress.type;
+  const nextResource: Resource | null = workInProgress.memoizedState;
+  if (current === null) {
+    // We are mounting and must Update this Hoistable in this commit
+    workInProgress.flags |= LayoutStatic;
+    // @TODO refactor this block to create the instance here in complete
+    // phase if we are not hydrating.
+    markUpdate(workInProgress);
+    if (nextResource !== null) {
+      // This is a Hoistable Resource
+
+      // This must come at the very end of the complete phase.
+      bubbleProperties(workInProgress);
+      preloadResourceAndSuspendIfNeeded(
+        workInProgress,
+        nextResource,
+        type,
+        newProps,
+        renderLanes,
+      );
+      return null;
+    } else {
+      // This is a Hoistable Instance
+      // This must come at the very end of the complete phase.
+      bubbleProperties(workInProgress);
+      preloadInstanceAndSuspendIfNeeded(
+        workInProgress,
+        type,
+        null,
+        newProps,
+        renderLanes,
+      );
+      return null;
+    }
+  } else {
+    // This is an update.
+    if (nextResource) {
+      // This is a Resource
+      if (nextResource !== current.memoizedState) {
+        // we have a new Resource. we need to update
+        markUpdate(workInProgress);
+        // This must come at the very end of the complete phase.
+        bubbleProperties(workInProgress);
+        // This must come at the very end of the complete phase, because it might
+        // throw to suspend, and if the resource immediately loads, the work loop
+        // will resume rendering as if the work-in-progress completed. So it must
+        // fully complete.
+        preloadResourceAndSuspendIfNeeded(
+          workInProgress,
+          nextResource,
+          type,
+          newProps,
+          renderLanes,
+        );
+        return null;
+      } else {
+        // This must come at the very end of the complete phase.
+        bubbleProperties(workInProgress);
+        workInProgress.flags &= ~MaySuspendCommit;
+        return null;
+      }
+    } else {
+      const oldProps = current.memoizedProps;
+      // This is an Instance
+      // We may have props to update on the Hoistable instance.
+      if (supportsMutation) {
+        if (oldProps !== newProps) {
+          markUpdate(workInProgress);
+        }
+      } else {
+        // We use the updateHostComponent path because it produces
+        // the update queue we need for Hoistables.
+        updateHostComponent(
+          current,
+          workInProgress,
+          type,
+          newProps,
+          renderLanes,
+        );
+      }
+      // This must come at the very end of the complete phase.
+      bubbleProperties(workInProgress);
+      preloadInstanceAndSuspendIfNeeded(
+        workInProgress,
+        type,
+        oldProps,
+        newProps,
+        renderLanes,
+      );
+      return null;
+    }
+  }
+}
+
 // See commitMutationEffectsOnRareFiber.
 /** @noinline */
 function completeRareWork(
@@ -1291,102 +1396,7 @@ function completeRareWork(
   switch (workInProgress.tag) {
     case HostHoistable: {
       if (supportsResources) {
-        // The branching here is more complicated than you might expect because
-        // a HostHoistable sometimes corresponds to a Resource and sometimes
-        // corresponds to an Instance. It can also switch during an update.
-
-        const type = workInProgress.type;
-        const nextResource: Resource | null = workInProgress.memoizedState;
-        if (current === null) {
-          // We are mounting and must Update this Hoistable in this commit
-          workInProgress.flags |= LayoutStatic;
-          // @TODO refactor this block to create the instance here in complete
-          // phase if we are not hydrating.
-          markUpdate(workInProgress);
-          if (nextResource !== null) {
-            // This is a Hoistable Resource
-
-            // This must come at the very end of the complete phase.
-            bubbleProperties(workInProgress);
-            preloadResourceAndSuspendIfNeeded(
-              workInProgress,
-              nextResource,
-              type,
-              newProps,
-              renderLanes,
-            );
-            return null;
-          } else {
-            // This is a Hoistable Instance
-            // This must come at the very end of the complete phase.
-            bubbleProperties(workInProgress);
-            preloadInstanceAndSuspendIfNeeded(
-              workInProgress,
-              type,
-              null,
-              newProps,
-              renderLanes,
-            );
-            return null;
-          }
-        } else {
-          // This is an update.
-          if (nextResource) {
-            // This is a Resource
-            if (nextResource !== current.memoizedState) {
-              // we have a new Resource. we need to update
-              markUpdate(workInProgress);
-              // This must come at the very end of the complete phase.
-              bubbleProperties(workInProgress);
-              // This must come at the very end of the complete phase, because it might
-              // throw to suspend, and if the resource immediately loads, the work loop
-              // will resume rendering as if the work-in-progress completed. So it must
-              // fully complete.
-              preloadResourceAndSuspendIfNeeded(
-                workInProgress,
-                nextResource,
-                type,
-                newProps,
-                renderLanes,
-              );
-              return null;
-            } else {
-              // This must come at the very end of the complete phase.
-              bubbleProperties(workInProgress);
-              workInProgress.flags &= ~MaySuspendCommit;
-              return null;
-            }
-          } else {
-            const oldProps = current.memoizedProps;
-            // This is an Instance
-            // We may have props to update on the Hoistable instance.
-            if (supportsMutation) {
-              if (oldProps !== newProps) {
-                markUpdate(workInProgress);
-              }
-            } else {
-              // We use the updateHostComponent path because it produces
-              // the update queue we need for Hoistables.
-              updateHostComponent(
-                current,
-                workInProgress,
-                type,
-                newProps,
-                renderLanes,
-              );
-            }
-            // This must come at the very end of the complete phase.
-            bubbleProperties(workInProgress);
-            preloadInstanceAndSuspendIfNeeded(
-              workInProgress,
-              type,
-              oldProps,
-              newProps,
-              renderLanes,
-            );
-            return null;
-          }
-        }
+        return completeHoistable(current, workInProgress, renderLanes);
       }
       break;
     }

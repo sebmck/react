@@ -1651,6 +1651,111 @@ function recursivelyTraverseMutationEffects(
 // renderer, so that only happens if there are any.
 let currentHoistableContainer: Container = null as any;
 
+/** @noinline */
+function commitMutationEffectsOnHoistable(
+  finishedWork: Fiber,
+  root: FiberRoot,
+  lanes: Lanes,
+): void {
+  const current = finishedWork.alternate;
+  const flags = finishedWork.flags;
+  recursivelyTraverseMutationEffects(root, finishedWork, lanes);
+  commitReconciliationEffects(finishedWork, lanes);
+
+  if (flags & Ref) {
+    if (!offscreenSubtreeWasHidden && current !== null) {
+      safelyDetachRef(current, current.return);
+    }
+  }
+
+  if (flags & (Update | HostUpdate)) {
+    const hoistableRoot = getHoistableRoot(currentHoistableContainer);
+    const currentResource = current !== null ? current.memoizedState : null;
+    const newResource = finishedWork.memoizedState;
+    if (current === null) {
+      // We are mounting a new HostHoistable Fiber. We fork the mount
+      // behavior based on whether this instance is a Hoistable Instance
+      // or a Hoistable Resource
+      if (newResource === null) {
+        if (finishedWork.stateNode === null) {
+          // Initial mount. The instance has not been created yet, which
+          // happens during hydration (createHoistableInstance is normally
+          // called in beginWork's updateHostHoistable, but is skipped
+          // when hydrating).
+          if (offscreenSubtreeIsHidden) {
+            // We're inside a hidden Activity boundary. Create the
+            // instance off-document so we don't leak metadata into
+            // the head. It will be mounted by the reappear path when
+            // the Activity becomes visible.
+            finishedWork.stateNode = createHoistableInstance(
+              finishedWork.type,
+              finishedWork.memoizedProps,
+              root.containerInfo,
+              finishedWork,
+            );
+          } else {
+            finishedWork.stateNode = hydrateHoistable(
+              hoistableRoot,
+              finishedWork.type,
+              finishedWork.memoizedProps,
+              finishedWork,
+            );
+          }
+        } else if (!offscreenSubtreeIsHidden) {
+          // The instance was created in beginWork. Only mount it into
+          // the document if we're not inside a hidden Activity boundary.
+          mountHoistable(
+            hoistableRoot,
+            finishedWork.type,
+            finishedWork.stateNode,
+          );
+        }
+      } else {
+        finishedWork.stateNode = acquireResource(
+          hoistableRoot,
+          newResource,
+          finishedWork.memoizedProps,
+        );
+      }
+    } else if (currentResource !== newResource) {
+      // We are moving to or from Hoistable Resource, or between different Hoistable Resources
+      if (currentResource === null) {
+        // Transitioning from Instance to Resource. Only unmount when the
+        // Instance is currently mounted in the document; hidden Activity
+        // boundaries keep instances off-document or detach them before
+        // this update is processed.
+        const instance = current.stateNode;
+        if (instance !== null && !offscreenSubtreeWasHidden) {
+          unmountHoistable(instance);
+        }
+      } else {
+        releaseResource(currentResource);
+      }
+      if (newResource === null) {
+        // Transitioning to an Instance. Only mount if visible; hidden
+        // Activity boundaries will mount via the reappear path.
+        if (!offscreenSubtreeIsHidden) {
+          mountHoistable(
+            hoistableRoot,
+            finishedWork.type,
+            finishedWork.stateNode,
+          );
+        }
+      } else {
+        acquireResource(hoistableRoot, newResource, finishedWork.memoizedProps);
+      }
+    } else if (newResource === null && finishedWork.stateNode !== null) {
+      commitHostUpdate(
+        finishedWork,
+        finishedWork.memoizedProps,
+        current.memoizedProps,
+        null,
+        null,
+      );
+    }
+  }
+}
+
 // A browser compiles a function completely when it's called first. What many pages don't
 // have, or not much of, is in functions of its own, here and in the other phases. So a page
 // without a boundary or a stylesheet doesn't compile them.
@@ -1665,107 +1770,7 @@ function commitMutationEffectsOnRareFiber(
   switch (finishedWork.tag) {
     case HostHoistable: {
       if (supportsResources) {
-        recursivelyTraverseMutationEffects(root, finishedWork, lanes);
-        commitReconciliationEffects(finishedWork, lanes);
-
-        if (flags & Ref) {
-          if (!offscreenSubtreeWasHidden && current !== null) {
-            safelyDetachRef(current, current.return);
-          }
-        }
-
-        if (flags & (Update | HostUpdate)) {
-          const hoistableRoot = getHoistableRoot(currentHoistableContainer);
-          const currentResource =
-            current !== null ? current.memoizedState : null;
-          const newResource = finishedWork.memoizedState;
-          if (current === null) {
-            // We are mounting a new HostHoistable Fiber. We fork the mount
-            // behavior based on whether this instance is a Hoistable Instance
-            // or a Hoistable Resource
-            if (newResource === null) {
-              if (finishedWork.stateNode === null) {
-                // Initial mount. The instance has not been created yet, which
-                // happens during hydration (createHoistableInstance is normally
-                // called in beginWork's updateHostHoistable, but is skipped
-                // when hydrating).
-                if (offscreenSubtreeIsHidden) {
-                  // We're inside a hidden Activity boundary. Create the
-                  // instance off-document so we don't leak metadata into
-                  // the head. It will be mounted by the reappear path when
-                  // the Activity becomes visible.
-                  finishedWork.stateNode = createHoistableInstance(
-                    finishedWork.type,
-                    finishedWork.memoizedProps,
-                    root.containerInfo,
-                    finishedWork,
-                  );
-                } else {
-                  finishedWork.stateNode = hydrateHoistable(
-                    hoistableRoot,
-                    finishedWork.type,
-                    finishedWork.memoizedProps,
-                    finishedWork,
-                  );
-                }
-              } else if (!offscreenSubtreeIsHidden) {
-                // The instance was created in beginWork. Only mount it into
-                // the document if we're not inside a hidden Activity boundary.
-                mountHoistable(
-                  hoistableRoot,
-                  finishedWork.type,
-                  finishedWork.stateNode,
-                );
-              }
-            } else {
-              finishedWork.stateNode = acquireResource(
-                hoistableRoot,
-                newResource,
-                finishedWork.memoizedProps,
-              );
-            }
-          } else if (currentResource !== newResource) {
-            // We are moving to or from Hoistable Resource, or between different Hoistable Resources
-            if (currentResource === null) {
-              // Transitioning from Instance to Resource. Only unmount when the
-              // Instance is currently mounted in the document; hidden Activity
-              // boundaries keep instances off-document or detach them before
-              // this update is processed.
-              const instance = current.stateNode;
-              if (instance !== null && !offscreenSubtreeWasHidden) {
-                unmountHoistable(instance);
-              }
-            } else {
-              releaseResource(currentResource);
-            }
-            if (newResource === null) {
-              // Transitioning to an Instance. Only mount if visible; hidden
-              // Activity boundaries will mount via the reappear path.
-              if (!offscreenSubtreeIsHidden) {
-                mountHoistable(
-                  hoistableRoot,
-                  finishedWork.type,
-                  finishedWork.stateNode,
-                );
-              }
-            } else {
-              acquireResource(
-                hoistableRoot,
-                newResource,
-                finishedWork.memoizedProps,
-              );
-            }
-          } else if (newResource === null && finishedWork.stateNode !== null) {
-            commitHostUpdate(
-              finishedWork,
-              finishedWork.memoizedProps,
-              current.memoizedProps,
-              null,
-              null,
-            );
-          }
-        }
-        break;
+        commitMutationEffectsOnHoistable(finishedWork, root, lanes);
       }
       break;
     }
