@@ -4355,10 +4355,7 @@ function flushAfterMutationEffects(): void {
     return;
   }
   pendingEffectsStatus = NO_PENDING_EFFECTS;
-  const root = pendingEffectsRoot;
-  const finishedWork = pendingFinishedWork;
-  const lanes = pendingEffectsLanes;
-  commitAfterMutationEffects(root, finishedWork, lanes);
+  commitAfterMutationEffects(pendingFinishedWork);
   pendingEffectsStatus = PENDING_SPAWNED_WORK;
 }
 
@@ -5076,12 +5073,7 @@ function flushPassiveEffectsImpl() {
 
   commitPassiveUnmountEffects(root.current);
   executionContext |= StableEffectsContext;
-  commitPassiveMountEffects(
-    root,
-    root.current,
-    lanes,
-    pendingEffectsRenderEndTime,
-  );
+  commitPassiveMountEffects(root.current, lanes, pendingEffectsRenderEndTime);
 
   if (enableSchedulingProfiler) {
     markPassiveEffectsStopped();
@@ -5631,7 +5623,6 @@ function flushRenderPhaseStrictModeWarningsInDEV() {
 }
 
 function recursivelyTraverseAndDoubleInvokeEffectsInDEV(
-  root: FiberRoot,
   parentFiber: Fiber,
   isInStrictMode: boolean,
 ) {
@@ -5642,19 +5633,19 @@ function recursivelyTraverseAndDoubleInvokeEffectsInDEV(
   }
   let child = parentFiber.child;
   while (child !== null) {
-    doubleInvokeEffectsInDEVIfNecessary(root, child, isInStrictMode);
+    doubleInvokeEffectsInDEVIfNecessary(child, isInStrictMode);
     child = child.sibling;
   }
 }
 
 // Unconditionally disconnects and connects passive and layout effects.
-function doubleInvokeEffectsOnFiber(root: FiberRoot, fiber: Fiber) {
+function doubleInvokeEffectsOnFiber(fiber: Fiber) {
   setIsStrictModeForDevtools(true);
   try {
     disappearLayoutEffectsForDEVValidation(fiber);
     disconnectPassiveEffect(fiber, false);
-    reappearLayoutEffectsForDEVValidation(root, fiber.alternate, fiber);
-    reconnectPassiveEffects(root, fiber, NoLanes, false, 0);
+    reappearLayoutEffectsForDEVValidation(fiber.alternate, fiber);
+    reconnectPassiveEffects(fiber, NoLanes, false, 0);
   } finally {
     setIsStrictModeForDevtools(false);
   }
@@ -5662,26 +5653,22 @@ function doubleInvokeEffectsOnFiber(root: FiberRoot, fiber: Fiber) {
 
 // Finds Strict Mode in a tree that has just mounted. Its fibers have no flags that
 // say so, because only the one at the top was inserted.
-function doubleInvokeEffectsOfStrictDescendantsInDEV(
-  root: FiberRoot,
-  parentFiber: Fiber,
-) {
+function doubleInvokeEffectsOfStrictDescendantsInDEV(parentFiber: Fiber) {
   let child = parentFiber.child;
   while (child !== null) {
     if (child.type === REACT_STRICT_MODE_TYPE) {
-      runWithFiberInDEV(child, doubleInvokeEffectsOnFiber, root, child);
+      runWithFiberInDEV(child, doubleInvokeEffectsOnFiber, child);
     } else if (
       child.tag !== OffscreenComponent ||
       child.memoizedState === null
     ) {
-      doubleInvokeEffectsOfStrictDescendantsInDEV(root, child);
+      doubleInvokeEffectsOfStrictDescendantsInDEV(child);
     }
     child = child.sibling;
   }
 }
 
 function doubleInvokeEffectsInDEVIfNecessary(
-  root: FiberRoot,
   fiber: Fiber,
   parentIsInStrictMode: boolean,
 ) {
@@ -5693,18 +5680,14 @@ function doubleInvokeEffectsInDEVIfNecessary(
   if (fiber.tag !== OffscreenComponent) {
     if (fiber.flags & PlacementDEV) {
       if (isInStrictMode) {
-        runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, root, fiber);
+        runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, fiber);
       } else if (fiber.return !== null && fiber.return.tag !== HostRoot) {
         // Everything in here is new as well. On the first render of a root, only
         // Strict Mode around the whole root runs effects twice.
-        doubleInvokeEffectsOfStrictDescendantsInDEV(root, fiber);
+        doubleInvokeEffectsOfStrictDescendantsInDEV(fiber);
       }
     } else {
-      recursivelyTraverseAndDoubleInvokeEffectsInDEV(
-        root,
-        fiber,
-        isInStrictMode,
-      );
+      recursivelyTraverseAndDoubleInvokeEffectsInDEV(fiber, isInStrictMode);
     }
     return;
   }
@@ -5719,17 +5702,16 @@ function doubleInvokeEffectsInDEVIfNecessary(
       // if it is visible and its visibility has changed.
       // However, we also need to consider newly hydrated Offscreen because their
       // visibility flags might not have changed.
-      runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, root, fiber);
+      runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, fiber);
     } else if (fiber.flags & Visibility) {
       // All of its effects just mounted, but only some of it is in Strict Mode.
-      doubleInvokeEffectsOfStrictDescendantsInDEV(root, fiber);
+      doubleInvokeEffectsOfStrictDescendantsInDEV(fiber);
     } else if (fiber.subtreeFlags & PlacementDEV) {
       // Something in the subtree could have been suspended.
       // We need to continue traversal and find newly inserted fibers.
       runWithFiberInDEV(
         fiber,
         recursivelyTraverseAndDoubleInvokeEffectsInDEV,
-        root,
         fiber,
         isInStrictMode,
       );
@@ -5742,7 +5724,6 @@ function commitDoubleInvokeEffectsInDEV(root: FiberRoot) {
     const doubleInvokeEffects =
       (root.current.mode & (StrictLegacyMode | StrictEffectsMode)) !== NoMode;
     recursivelyTraverseAndDoubleInvokeEffectsInDEV(
-      root,
       root.current,
       doubleInvokeEffects,
     );
