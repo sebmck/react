@@ -58,6 +58,7 @@ const CORES = Number(process.env.CORES ?? os.availableParallelism() >> 1);
 const PACKAGES = [
   ...['react/index', 'react/jsx', 'react.react-server'],
   ...['react/compiler-runtime', 'react-dom/', 'react-dom.react-server'],
+  ...['react-jsx-runtime.react-server', 'react-compiler-runtime.react-server'],
   ...['react-dom-server', 'scheduler', 'react-is', 'react-test-renderer'],
   ...['react-noop-renderer', 'react-reconciler', 'react-server-dom-'],
   ...['react-art', 'react-server/', 'react-client/', 'react-refresh'],

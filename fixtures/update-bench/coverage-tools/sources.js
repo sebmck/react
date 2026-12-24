@@ -172,6 +172,6 @@ module.exports = {
         env: {SHARED: folder, CORES: 6},
         cores: 6,
       })),
-    isDone: output => /^\d+ tests in /m.test(output),
+    isDone: output => /^[1-9]\d* tests in /m.test(output),
   },
 };
