@@ -131,13 +131,10 @@ const laneNames = readBitNames('ReactFiberLane.js', name =>
 );
 const hookFlagNames = readBitNames('ReactHookEffectTags.js');
 const flagNames = readBitNames('ReactFiberFlags.js', name => {
-  // These bits have two meanings. The first one is only for hydration and for
-  // React Native, which these apps don't have.
+  // This bit has two meanings. The first one is only for hydration.
   switch (name) {
     case 'ForceClientRender':
       return 'HostUpdate';
-    case 'Cloned':
-      return 'DirectUpdate';
     default:
       return name;
   }
@@ -149,13 +146,6 @@ const resumedStatusNames = readNames('ReactFiberPausedRender.js', [
   'ContinueWithChildren',
   'RenderFromCurrent',
 ]);
-const directUpdateStatusNames = readNames('ReactFiberDirectUpdates.js', [
-  'Unchanged',
-  'UpdatedDirectly',
-  'NeedsFiber',
-  'AlwaysNeedsFiber',
-]);
-
 function nameBits(number, names) {
   const result = [];
   for (let i = 0; i < 32; i++) {
@@ -353,31 +343,6 @@ function createHookEffectsEvent(description) {
   };
 }
 
-// A fiber without work of its own is updated through a list on one of its
-// parents. Which entries a call handles is only known once it's done.
-function getListedFibers({finishedWork, start}, end) {
-  const list = [finishedWork.stateNode, finishedWork.updateQueue].find(
-    Array.isArray
-  );
-  return list === undefined ? [] : list.slice(start, end).filter(isFiber);
-}
-
-function createListEvent(description) {
-  return {
-    params: ['finishedWork', 'start'],
-    fiber: 'finishedWork',
-    optional: true,
-    getFibers: args => getListedFibers(args),
-    before: ({finishedWork}, describe) =>
-      `${description} through the list of ${describe(finishedWork)}`,
-    isShown: (args, result, belongs) =>
-      getListedFibers(
-        args,
-        typeof result === 'number' ? result : undefined
-      ).some(belongs),
-  };
-}
-
 const COMPONENT_EVENTS = {
   scheduleUpdateOnFiber: {
     params: ['fiber', 'lane'],
@@ -436,35 +401,6 @@ const COMPONENT_EVENTS = {
     isShown: (args, result) =>
       resumedStatusNames.get(result) !== 'RenderNormally',
   },
-  updateElement: {
-    params: ['fiber', 'nextProps', 'updates'],
-    fiber: 'fiber',
-    optional: true,
-    before: ({fiber}, describe) => `compare ${describe(fiber)}`,
-    after: (args, result) => directUpdateStatusNames.get(result) || result,
-  },
-  renderWork: {
-    params: ['work'],
-    fiber: 'work',
-    optional: true,
-    before: ({work}, describe) => `render early ${describe(work)}`,
-    after: (args, early) =>
-      early.didThrow
-        ? `threw ${describeError(early.error)}`
-        : early.thenables !== null
-          ? 'suspended'
-          : early.didBailOut
-            ? 'bailed out'
-            : 'done',
-  },
-  takeEarlyRender: {
-    params: ['workInProgress'],
-    fiber: 'workInProgress',
-    optional: true,
-    before: ({workInProgress}, describe) =>
-      `take the early render of ${describe(workInProgress)}`,
-    isShown: (args, result) => result !== null,
-  },
 
   // Committing
   commitDeletionEffectsOnFiber: createCommitEvent('remove', 'deletedFiber'),
@@ -481,15 +417,6 @@ const COMPONENT_EVENTS = {
     'finishedWork'
   ),
   commitPassiveMountOnFiber: createCommitEvent('passive mount', 'finishedWork'),
-  commitDirectUpdates: createListEvent('mutation phase'),
-  commitDirectLayoutEffects: createListEvent('layout phase'),
-  commitDirectPassiveEffects: {
-    ...createListEvent('passive phase'),
-    // One function does both phases.
-    before: ({finishedWork, isUnmount}, describe) =>
-      `passive ${isUnmount ? 'unmount' : 'mount'} through the list of ` +
-      describe(finishedWork),
-  },
   commitHookEffectListUnmount: createHookEffectsEvent('clean up effects of'),
   commitHookEffectListMount: createHookEffectsEvent('run effects of'),
 

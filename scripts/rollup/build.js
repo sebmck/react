@@ -381,8 +381,6 @@ function getPlugins(
           values: {
             __DEV__: isProduction ? 'false' : 'true',
             __PROFILE__: isProfiling || !isProduction ? 'true' : 'false',
-            // Only for tests, see isDeep in the reconciler.
-            __FLAT__: process.env.FLAT !== '0' ? 'true' : 'false',
             'process.env.NODE_ENV': isProduction
               ? "'production'"
               : "'development'",
@@ -426,7 +424,6 @@ function getPlugins(
           isProduction,
           isProfiling,
           __EXPERIMENTAL__,
-          isFlat: process.env.FLAT !== '0',
           minifyWithProdErrorCodes: bundle.minifyWithProdErrorCodes,
           updateBabelOptions: String(updateBabelOptions),
         },

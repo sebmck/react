@@ -1711,7 +1711,7 @@ function findOutdatedChildren(
   renderLanes: Lanes,
 ): OutdatedChildren | null {
   // If something was mounted since, it may read a context, and only know its old value.
-  // What read it before has a fiber, or is in the list.
+  // What read it before has a fiber.
   const mayHaveNewReader =
     readNodeChanges(root, getPermanentFiber(workInProgress)).below > since &&
     (hasChangedProvider() || providesChangedContext(workInProgress));
@@ -1950,8 +1950,8 @@ export function getResumedWorkStatus(
     (DidPropagateContext | Incomplete | ShouldCapture)
   );
   // It may have completed before. What its children did then doesn't count if they begin
-  // again, only what's in the list. The rest is found out when it completes.
-  workInProgress.subtreeFlags &= NoFlags;
+  // again. It's found out when it completes.
+  workInProgress.subtreeFlags = NoFlags;
   while (child !== null) {
     keptFibers.add(child);
     if (lastRendered !== undefined && !renderedAt.has(child)) {

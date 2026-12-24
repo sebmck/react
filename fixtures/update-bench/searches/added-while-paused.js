@@ -345,8 +345,7 @@ module.exports = {
       if (random(2) === 0) {
         page.update('urgent', reverse);
       }
-      // After rows moved, the next render doesn't try to do without fibers. So this is also
-      // for the next transition.
+      // Also for the next transition.
       page.update('urgent', renderAgain);
       check('everything renders again', counts);
       await page.settle();
