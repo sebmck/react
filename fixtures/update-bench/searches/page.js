@@ -25,6 +25,7 @@ const nextTask = () => new Promise(resolve => setImmediate(resolve));
 
 // How often it may still have something to do after it had time for everything.
 const MAX_ROUNDS = 40;
+const MAX_COMMITS = 1000;
 
 let window = null;
 
@@ -531,10 +532,27 @@ function createPage(version, options) {
       Scheduler.unstable_clearLog();
     },
 
+    // Like in a browser, React lets it paint after each commit, and promises call back then. A
+    // component only knows that its data is there once they did.
     async tasks() {
       await nextTask();
       didReceiveData = false;
-      runUntilDone(Scheduler.unstable_flushAllWithoutAsserting);
+      let failureCount = 0;
+      for (let i = 0; Scheduler.unstable_hasPendingWork(); i++) {
+        if (i === MAX_COMMITS) {
+          page.fail('it renders again and again');
+          break;
+        }
+        if (
+          ignoreFailedCommits(Scheduler.unstable_flushUntilNextPaint) &&
+          ++failureCount > MAX_ROUNDS
+        ) {
+          // React has a limit too, but then a promise throws, and that ends the whole search.
+          page.fail('it commits again and again');
+          break;
+        }
+        await nextTask();
+      }
       counter?.onWorkDone();
       Scheduler.unstable_clearLog();
     },
@@ -713,6 +731,11 @@ async function runApp(search, version, random, options) {
     // Something else moves or removes what React made, so the page isn't like its tree.
     isChangedOutside: search.isChangedOutside,
   });
+  // A browser reports an error in a promise and goes on. Node would end this process, and with it
+  // all other apps.
+  const onRejection = error =>
+    page.fail(`An error in a promise: ${error?.stack || error}`);
+  process.on('unhandledRejection', onRejection);
   let searchError = null;
   try {
     await search.run(page, random);
@@ -723,6 +746,9 @@ async function runApp(search, version, random, options) {
     searchError = error;
     page.fail(`The search itself failed: ${error.stack}`);
   } finally {
+    // Node only says it once all promises had their turn.
+    await nextTask();
+    process.off('unhandledRejection', onRejection);
     restoreGlobals();
   }
   if (searchError === null && getCommitCount() === 0) {
