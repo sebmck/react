@@ -1,11 +1,11 @@
 'use strict';
 
-// Whether React stays right if the stack is full at any place while it compares:
+// Whether React stays right if the stack is full at any place while it renders:
 //
 //   node every-call.js <build>
 //
 // In a real page, the engine decides which call has no room anymore. So this lets every call
-// that React makes while comparing throw, one after the other, each time in a new app. With
+// that React makes while rendering throw, one after the other, each time in a new app. With
 // more than one in a row, there's also no room for what handles the first.
 //
 //   IN_A_ROW=1,2          How many calls throw, one row for each.
@@ -27,7 +27,7 @@ const IN_A_ROW = (process.env.IN_A_ROW || '1,2,3,5,8,20')
 const build = path.resolve(process.argv[2]);
 
 const calls = {
-  // How many functions that compare are running.
+  // How many functions that render are running.
   depth: 0,
   count: 0,
   failAt: 0,
@@ -50,11 +50,8 @@ const calls = {
 };
 globalThis.$calls = calls;
 
-// React today doesn't compare, so there it's every call while it renders.
-const COMPARING = ['compareNode', 'updateInside'];
-const RENDERING = ['renderRootSync'];
-const found = new Set();
-let failing = COMPARING;
+const RENDERING = 'renderRootSync';
+let isFound = false;
 const failCalls = ({types, template}) => ({
   visitor: {
     Function: {
@@ -66,8 +63,8 @@ const failCalls = ({types, template}) => ({
         if (!types.isBlockStatement(node.body)) {
           node.body = types.blockStatement([types.returnStatement(node.body)]);
         }
-        if (failing.includes(name)) {
-          found.add(name);
+        if (name === RENDERING) {
+          isFound = true;
           node.body.body = [
             enter,
             template.statement(
@@ -92,17 +89,14 @@ const codeOf = {};
 for (const [id, file] of Object.entries(files)) {
   codeOf[id] = fs.readFileSync(path.join(build, file), 'utf8');
 }
-if (!codeOf['react-dom/client'].includes('function compareNode(')) {
-  failing = RENDERING;
-}
 codeOf['react-dom/client'] = babel.transformSync(codeOf['react-dom/client'], {
   configFile: false,
   babelrc: false,
   compact: false,
   plugins: [failCalls],
 }).code;
-if (found.size !== failing.length) {
-  throw new Error(`${build} doesn't have ${failing.join(' and ')}.`);
+if (!isFound) {
+  throw new Error(`${build} doesn't have ${RENDERING}.`);
 }
 
 let modules;
