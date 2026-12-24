@@ -1,13 +1,13 @@
 diff --git a/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js b/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js
-index 3cfc88ba22..034be886ab 100644
+index 8bd3c1f564..a79375ea2f 100644
 --- a/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js
 +++ b/packages/react-reconciler/src/ReactFiberConcurrentUpdates.js
-@@ -126,7 +126,7 @@ export function getOnlyUpdatedFiber(
-       if (updatedFiber === null) {
-         updatedFiber = fiber;
-       } else if (updatedFiber !== fiber) {
--        updatedFiber = getCommonParent(updatedFiber, fiber);
-+        getCommonParent(updatedFiber, fiber);
-         if (updatedFiber === null) {
-           return null;
-         }
+@@ -144,7 +144,7 @@ export function finishQueueingConcurrentUpdates(
+       updatedFiber = fiber;
+       isFirst = false;
+     } else if (updatedFiber !== null && updatedFiber !== fiber) {
+-      updatedFiber = getCommonParent(updatedFiber, fiber);
++      getCommonParent(updatedFiber, fiber);
+     }
+     if (queue !== null && update !== null) {
+       addPendingUpdate(queue, update);
