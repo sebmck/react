@@ -276,6 +276,7 @@ Nothing should be slower than in React today, so this comes before everything el
 
 ### Known gaps
 
+- **A component that waits for data with `use`, and updates its own state while it renders, can show old data.** That's new in the newest release, and the next one doesn't have it.
 - **A context that's read in a generator may not update later,** if one component creates the generator and passes it to another as children, or if it's only there after an update and comes after another component. That's 192 of 3,888 small cases, and 816 with React today. Iterables that aren't generators are right.
 - **A choice in a `<select>` from before the page hydrated may not call `onChange`,** if the first option is chosen, another one has `selected`, and the `<select>` has no `value` or `defaultValue`. The choice stays. React today never calls `onChange` for something from before it hydrated.
 - **A `<textarea>` whose children start with `\r\n` reports a mismatch when it hydrates,** and is created again. HTML leaves out that line break. React today adds it back without saying so. With `defaultValue` or `value`, there's no difference.
