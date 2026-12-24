@@ -29,7 +29,9 @@ function isESModuleOfApp(bundle) {
 // `React.createElement` throws in production. In development, and with CommonJS, it's
 // an object that can be changed.
 function exportsItselfAsDefault(entry) {
-  return entry === 'react' || entry === 'react-dom/client';
+  return (
+    entry === 'react' || entry === 'react-dom' || entry === 'react-dom/client'
+  );
 }
 
 // All names that any channel exports, in development or production.
@@ -78,24 +80,47 @@ function getExports(code) {
     .map(([local, exported = local]) => ({local, exported}));
 }
 
+function getMissingExports(code, entry) {
+  const ownNames = new Set(getExports(code).map(({exported}) => exported));
+  return [
+    ...new Set([...getNamesInSource(entry), ...(removedExports[entry] ?? [])]),
+  ].filter(name => !ownNames.has(name) && name !== 'default');
+}
+
+function formatMissingExports(missing) {
+  const names = missing.map(name => `missing as ${name}`);
+  return `var missing;\nexport { ${names.join(', ')} };\n`;
+}
+
 // Writes a module that has all of its exports as its default export, too. That takes three
-// files. If a module imports itself, Parcel loses the default export in some apps, and
+// files (or four when it also exports names removed from earlier versions, so require()
+// can read only the real exports without pulling in the removed ones or a second namespace
+// object). If a module imports itself, Parcel loses the default export in some apps, and
 // Rollup 3 does if two import each other. terser can't read the shorter
 // `export * as default`. With `export default all`, some bundlers would keep what isn't
 // used. `yarn check-es-modules` has an app for each of these.
-function writeWithItselfAsDefault(file, code) {
+function writeWithItselfAsDefault(file, code, missing = []) {
   const getFile = part => file.replace(/(\.production)?\.js$/, `.${part}$&`);
   const exportsFile = getFile('exports');
   const defaultFile = getFile('default');
   fs.writeFileSync(exportsFile, code);
+  let allFile = exportsFile;
+  if (missing.length > 0) {
+    allFile = getFile('all');
+    fs.writeFileSync(
+      allFile,
+      `export * from './${path.basename(exportsFile)}';\n` +
+        formatMissingExports(missing)
+    );
+  }
   fs.writeFileSync(
     defaultFile,
-    `import * as all from './${path.basename(exportsFile)}';\n` +
+    `import * as all from './${path.basename(allFile)}';\n` +
       `export { all as default };\n`
   );
   fs.writeFileSync(
     file,
-    `export * from './${path.basename(exportsFile)}';\n` +
+    `export * from './${path.basename(allFile)}';\n` +
       `export { default } from './${path.basename(defaultFile)}';\n`
   );
 }
@@ -104,12 +129,6 @@ function writeWithItselfAsDefault(file, code) {
 // doesn't have. They're undefined, like with CommonJS. Otherwise, one old library
 // would be enough that an app doesn't build anymore.
 function addExports(code, entry) {
-  const own = getExports(code);
-  const ownNames = new Set(own.map(({exported}) => exported));
-  const missing = [
-    ...new Set([...getNamesInSource(entry), ...(removedExports[entry] ?? [])]),
-  ].filter(name => !ownNames.has(name) && name !== 'default');
-
   // It reads Scheduler.log, which only a mock of scheduler has. webpack stops with
   // an error if a name is missing in a namespace, but not in a default import.
   code = code.replace(
@@ -118,14 +137,15 @@ function addExports(code, entry) {
   );
 
   if (!exportsItselfAsDefault(entry)) {
+    const own = getExports(code);
     const properties = own.map(({local, exported}) =>
       local === exported ? local : `${exported}: ${local}`
     );
     code += `export default { ${properties.join(', ')} };\n`;
-  }
-  if (missing.length > 0) {
-    const names = missing.map(name => `missing as ${name}`);
-    code += `var missing;\nexport { ${names.join(', ')} };\n`;
+    const missing = getMissingExports(code, entry);
+    if (missing.length > 0) {
+      code += formatMissingExports(missing);
+    }
   }
   return code;
 }
@@ -133,34 +153,53 @@ function addExports(code, entry) {
 // Some bundlers don't have a mode, so they don't choose between development and
 // production in package.json. They replace process.env.NODE_ENV instead, and then
 // only include one of the two.
-function getEntryWithoutMode(productionFile, code, entry) {
+function getEntryWithoutMode(productionFile, code, entry, missing = []) {
   const production = path.basename(productionFile);
-  const names = [...code.matchAll(new RegExp(EXPORTS, 'gm'))]
+  const usesExportsFile = exportsItselfAsDefault(entry);
+  const exportsFile = usesExportsFile
+    ? production.replace('.production.', '.exports.production.')
+    : production;
+  const defaultFile = production.replace(
+    '.production.',
+    '.default.production.'
+  );
+  const ownNames = [...code.matchAll(new RegExp(EXPORTS, 'gm'))]
     .flatMap(([block]) => getExports(block))
     .map(({exported}) => exported)
     .filter(name => name !== 'default');
   return (
-    `import * as production from './${production}';\n` +
+    `import * as production from './${exportsFile}';\n` +
+    (usesExportsFile && entry !== 'react-dom/client'
+      ? `import productionDefault from './${defaultFile}';\n`
+      : '') +
     `import development from '../${ENTRIES[entry]}';\n` +
-    names
+    ownNames
       .map(
         name =>
           `export var ${name} = process.env.NODE_ENV === 'production' ` +
           `? production.${name} : development.${name};\n`
       )
       .join('') +
+    missing
+      .map(
+        name =>
+          `export var ${name} = process.env.NODE_ENV === 'production' ` +
+          `? undefined : development.${name};\n`
+      )
+      .join('') +
     (entry === 'react-dom/client'
       ? ''
       : `var all = process.env.NODE_ENV === 'production' ` +
-        `? production.default : development;\n` +
+        `? ${usesExportsFile ? 'productionDefault' : 'production.default'} : development;\n` +
         `export { all as default };\n`)
   );
 }
 
 // What require() returns in a bundler. It has to lead to the ES module, because
 // there would be two copies of React otherwise. But an ES module can't be changed,
-// and some libraries replace functions of React. So this returns an object with the
-// same names as in Node. A module also has `default`, and names that are undefined.
+// and some libraries replace functions of React. So this copies the real exports onto
+// a mutable object with the same names as in Node, without pulling in `default` or
+// removed exports.
 //
 // If the bundler has a mode, there's one without process.env.NODE_ENV for production.
 // Plugins that replace `process` with a polyfill can get to it first. Then it would be
@@ -168,16 +207,15 @@ function getEntryWithoutMode(productionFile, code, entry) {
 function getEntryForRequire(productionFile, entry, hasMode) {
   const production = path.basename(productionFile);
   const development = production.replace('.production.', '.development.');
+  const exportsFile = production.replace(
+    '.production.',
+    '.exports.production.'
+  );
   const getObject = exportsItselfAsDefault(entry)
-    ? `var all = require('../esm/${production}');
-  for (var name in all) {
-    if (name !== 'default' && all[name] !== undefined) {
-      exports[name] = all[name];
-    }
-  }`
+    ? `Object.assign(exports, require('../esm/${exportsFile}'));`
     : `module.exports = require('../esm/${production}').default;`;
   if (hasMode) {
-    return `'use strict';\n\n${getObject.replace(/^ {2}/gm, '')}\n`;
+    return `'use strict';\n\n${getObject}\n`;
   }
   return `'use strict';
 
@@ -197,6 +235,13 @@ const APPS_WITH_PART_OF_REACT = {
     codeWithRest: file =>
       `import React from ${file}; console.log(React.cloneElement);`,
     rest: 'The argument must be a React element',
+  },
+  'react-dom': {
+    code: file =>
+      `import ReactDOM from ${file}; console.log(ReactDOM.flushSync);`,
+    codeWithRest: file =>
+      `import ReactDOM from ${file}; console.log(ReactDOM.createPortal);`,
+    rest: 'react.portal',
   },
   'react-dom/client': {
     code: file => `export {createRoot} from ${file};`,
@@ -245,9 +290,17 @@ function writeESModuleEntries(productionFile, entry) {
   const file = path.basename(productionFile);
   const code = fs.readFileSync(productionFile, 'utf8');
   const fileWithoutMode = productionFile.replace('.production.js', '.js');
-  const codeWithoutMode = getEntryWithoutMode(productionFile, code, entry);
+  const missing = exportsItselfAsDefault(entry)
+    ? getMissingExports(code, entry)
+    : [];
+  const codeWithoutMode = getEntryWithoutMode(
+    productionFile,
+    code,
+    entry,
+    missing
+  );
   if (exportsItselfAsDefault(entry)) {
-    writeWithItselfAsDefault(productionFile, code);
+    writeWithItselfAsDefault(productionFile, code, missing);
   }
   if (entry === 'react-dom/client') {
     writeWithItselfAsDefault(fileWithoutMode, codeWithoutMode);
