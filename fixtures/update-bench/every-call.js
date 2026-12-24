@@ -11,10 +11,8 @@
 //   IN_A_ROW=1,2          How many calls throw, one row for each.
 //
 // An error that React reports isn't a mistake, and the page may stay as it was until the next
-// update. What it still finds:
-// - A few calls that put the namespace of an added element on the stack, or take it off, leave
-//   the wrong one.
-// - Two calls that take new updates into the state lose one. React today does at more of them.
+// update. It still finds some: with one or two in a row, 334 calls lead to one here, and 526
+// with React today.
 
 const fs = require('fs');
 const path = require('path');
@@ -50,8 +48,9 @@ const calls = {
 };
 globalThis.$calls = calls;
 
-const RENDERING = 'renderRootSync';
-let isFound = false;
+// What renderRootSync calls. The build may put that one into its caller.
+const RENDERING = ['prepareFreshStack', 'workLoopSync', 'handleThrow'];
+const found = new Set();
 const failCalls = ({types, template}) => ({
   visitor: {
     Function: {
@@ -63,8 +62,8 @@ const failCalls = ({types, template}) => ({
         if (!types.isBlockStatement(node.body)) {
           node.body = types.blockStatement([types.returnStatement(node.body)]);
         }
-        if (name === RENDERING) {
-          isFound = true;
+        if (RENDERING.includes(name)) {
+          found.add(name);
           node.body.body = [
             enter,
             template.statement(
@@ -95,8 +94,8 @@ codeOf['react-dom/client'] = babel.transformSync(codeOf['react-dom/client'], {
   compact: false,
   plugins: [failCalls],
 }).code;
-if (!isFound) {
-  throw new Error(`${build} doesn't have ${RENDERING}.`);
+if (found.size !== RENDERING.length) {
+  throw new Error(`${build} doesn't have ${RENDERING.join(' and ')}.`);
 }
 
 let modules;
