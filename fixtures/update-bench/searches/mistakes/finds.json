@@ -45,11 +45,6 @@
     "of": 3000,
     "alsoFoundBy": "ReactDOMResumingHydration: retries a boundary like every other one if its HTML never came"
   },
-  "deferred-values/forgets-the-lane-next-to-a-context": {
-    "found": 1,
-    "of": 3000,
-    "alsoFoundBy": "ReactDOMRenderBehindFallback: shows the real value of a row that was done before the others in its list"
-  },
   "deferred-values/loses-the-second-render": {
     "found": 453,
     "of": 3000
@@ -193,11 +188,6 @@
     "found": 8,
     "of": 12937,
     "alsoFoundBy": "the search changes-next-to-data"
-  },
-  "pairs/forgets-the-lane-next-to-a-context": {
-    "found": 1,
-    "of": 12937,
-    "alsoFoundBy": "ReactDOMRenderBehindFallback: shows the real value of a row that was done before the others in its list"
   },
   "pairs/forgets-what-is-in-the-list": {
     "found": 10,
