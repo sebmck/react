@@ -459,7 +459,6 @@ Everything that an app could notice when it changes from React today to this bra
 | If several transitions wait, the oldest one finishes first | After every 10th transition, a newer one can be first | Nothing |
 | Effects that come from two updates, or from two parts that waited for data, can be in one commit instead of two, or in two instead of one. Their order is the same. That was so in 31 of about 214,000 steps of random apps. An interrupted render goes on, so it can be done before the next update | It starts over, so it's often only done together with the next update. It can also need two commits for what waited | Don't rely on two updates being in the same commit. Put what belongs together into one update |
 | In rare cases, components in a list render in another order than their siblings: in 16 of about 5,850 random renders. Their effects keep the order | From top to bottom | Don't rely on the order in which components render |
-| If a page has two roots, and a transition waits in one of them or an urgent update just ran there, a task that the app plans with the `scheduler` package can run before the passive effects of the other root. If both update the same state, the page can show something else | The effects run first | Don't rely on the order of your own `scheduler` tasks and the effects of another root |
 | A `ref` that changed doesn't count as a change to the page in a view transition. An inline `ref` is new in every render | It's animated | Nothing |
 | After a view transition, an inline element [gets back its own `display` and margins](https://github.com/sebmck/react/commit/bdee475cca) | It can keep `display: block` and a margin of 0 | Nothing |
 | If a context changes above a boundary that shows its fallback, what's hidden in it doesn't render again until its data is there | It renders again right away, without anyone seeing it | Nothing |
@@ -909,7 +908,7 @@ We found these while working on this branch. Each one happens in React today, wi
 - Elements [keep the names](https://github.com/sebmck/react/commit/4f62c0f0d2) they had during a view transition.
 - A boundary is animated in a view transition [if only a `ref` changed](https://github.com/sebmck/react/commit/29a853d967).
 - If many empty components in a list each show an element, [it gets slow much faster](https://github.com/sebmck/react/commit/df92b0a516) than the list gets longer: 4,000 take 44 ms, and here 2.3. With [two elements each](https://github.com/sebmck/react/commit/c1c16532a3), it's 113 ms, and here 3.5.
-- If a layout effect updates another root that waits for a stylesheet, the effects of an urgent update run later instead of right after it.
+- If a layout effect updates another root that waits for a stylesheet, the effects of an urgent update run later instead of right after it. That can also change which root renders first.
 - If someone stops a swipe that animates between pages while a transition waits, the transition doesn't show until something else updates.
 - Content in a hidden `Activity` [can go missing for good](https://github.com/sebmck/react/commit/cd8ad5f778) if it needs a stylesheet.
 - HTML that React has hidden itself [is thrown away as a mismatch](https://github.com/sebmck/react/commit/71469f8c4e) when it hydrates.

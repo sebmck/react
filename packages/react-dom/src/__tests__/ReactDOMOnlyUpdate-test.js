@@ -1577,6 +1577,73 @@ describe('ReactDOMOnlyUpdate', () => {
     }
   });
 
+  [
+    ['a transition waits', false, false],
+    ['a transition waits in another root', true, false],
+    ['the task of an earlier update is left', false, true],
+  ].forEach(([reason, isInOtherRoot, hasEarlierTask]) => {
+    it(`runs effects before the tasks of the app if ${reason}`, async () => {
+      const Scheduler = require('scheduler');
+      const {waitForAll} = require('internal-test-utils');
+      let setPage;
+      function Page() {
+        const [page, set] = React.useState(0);
+        setPage = set;
+        React.useEffect(() => {
+          log.push('effect of page ' + page);
+        }, [page]);
+        return <b>{page}</b>;
+      }
+      await mount(
+        <>
+          {isInOtherRoot ? null : <Page />}
+          <Updated
+            render={state => {
+              React.useLayoutEffect(() => {
+                Scheduler.unstable_scheduleCallback(
+                  Scheduler.unstable_NormalPriority,
+                  () => {
+                    log.push('task ' + state);
+                  },
+                );
+              }, [state]);
+              React.useEffect(() => {
+                log.push('effect ' + state);
+              }, [state]);
+              return <i>{state}</i>;
+            }}
+          />
+        </>,
+      );
+      if (isInOtherRoot) {
+        const otherRoot = ReactDOMClient.createRoot(
+          document.createElement('div'),
+        );
+        await act(() => otherRoot.render(<Page />));
+      }
+      await waitForAll([]);
+      log = [];
+      if (hasEarlierTask) {
+        // It renders together with the urgent one.
+        setState(-1);
+      } else {
+        React.startTransition(() => setPage(1));
+      }
+      await null;
+      ReactDOM.flushSync(() => setState(1));
+      if (hasEarlierTask) {
+        React.startTransition(() => setPage(1));
+      }
+      await waitForAll([]);
+      expect(log).toEqual([
+        'render 1',
+        'effect 1',
+        'effect of page 1',
+        'task 1',
+      ]);
+    });
+  });
+
   it('ignores an update of a component that was removed', async () => {
     let setRemoved;
     const Removed = () => {

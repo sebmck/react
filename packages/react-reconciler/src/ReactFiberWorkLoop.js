@@ -435,6 +435,7 @@ import {
   resetChildReconcilerOnUnwind,
 } from './ReactChildFiber';
 import {
+  firstScheduledRoot,
   ensureRootIsScheduled,
   ensureRootIsUnscheduled,
   flushSyncWorkOnAllRoots,
@@ -2466,13 +2467,24 @@ function performUpdateOfComponent(
     return true;
   }
 
+  const previousTask = root.callbackNode;
   root.callbackNode = null;
   root.callbackPriority = NoLane;
   setCanAnimateCommit(false);
   const flags = flagsOfOnlyUpdates;
   const hasPassiveEffects = (flags & Passive) !== NoFlags;
-  if (hasPassiveEffects && !includesSyncLane(lanes)) {
+  if (
+    hasPassiveEffects &&
     // Otherwise they run at the end of this commit.
+    (!includesSyncLane(lanes) ||
+      // The task still comes in time for the effects of what waits. Without it, they'd run
+      // after tasks that the app schedules in this commit.
+      root.pendingLanes !== lanes ||
+      // It isn't canceled, and can render what's updated after this.
+      previousTask !== null ||
+      firstScheduledRoot !== root ||
+      root.next !== null)
+  ) {
     schedulePassiveEffects();
   }
   const previousTransition = ReactSharedInternals.T;
