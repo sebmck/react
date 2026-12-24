@@ -77,6 +77,7 @@ import {
   StrictLegacyMode,
   StrictEffectsMode,
   SuspenseyImagesMode,
+  InsideViewTransitionMode,
   IncompleteMode,
   ModesOfOneFiber,
   NotStartedMode,
@@ -433,6 +434,9 @@ export function createFiberFromTypeAndProps(
     } else {
       fiberTag = HostComponent;
     }
+    if (fiberTag === HostComponent) {
+      mode &= ~InsideViewTransitionMode;
+    }
   } else {
     getTag: switch (resolvedType) {
       // $FlowFixMe[invalid-compare]
@@ -685,7 +689,7 @@ export function createFiberFromViewTransition(
   key: ReactKey,
 ): Fiber {
   // Commits wait for the images in a ViewTransition.
-  mode |= SuspenseyImagesMode;
+  mode |= SuspenseyImagesMode | InsideViewTransitionMode;
   const fiber = createFiber(ViewTransitionComponent, pendingProps, key, mode);
   fiber.elementType = REACT_VIEW_TRANSITION_TYPE;
   fiber.lanes = getLanesForFiber(lanes);

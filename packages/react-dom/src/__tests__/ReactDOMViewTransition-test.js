@@ -2832,6 +2832,14 @@ describe('ReactDOMViewTransition', () => {
                 </body>
               </ViewTransition>
             </html>
+          ) : where === 'nested' ? (
+            <ViewTransition name="outer">
+              <section>
+                <ViewTransition name="card">
+                  <Card />
+                </ViewTransition>
+              </section>
+            </ViewTransition>
           ) : (
             <ViewTransition name="card">
               {where === 'portal' ? (
@@ -2861,6 +2869,10 @@ describe('ReactDOMViewTransition', () => {
 
     it('gives each element of a component in a portal its own name', async () => {
       await expectNameForEachElement('portal');
+    });
+
+    it('gives each element in a nested ViewTransition its own name', async () => {
+      await expectNameForEachElement('nested');
     });
 
     it('gives each element of a component in the body its own name', async () => {

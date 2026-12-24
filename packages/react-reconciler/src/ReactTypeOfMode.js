@@ -19,6 +19,10 @@ export const StrictEffectsMode = /*              */ 0b0010000;
 // Keep track of if we're in a SuspenseyImages eligible subtree.
 export const SuspenseyImagesMode = /*            */ 0b0100000;
 
+// A ViewTransition names the first host elements in its subtree, including
+// those in portals and singletons. An ordinary host element clears this bit.
+export const InsideViewTransitionMode = /*    */ 0b100000000;
+
 // Unlike the ones above, these aren't passed on to the children.
 //
 // This fiber only has the children that have work. The others are in the
@@ -31,9 +35,6 @@ export const HasViewTransitionMode = /*         */ 0b10000000;
 export const IncompleteMode = /*             */ 0b10000000000;
 // It has to begin, because it didn't, or because it suspended.
 export const NotStartedMode = /*            */ 0b100000000000;
-// An update has marked all the parents of this one. Only while updates are added to their
-// queues, see finishQueueingConcurrentUpdates.
-export const ParentsMarkedMode = /*        */ 0b1000000000000;
 // Only a wide list with a few updates has an entry in childrenWithWork.
 export const TrackedChildrenMode = /*     */ 0b10000000000000;
 export const ModesOfOneFiber: TypeOfMode =

@@ -42,11 +42,14 @@ import {
   MemoComponent,
   Mode,
   SimpleMemoComponent,
-  ViewTransitionComponent,
 } from './ReactWorkTags';
 import {Forked, NoFlags, StaticMask} from './ReactFiberFlags';
 import {isInRevealedTree} from './ReactFiberHiddenContext';
-import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
+import {
+  HasViewTransitionMode,
+  InsideViewTransitionMode,
+  NoMode,
+} from './ReactTypeOfMode';
 // Every node has one permanent fiber. A render creates temporary work fibers, and
 // once it has committed, and its effects have run, their content moves into the
 // permanent ones. React used to keep both, and take turns between them.
@@ -92,33 +95,14 @@ export function canRenderPartialChildren(
   ) {
     return false;
   }
-  return !(
-    // The same lanes that the commit checks. A deferred render is entangled with
-    // others.
-    (
-      includesOnlyViewTransitionEligibleLanes(currentRootRenderLanes) &&
-      // What didn't change can still move, and view transitions animate that.
-      ((current.mode & HasViewTransitionMode) !== NoMode ||
-        isDirectlyInViewTransition(current))
-    )
+  // Unchanged children can still move. Check whether this fiber contains a
+  // ViewTransition or contributes elements to one without walking its parents.
+  return (
+    (current.mode & (HasViewTransitionMode | InsideViewTransitionMode)) ===
+      NoMode ||
+    // Use the same lanes as the commit. A deferred render can be entangled.
+    !includesOnlyViewTransitionEligibleLanes(currentRootRenderLanes)
   );
-}
-
-// A view transition names all the elements that it finds first, also those in
-// portals and singletons.
-function isDirectlyInViewTransition(fiber: Fiber): boolean {
-  let node: Fiber | null = fiber;
-  while (node !== null) {
-    switch (node.tag) {
-      case ViewTransitionComponent:
-        return true;
-      case HostRoot:
-      case HostComponent:
-        return false;
-    }
-    node = node.return;
-  }
-  return false;
 }
 
 // Called when a ViewTransition mounts.
