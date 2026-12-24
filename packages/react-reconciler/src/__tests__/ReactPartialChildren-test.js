@@ -44,6 +44,37 @@ describe('ReactPartialChildren', () => {
     return root;
   }
 
+  it('updates a single host child with a new ref and preserves the state inside it', async () => {
+    function Row({label, hostRef}) {
+      return (
+        <section key="row" prop={label} ref={hostRef}>
+          <State name="inner" />
+        </section>
+      );
+    }
+    const first = React.createRef();
+    const second = React.createRef();
+    const root = await render(<Row label="a" hostRef={first} />);
+    await act(() => {
+      set.inner(1);
+      root.render(<Row label="b" hostRef={second} />);
+    });
+    expect(first.current).toBe(null);
+    expect(second.current.prop).toBe('b');
+    expect(root).toMatchRenderedOutput(
+      <section prop="b">
+        <span prop="inner1" />
+      </section>,
+    );
+    await act(() => root.render(<Row label="c" />));
+    expect(second.current).toBe(null);
+    expect(root).toMatchRenderedOutput(
+      <section prop="c">
+        <span prop="inner1" />
+      </section>,
+    );
+  });
+
   it('creates a text node if the renderer stops setting the text itself', async () => {
     function App() {
       const [hasTextNode, setHasTextNode] = useState(false);
@@ -162,6 +193,30 @@ describe('ReactPartialChildren', () => {
     );
   });
 
+  it('keeps state across groups of moves, holes, insertions and deletions', async () => {
+    function List() {
+      const [items, setItems] = useState(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
+      set.items = setItems;
+      return items.map(name =>
+        name === null ? null : <State key={name} name={name} />,
+      );
+    }
+    const root = await render(<List />);
+    const values = () => root.getChildren().map(child => child.prop);
+    await act(() => {
+      set.a(1);
+      set.b(2);
+      set.e(3);
+    });
+    await act(() => set.items(['c', 'a', null, 'b', 'f', 'h', 'e', 'g']));
+    expect(values()).toEqual(['c0', 'a1', 'b2', 'f0', 'h0', 'e3', 'g0']);
+    await act(() => set.items(['c', 'g', 'f', 'e', 'b', 'a', 'h']));
+    expect(values()).toEqual(['c0', 'g0', 'f0', 'e3', 'b2', 'a1', 'h0']);
+    await act(() => set.items(['a']));
+    await act(() => set.a(4));
+    expect(values()).toEqual(['a4']);
+  });
+
   it('inserts before a sibling that did not change', async () => {
     function Maybe({name}) {
       const [isShown, setIsShown] = useState(false);
@@ -254,6 +309,199 @@ describe('ReactPartialChildren', () => {
       set.mode('visible');
     });
     assertLog(['mount a0', 'mount b1', 'mount c0']);
+  });
+
+  it('connects new refs and effects when revealing updated siblings', async () => {
+    const ref = node => Scheduler.log(node === null ? 'detach' : 'attach');
+    const rowRef = node =>
+      Scheduler.log(node === null ? 'detach row' : 'attach row');
+    function Detail() {
+      React.useLayoutEffect(() => {
+        Scheduler.log('layout');
+        return () => Scheduler.log('cleanup layout');
+      }, []);
+      React.useEffect(() => {
+        Scheduler.log('passive');
+        return () => Scheduler.log('cleanup passive');
+      }, []);
+      return <span ref={ref} />;
+    }
+    function Row({name}) {
+      const [expanded, setExpanded] = useState(false);
+      set[name] = setExpanded;
+      if (name === 10) {
+        return <span prop={name} ref={expanded ? rowRef : null} />;
+      }
+      return expanded ? <Detail /> : <span prop={name} />;
+    }
+    const rows = (
+      <div>
+        {Array.from({length: 40}, (_, i) => (
+          <Row key={i} name={i} />
+        ))}
+      </div>
+    );
+    const show = <React.Activity mode="visible">{rows}</React.Activity>;
+    const hide = <React.Activity mode="hidden">{rows}</React.Activity>;
+    const root = await render(hide);
+    await act(() => {
+      // The first row only adds a ref. The second also mounts a component.
+      set[10](true);
+      set[20](true);
+      root.render(show);
+    });
+    assertLog(['attach row', 'attach', 'layout', 'passive']);
+    await act(() => root.render(hide));
+    assertLog(['detach row', 'cleanup layout', 'detach', 'cleanup passive']);
+    await act(() => {
+      set[30](true);
+      root.render(show);
+    });
+    assertLog([
+      'attach row',
+      'attach',
+      'layout',
+      'attach',
+      'layout',
+      'passive',
+      'passive',
+    ]);
+  });
+
+  it('keeps both sibling updates when a hidden tree is revealed', async () => {
+    const children = (
+      <div>
+        <State name="a" />
+        <State name="b" />
+      </div>
+    );
+    const root = await render(
+      <React.Activity mode="hidden">{children}</React.Activity>,
+    );
+    await act(() => {
+      set.a(1);
+      set.b(2);
+      root.render(<React.Activity mode="visible">{children}</React.Activity>);
+    });
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <span prop="a1" />
+        <span prop="b2" />
+      </div>,
+    );
+  });
+
+  it('rebases each sibling updated while a render was paused', async () => {
+    const {waitFor} = require('internal-test-utils');
+    function Row({name}) {
+      const [value, update] = useState('');
+      set[name] = update;
+      Scheduler.log(name + value);
+      return <span prop={name + value} />;
+    }
+    const root = await render(
+      <div>
+        <Row name="a" />
+        <Row name="b" />
+        <Row name="c" />
+      </div>,
+    );
+    assertLog(['a', 'b', 'c']);
+    React.startTransition(() => {
+      set.a(value => value + '1');
+      set.b(value => value + '1');
+      set.c(value => value + '1');
+    });
+    await waitFor(['a1', 'b1']);
+    ReactNoop.flushSync(() => {
+      set.a(value => value + '2');
+      set.b(value => value + '3');
+    });
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <span prop="a2" />
+        <span prop="b3" />
+        <span prop="c" />
+      </div>,
+    );
+    await act(() => {});
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <span prop="a12" />
+        <span prop="b13" />
+        <span prop="c1" />
+      </div>,
+    );
+  });
+
+  it('keeps effect order across inert siblings while a row suspends', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    function Row({name}) {
+      const [value, setValue] = useState(0);
+      set[name] = setValue;
+      if (name === 'b' && value === 1) {
+        React.use(data);
+      }
+      React.useLayoutEffect(() => {
+        Scheduler.log('layout ' + name + value);
+        return () => Scheduler.log('remove ' + name + value);
+      }, [name, value]);
+      React.useEffect(() => {
+        Scheduler.log('mount ' + name + value);
+        return () => Scheduler.log('cleanup ' + name + value);
+      }, [name, value]);
+      return <span prop={name + value} />;
+    }
+    await render(
+      <div>
+        <Row name="a" />
+        <i />
+        <React.Suspense fallback={<Row name="loading" />}>
+          <Row name="b" />
+        </React.Suspense>
+        <i />
+        <Row name="c" />
+      </div>,
+    );
+    assertLog([
+      'layout a0',
+      'layout b0',
+      'layout c0',
+      'mount a0',
+      'mount b0',
+      'mount c0',
+    ]);
+    await act(() => {
+      ReactNoop.flushSync(() => {
+        set.a(1);
+        set.b(1);
+        set.c(1);
+      });
+    });
+    assertLog([
+      'remove a0',
+      'remove b0',
+      'remove c0',
+      'layout a1',
+      'layout loading0',
+      'layout c1',
+      'cleanup a0',
+      'cleanup c0',
+      'mount a1',
+      'mount loading0',
+      'mount c1',
+    ]);
+    await act(() => resolve('ready'));
+    assertLog([
+      'remove loading0',
+      'layout b1',
+      'cleanup loading0',
+      'cleanup b0',
+      'mount b1',
+    ]);
   });
 
   it('settles if data arrives for a boundary that was deleted', async () => {
@@ -489,7 +737,7 @@ describe('ReactPartialChildren', () => {
 
   describe('in a long list', () => {
     let setTheme;
-    async function renderList() {
+    async function renderList(Row = State) {
       const Context = React.createContext(0);
       const Themed = React.memo(function Themed({name}) {
         return <span prop={name + ':' + React.useContext(Context)} />;
@@ -498,7 +746,7 @@ describe('ReactPartialChildren', () => {
         index % 20 === 5 ? (
           <Themed key={index} name={'themed' + index} />
         ) : (
-          <State key={index} name={'row' + index + ':'} />
+          <Row key={index} name={'row' + index + ':'} />
         ),
       );
       function App() {
@@ -537,6 +785,25 @@ describe('ReactPartialChildren', () => {
       ]);
     });
 
+    it('updates a few rows again after updating most of a list', async () => {
+      const root = await renderList();
+      const rows = Object.keys(set);
+      await act(() => {
+        rows.forEach(name => set[name](1));
+      });
+      expect(getChanged(root)).toEqual(rows.map(name => name + '1'));
+
+      await act(() => {
+        set['row59:'](2);
+        set['row0:'](2);
+      });
+      expect(getChanged(root)).toEqual(
+        rows.map(
+          name => name + (name === 'row0:' || name === 'row59:' ? 2 : 1),
+        ),
+      );
+    });
+
     it('updates a row while another one has an update that waits', async () => {
       const root = await renderList();
       await act(async () => {
@@ -559,6 +826,116 @@ describe('ReactPartialChildren', () => {
       });
       expect(getChanged(root)).toEqual([
         'themed5:1',
+        'themed25:1',
+        'row40:1',
+        'themed45:1',
+      ]);
+    });
+
+    it('updates every reader when a tracked row contains many consumers', async () => {
+      const Theme = React.createContext(0);
+      const Reader = React.memo(function Reader() {
+        return <span prop={React.useContext(Theme)} />;
+      });
+      const readers = Array.from({length: 40}, (_, i) => <Reader key={i} />);
+      const rows = Array.from({length: 40}, (_, i) =>
+        i === 10 ? (
+          <section key={i}>{readers}</section>
+        ) : (
+          <State key={i} name={'row' + i + ':'} />
+        ),
+      );
+      const list = <div>{rows}</div>;
+      function App() {
+        const [theme, update] = useState(0);
+        set.theme = update;
+        return <Theme value={theme}>{list}</Theme>;
+      }
+      const root = await render(<App />);
+      await act(() => {
+        set['row35:'](1);
+        set.theme(1);
+      });
+      const children = root.getChildrenAsJSX().props.children;
+      expect(children[35].props.prop).toBe('row35:1');
+      expect(
+        children[10].props.children.map(child => child.props.prop),
+      ).toEqual(Array(40).fill(1));
+    });
+
+    it('finds a reader below a row that stops reading the context', async () => {
+      const Theme = React.createContext(0);
+      function Reader() {
+        return <span prop={'reader:' + React.useContext(Theme)} />;
+      }
+      const Inner = React.memo(function Inner() {
+        return [
+          <Reader key="reader" />,
+          ...Array.from({length: 40}, (_, i) => (
+            <State key={i} name={'row' + i + ':'} />
+          )),
+        ];
+      });
+      function Gate() {
+        const [enabled, update] = useState(true);
+        set.enabled = update;
+        if (enabled) {
+          React.use(Theme);
+        }
+        return <Inner />;
+      }
+      const children = (
+        <div>
+          {[
+            <Gate key="gate" />,
+            ...Array.from({length: 40}, (_, i) => (
+              <span key={i} prop="same:0" />
+            )),
+          ]}
+        </div>
+      );
+      function App() {
+        const [theme, update] = useState(0);
+        set.theme = update;
+        return <Theme value={theme}>{children}</Theme>;
+      }
+      const root = await render(<App />);
+      await act(() => {
+        set.theme(1);
+        set.enabled(false);
+        set['row35:'](1);
+      });
+      expect(getChanged(root)).toEqual(['reader:1', 'row35:1']);
+    });
+
+    it('keeps a paused row when a context and another row update together', async () => {
+      const {waitFor} = require('internal-test-utils');
+      function Row({name}) {
+        const [value, update] = useState(0);
+        set[name] = update;
+        if (name === 'row10:' && value === 1) {
+          Scheduler.log('paused row');
+        }
+        return <span prop={name + value} />;
+      }
+      const root = await renderList(Row);
+      React.startTransition(() => set['row10:'](1));
+      await waitFor(['paused row']);
+      ReactNoop.flushSync(() => {
+        setTheme(1);
+        set['row40:'](1);
+      });
+      expect(getChanged(root)).toEqual([
+        'themed5:1',
+        'themed25:1',
+        'row40:1',
+        'themed45:1',
+      ]);
+      await act(() => {});
+      Scheduler.unstable_clearLog();
+      expect(getChanged(root)).toEqual([
+        'themed5:1',
+        'row10:1',
         'themed25:1',
         'row40:1',
         'themed45:1',

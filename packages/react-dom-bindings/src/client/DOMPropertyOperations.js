@@ -130,7 +130,7 @@ export function setValueForKnownAttribute(
   name: string,
   value: mixed,
 ) {
-  if (!isAttributeValue(value)) {
+  if (typeof value !== 'string' && !isAttributeValue(value)) {
     node.removeAttribute(name);
     return;
   }

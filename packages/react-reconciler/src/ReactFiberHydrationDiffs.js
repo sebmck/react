@@ -12,6 +12,7 @@ import type {Fiber} from './ReactInternalTypes';
 import {
   getFirstChildInFinishedTree,
   getSiblingInFinishedTree,
+  getFiberType,
 } from './ReactFiberPermanentFiber';
 import {
   HostComponent,
@@ -85,7 +86,7 @@ function describeFiberType(fiber: Fiber): null | string {
     case HostHoistable:
     case HostSingleton:
     case HostComponent:
-      return fiber.type;
+      return getFiberType(fiber);
     case LazyComponent:
       return 'Lazy';
     case ActivityComponent:
@@ -96,13 +97,13 @@ function describeFiberType(fiber: Fiber): null | string {
       return 'SuspenseList';
     case FunctionComponent:
     case SimpleMemoComponent:
-      const fn = fiber.type;
+      const fn = getFiberType(fiber);
       return fn.displayName || fn.name || null;
     case ForwardRef:
-      const render = fiber.type.render;
+      const render = getFiberType(fiber).render;
       return render.displayName || render.name || null;
     case ClassComponent:
-      const ctr = fiber.type;
+      const ctr = getFiberType(fiber);
       return ctr.displayName || ctr.name || null;
     default:
       // Skip
@@ -566,7 +567,7 @@ function describeNode(node: HydrationDiffNode, indent: number): string {
 
   // We use the pending props since we might be generating a diff before the complete phase
   // when something throws.
-  const clientProps = node.fiber.pendingProps;
+  const clientProps = node.fiber.memoizedProps;
 
   if (node.fiber.tag === HostText) {
     // Text Node

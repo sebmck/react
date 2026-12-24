@@ -7,6 +7,7 @@
  * @flow
  */
 
+import pushTransitionType from 'shared/pushTransitionType';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {enableGestureTransition} from 'shared/ReactFeatureFlags';
 import {startTransition} from './ReactStartTransition';
@@ -24,8 +25,8 @@ export function addTransitionType(type: string): void {
     const transitionTypes = transition.types;
     if (transitionTypes === null) {
       transition.types = [type];
-    } else if (transitionTypes.indexOf(type) === -1) {
-      transitionTypes.push(type);
+    } else {
+      pushTransitionType(transitionTypes, type);
     }
   } else {
     // We're in the async gap. Simulate an implicit startTransition around it.

@@ -766,6 +766,36 @@ describe('ReactResumingFallback', () => {
       return <b>{label + id}</b>;
     }
 
+    it('keeps mounts under separate parents when a sync update suspends', async () => {
+      const root = ReactNoop.createRoot();
+      function App({show}) {
+        return (
+          <React.Suspense fallback="loading">
+            <section>{show && <Stateful label="left" />}</section>
+            <aside>{show && <Stateful label="right" />}</aside>
+            {show && <Data name="data" />}
+          </React.Suspense>
+        );
+      }
+      await act(() => root.render(<App show={false} />));
+      ReactNoop.flushSync(() => root.render(<App show={true} />));
+      expect(created).toBe(2);
+      // The sync render can't resume, but the retry can reuse both mounts.
+      await act(() => resolvers.data());
+      expect(created).toBe(2);
+      expect(root).toMatchRenderedOutput(
+        <>
+          <section>
+            <b>left1</b>
+          </section>
+          <aside>
+            <b>right2</b>
+          </aside>
+          <i>data</i>
+        </>,
+      );
+    });
+
     it('renders what reads a context again if that changed', async () => {
       const Theme = React.createContext('light');
       const Themed = React.memo(function Themed() {
@@ -796,6 +826,48 @@ describe('ReactResumingFallback', () => {
       );
     });
 
+    it('restores shadowed providers for siblings kept behind a fallback', async () => {
+      const Theme = React.createContext('default');
+      const Locale = React.createContext('en');
+      function Label() {
+        const label = React.useContext(Theme) + React.useContext(Locale);
+        Scheduler.log(label);
+        return <b>{label}</b>;
+      }
+      const page = (
+        <React.Suspense fallback="loading">
+          <Label />
+          <Theme value="light">
+            <Label />
+            <Locale value="fr">
+              <Label />
+              <Theme value="dark">
+                <Label />
+              </Theme>
+            </Locale>
+            <Label />
+          </Theme>
+          <Data name="data" />
+        </React.Suspense>
+      );
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<Theme value="outer">{page}</Theme>));
+      assertLog(['outeren', 'lighten', 'lightfr', 'darkfr', 'lighten']);
+      expect(root).toMatchRenderedOutput('loading');
+      await act(() => resolvers.data());
+      assertLog([]);
+      expect(root).toMatchRenderedOutput(
+        <>
+          <b>outeren</b>
+          <b>lighten</b>
+          <b>lightfr</b>
+          <b>darkfr</b>
+          <b>lighten</b>
+          <i>data</i>
+        </>,
+      );
+    });
+
     it('uses the newest props', async () => {
       const App = ({label}) => (
         <React.Suspense fallback="loading">
@@ -814,6 +886,44 @@ describe('ReactResumingFallback', () => {
       const [first, section] = root.getChildrenAsJSX().props.children;
       expect(first.props.children).toMatch(/^second/);
       expect(section.props.children.props.children).toMatch(/^same/);
+    });
+
+    it('only schedules removal of the fallback when the retry succeeds', async () => {
+      function Fallback() {
+        React.useEffect(() => {
+          Scheduler.log('mount');
+          return () => Scheduler.log('unmount');
+        }, []);
+        return 'loading';
+      }
+      let update;
+      function App() {
+        const [value, setValue] = React.useState(0);
+        update = setValue;
+        return (
+          <React.Suspense fallback={<Fallback />}>
+            <Data name="data" />
+            <b>{value}</b>
+          </React.Suspense>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<App />));
+      assertLog(['mount']);
+      ReactNoop.flushSync(() => update(1));
+      expect(root).toMatchRenderedOutput('loading');
+      assertLog([]);
+      // No passive task for the fallback. The retry will be scheduled
+      // separately in a microtask.
+      expect(Scheduler.unstable_hasPendingWork()).toBe(false);
+      await act(() => resolvers.data());
+      assertLog(['unmount']);
+      expect(root).toMatchRenderedOutput(
+        <>
+          <i>data</i>
+          <b>1</b>
+        </>,
+      );
     });
 
     it('keeps state in nested boundaries', async () => {
@@ -836,6 +946,64 @@ describe('ReactResumingFallback', () => {
       expect(created).toBe(2);
       expect(root.getChildrenAsJSX().props.children.length).toBe(4);
     });
+
+    it.each(['first', 'second'])(
+      'uses the latest sibling after interrupting a nested retry, resolving %s first',
+      async first => {
+        const commits = [];
+        function Row({value}) {
+          Scheduler.log(value);
+          React.useLayoutEffect(() => {
+            commits.push(value);
+          }, [value]);
+          return <b>{value}</b>;
+        }
+        const inner = (
+          <React.Suspense fallback="inner">
+            <Data name="second" />
+          </React.Suspense>
+        );
+        let update;
+        function App() {
+          const [value, setValue] = React.useState('old');
+          update = setValue;
+          return (
+            <React.Suspense fallback="outer">
+              <Data name="first" />
+              {inner}
+              <Row value={value} />
+              <hr />
+            </React.Suspense>
+          );
+        }
+        const root = ReactNoop.createRoot();
+        ReactNoop.flushSync(() => root.render(<App />));
+        expect(root).toMatchRenderedOutput('outer');
+        // Interrupt the prerender after both boundaries suspended, but
+        // before the row and its remaining siblings finished.
+        await waitFor(['old']);
+        await act(() => ReactNoop.flushSync(() => update('new')));
+        expect(Scheduler.unstable_clearLog()).toContain('new');
+        expect(commits).toEqual([]);
+        expect(root).toMatchRenderedOutput('outer');
+        await act(() => resolvers[first]());
+        if (first === 'second') {
+          expect(root).toMatchRenderedOutput('outer');
+          expect(commits).toEqual([]);
+        }
+        await act(() => resolvers[first === 'first' ? 'second' : 'first']());
+        Scheduler.unstable_clearLog();
+        expect(commits).toEqual(['new']);
+        expect(root).toMatchRenderedOutput(
+          <>
+            <i>first</i>
+            <i>second</i>
+            <b>new</b>
+            <hr />
+          </>,
+        );
+      },
+    );
 
     it('does not wait for data in a nested boundary that is there already', async () => {
       let resolve;
@@ -1072,6 +1240,47 @@ describe('ReactResumingFallback', () => {
               JSON.stringify(expected.getChildrenAsJSX()).replace(/\d+/g, ''),
             );
           },
+        );
+      });
+
+      it('keeps mounts in a later sibling while resuming a nested boundary', async () => {
+        function App({load}) {
+          return (
+            <React.Suspense fallback="outer">
+              <React.Suspense fallback="inner">
+                {load && <Stateful label="inside" />}
+                {load && <Data name="first" />}
+              </React.Suspense>
+              <section>{load && <Stateful label="after" />}</section>
+              {load && <Data name="second" />}
+            </React.Suspense>
+          );
+        }
+        const root = ReactNoop.createRoot();
+        await act(() => root.render(<App load={false} />));
+        await act(() => root.render(<App load={true} />));
+        expect(created).toBe(2);
+        await act(() => resolvers.second());
+        expect(root).toMatchRenderedOutput(
+          <>
+            inner
+            <section>
+              <b>after2</b>
+            </section>
+            <i>second</i>
+          </>,
+        );
+        await act(() => resolvers.first());
+        expect(created).toBe(2);
+        expect(root).toMatchRenderedOutput(
+          <>
+            <b>inside1</b>
+            <i>first</i>
+            <section>
+              <b>after2</b>
+            </section>
+            <i>second</i>
+          </>,
         );
       });
 

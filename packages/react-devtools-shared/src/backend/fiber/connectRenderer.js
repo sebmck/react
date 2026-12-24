@@ -7,7 +7,8 @@
  * @flow
  */
 
-import type {Fiber, FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
+import type {Fiber as ReconcilerFiber} from 'react-reconciler/src/ReactInternalTypes';
+import type {Fiber, FiberRoot} from './shared/DevToolsFiberTypes';
 import type {
   DevToolsNode,
   DevToolsNodeInfo,
@@ -230,8 +231,8 @@ export function readTreeOfFibers(internals: any): TreeOfFibers | null {
   }
   // Collecting garbage takes much longer with thousands of nodes in a WeakMap. So only roots
   // are in one, and the tree tells when to forget the others.
-  const nodes: Map<Fiber, DevToolsNode> = new Map();
-  const rootNodes: WeakMap<Fiber, DevToolsNode> = new WeakMap();
+  const nodes: Map<ReconcilerFiber, DevToolsNode> = new Map();
+  const rootNodes: WeakMap<ReconcilerFiber, DevToolsNode> = new WeakMap();
   const {getNode, getFiber, readTree, readParents} = createDevToolsReader(
     {
       get: fiber => (fiber.tag === HostRoot ? rootNodes : nodes).get(fiber),
@@ -256,9 +257,9 @@ export function readTreeOfFibers(internals: any): TreeOfFibers | null {
       currentDispatcherRef: dispatcherRef,
       readAgain,
     },
-    commit: root => commit(getNode(root.current)),
+    commit: root => commit(getNode(root.current as any)),
     finishCommit(committedRoot) {
-      const root: any = getRoot(getNode(committedRoot.current));
+      const root: any = getRoot(getNode(committedRoot.current as any));
       root.effectDuration = committedRoot.effectDuration;
       root.passiveEffectDuration = committedRoot.passiveEffectDuration;
       return root;

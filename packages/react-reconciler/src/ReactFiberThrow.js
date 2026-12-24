@@ -16,8 +16,13 @@ import type {
   OffscreenQueue,
   OffscreenState,
 } from './ReactFiberOffscreenComponent';
-import type {RetryQueue} from './ReactFiberSuspenseComponent';
+import {RetryQueue} from './ReactFiberSuspenseComponent';
 
+import {
+  getFiberType,
+  getFiberUpdateQueue,
+  setFiberUpdateQueue,
+} from './ReactFiberPermanentFiber';
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import {
   ClassComponent,
@@ -107,7 +112,7 @@ function initializeClassErrorUpdate(
   fiber: Fiber,
   errorInfo: CapturedValue<mixed>,
 ): void {
-  const getDerivedStateFromError = fiber.type.getDerivedStateFromError;
+  const getDerivedStateFromError = getFiberType(fiber).getDerivedStateFromError;
   if (typeof getDerivedStateFromError === 'function') {
     const error = errorInfo.value;
     update.payload = () => {
@@ -238,22 +243,26 @@ function markSuspenseBoundaryShouldCapture(
 // What a boundary waits for. It's created when something suspends in there.
 export function getRetryQueueOfBoundary(boundary: Fiber): RetryQueue {
   if (boundary.tag === OffscreenComponent) {
-    const offscreenQueue: OffscreenQueue | null = boundary.updateQueue as any;
+    const offscreenQueue: OffscreenQueue | null = getFiberUpdateQueue(
+      boundary,
+    ) as any;
     if (offscreenQueue !== null && offscreenQueue.retryQueue !== null) {
       return offscreenQueue.retryQueue;
     }
-    const retryQueue: RetryQueue = new Set();
+    const retryQueue = new RetryQueue();
     if (offscreenQueue === null) {
-      boundary.updateQueue = {retryQueue} as OffscreenQueue;
+      setFiberUpdateQueue(boundary, {retryQueue} as OffscreenQueue);
     } else {
       offscreenQueue.retryQueue = retryQueue;
     }
     return retryQueue;
   }
-  if (boundary.updateQueue === null) {
-    boundary.updateQueue = new Set() as RetryQueue;
+  let queue: RetryQueue | null = getFiberUpdateQueue(boundary) as any;
+  if (queue === null) {
+    queue = new RetryQueue();
+    setFiberUpdateQueue(boundary, queue);
   }
-  return boundary.updateQueue as any;
+  return queue;
 }
 
 // Renders a boundary, or the root, again with an update for what it caught.
@@ -483,7 +492,7 @@ function throwException(
       }
       case ClassComponent:
         // Capture and retry
-        const ctor = workInProgress.type;
+        const ctor = getFiberType(workInProgress);
         const instance = workInProgress.stateNode;
         if (
           (workInProgress.flags & DidCapture) === NoFlags &&

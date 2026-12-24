@@ -30,6 +30,37 @@ describe('ReactDOMSVG', () => {
     expect(markup).toContain('xlink:href="http://i.imgur.com/w7GCRPb.png"');
   });
 
+  it('preserves SVG attribute names and removes omitted attributes', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(
+        <svg width={0} height="24" viewBox="0 0 24 24">
+          <path d="M0 0L1 1" strokeWidth={2} />
+        </svg>,
+      );
+    });
+    const svg = container.firstChild;
+    const path = svg.firstChild;
+    expect(svg.getAttribute('width')).toBe('0');
+    expect(svg.getAttribute('height')).toBe('24');
+    expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
+    expect(path.getAttribute('d')).toBe('M0 0L1 1');
+    expect(path.getAttribute('stroke-width')).toBe('2');
+
+    await act(() => {
+      root.render(
+        <svg width={12}>
+          <path />
+        </svg>,
+      );
+    });
+    expect(svg.getAttribute('width')).toBe('12');
+    expect(svg.hasAttribute('height')).toBe(false);
+    expect(svg.hasAttribute('viewBox')).toBe(false);
+    expect(path.hasAttribute('d')).toBe(false);
+  });
+
   it('creates elements with SVG namespace inside SVG tag during mount', async () => {
     const node = document.createElement('div');
     let div,
@@ -111,6 +142,32 @@ describe('ReactDOMSVG', () => {
       expect(el.namespaceURI).toBe('http://www.w3.org/1999/xhtml');
       expect(el.tagName).toBe('DIV');
     });
+  });
+
+  it('uses the child namespace when a leaf gains descendants', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const ref = React.createRef();
+    const render = child =>
+      act(() =>
+        root.render(
+          <svg>
+            <foreignObject ref={ref}>{child}</foreignObject>
+            <text>Label</text>
+          </svg>,
+        ),
+      );
+
+    await render(undefined);
+    const node = ref.current;
+    expect(node.namespaceURI).toBe('http://www.w3.org/2000/svg');
+    expect(node.nextSibling.namespaceURI).toBe(node.namespaceURI);
+    await render('Text');
+    expect(node.textContent).toBe('Text');
+    await render(<div />);
+    expect(ref.current).toBe(node);
+    expect(node.firstChild.namespaceURI).toBe('http://www.w3.org/1999/xhtml');
+    expect(node.nextSibling.namespaceURI).toBe(node.namespaceURI);
   });
 
   it('creates elements with SVG namespace inside SVG tag during update', async () => {

@@ -13,6 +13,7 @@ import type {Lanes, Lane} from './ReactFiberLane';
 import type {ReactContext} from 'shared/ReactTypes';
 import type {
   Instance,
+  TextInstance,
   Type,
   Props,
   Container,
@@ -38,6 +39,7 @@ import {
 } from 'shared/ReactFeatureFlags';
 
 import {now} from './Scheduler';
+import {deleteChild} from './ReactChildFiber';
 
 import {
   FunctionComponent,
@@ -63,8 +65,18 @@ import {
   ViewTransitionComponent,
   ActivityComponent,
 } from './ReactWorkTags';
-import {continueWithRows} from './ReactFiberPausedRender';
-import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
+import {
+  continueWithRows,
+  keepDroppedRowPromises,
+  resumedRender,
+} from './ReactFiberPausedRender';
+import {
+  HasResolvedTypeMode,
+  NoMode,
+  PartialChildrenMode,
+  ProfileMode,
+  SuspenseyImagesMode,
+} from './ReactTypeOfMode';
 import {
   Placement,
   Update,
@@ -93,6 +105,7 @@ import {
   createTextInstance,
   resolveSingletonInstance,
   appendInitialChild,
+  replaceInitialChildren,
   finalizeInitialChildren,
   finalizeHydratedChildren,
   supportsMutation,
@@ -170,8 +183,11 @@ import {
 } from './ReactProfilerTimer';
 import {canHavePartialChildren} from './ReactFiberPermanentTree';
 import {
+  getFiberRenderId,
+  getFiberUpdateQueue,
   getParentOfChildren,
-  hasPartialChildren,
+  getResolvedFiberType,
+  setFiberUpdateQueue,
 } from './ReactFiberPermanentFiber';
 import {popTreeContext} from './ReactFiberTreeContext';
 import {suspendCommit} from './ReactFiberThenable';
@@ -224,11 +240,27 @@ function doesRequireClone(current: null | Fiber, completedWork: Fiber) {
   return false;
 }
 
+// The children of a detached host might have changed as its fallbacks
+// completed. Give the renderer their new order before rebuilding the host.
+function retryHostMount(work: Fiber, type: Type, props: Props): boolean {
+  if (
+    replaceInitialChildren == null ||
+    resumedRender === null ||
+    work !== resumedRender.retryingParent
+  ) {
+    return false;
+  }
+  const children: Array<Instance | TextInstance> = [];
+  appendAllChildren(work.stateNode, work, false, false, children);
+  return replaceInitialChildren(work.stateNode, type, props, children);
+}
+
 export function appendAllChildren(
   parent: Instance,
   workInProgress: Fiber,
   needsVisibilityToggle: boolean,
   isHidden: boolean,
+  collect?: Array<Instance | TextInstance>,
 ) {
   if (supportsMutation) {
     // We only have the top Fiber that was created but we need recurse down its
@@ -236,7 +268,11 @@ export function appendAllChildren(
     let node = workInProgress.child;
     while (node !== null) {
       if (node.tag === HostComponent || node.tag === HostText) {
-        appendInitialChild(parent, node.stateNode);
+        if (collect === undefined) {
+          appendInitialChild(parent, node.stateNode);
+        } else {
+          collect.push(node.stateNode);
+        }
       } else if (
         node.tag === HostPortal ||
         (supportsSingletons ? node.tag === HostSingleton : false)
@@ -275,7 +311,7 @@ export function appendAllChildren(
         if (needsVisibilityToggle && isHidden) {
           // This child is inside a timed out tree. Hide it.
           const props = node.memoizedProps;
-          const type = node.type;
+          const type = node.elementType;
           instance = cloneHiddenInstance(instance, type, props);
         }
         appendInitialChild(parent, instance);
@@ -358,7 +394,7 @@ function appendAllChildrenToContainer(
         if (needsVisibilityToggle && isHidden) {
           // This child is inside a timed out tree. Hide it.
           const props = node.memoizedProps;
-          const type = node.type;
+          const type = node.elementType;
           instance = cloneHiddenInstance(instance, type, props);
         }
         appendChildToContainerChildSet(containerChildSet, instance);
@@ -825,7 +861,7 @@ function bubbleDurationsOfPartialChildren(
       work !== null &&
       work.return === completedWork &&
       // It could also be from a render that was abandoned.
-      work.renderId === completedWork.renderId
+      getFiberRenderId(work) === getFiberRenderId(completedWork)
     ) {
       actualDuration += work.actualDuration as any;
       treeBaseDuration += work.treeBaseDuration as any;
@@ -874,7 +910,7 @@ function getLanesOfOtherChildren(current: Fiber, completedWork: Fiber): Lanes {
     if (
       work === null ||
       work.return !== completedWork ||
-      work.renderId !== completedWork.renderId
+      getFiberRenderId(work) !== getFiberRenderId(completedWork)
     ) {
       lanes = mergeLanes(lanes, mergeLanes(child.lanes, child.childLanes));
     }
@@ -885,15 +921,30 @@ function getLanesOfOtherChildren(current: Fiber, completedWork: Fiber): Lanes {
 
 function bubbleProperties(completedWork: Fiber) {
   const current = completedWork.alternate;
+  if (
+    current === null &&
+    completedWork.child === null &&
+    (!enableProfilerTimer || (completedWork.mode & ProfileMode) === NoMode)
+  ) {
+    // On mount a leaf has no previous tree or children to collect lanes from.
+    completedWork.childLanes = NoLanes;
+    return false;
+  }
   const didBailout = current !== null && current.child === completedWork.child;
-  const isPartial = hasPartialChildren(completedWork);
+  const isPartial = (completedWork.mode & PartialChildrenMode) !== NoMode;
   // If it shares its children, there's no need to go through them.
   const isShared = didBailout && canHavePartialChildren(completedWork);
   let lanes: Lanes = NoLanes;
   let flags: Flags = NoFlags;
 
+  // Unvisited children keep their static effects and pending lanes. If
+  // there are no other lanes, the alternates can't affect the result.
+  let otherLanes: Lanes = NoLanes;
+  if (current !== null && (isPartial || isShared)) {
+    flags = current.subtreeFlags & StaticMask;
+    otherLanes = removeLanes(current.childLanes, renderLanesOfCompletedWork);
+  }
   let previousLanes: Lanes = NoLanes;
-
   if (!isShared) {
     // "Static" flags share the lifetime of the fiber/hook they belong to,
     // so we should bubble those up even during a bailout. All the other
@@ -908,29 +959,22 @@ function bubbleProperties(completedWork: Fiber) {
         // Update the return pointer so the tree is consistent.
         child.return = completedWork;
       }
-      if (isPartial && child.alternate !== null) {
+      if (otherLanes !== NoLanes && child.alternate !== null) {
         previousLanes |= child.alternate.lanes | child.alternate.childLanes;
       }
       child = child.sibling;
     }
   }
-  if (current !== null && (isPartial || isShared)) {
-    // Add what's known about the other children. Everything that had an update in this
-    // render has a fiber. If that isn't true, it was for something that never mounted.
-    flags |= current.subtreeFlags & StaticMask;
-    let otherLanes = removeLanes(
-      current.childLanes,
+  if (
+    current !== null &&
+    includesSomeLane(otherLanes, removeLanes(previousLanes, lanes))
+  ) {
+    // For example, a boundary that tried to show its content doesn't need
+    // its other retries anymore. Check who else still has those lanes.
+    otherLanes = removeLanes(
+      getLanesOfOtherChildren(current, completedWork),
       renderLanesOfCompletedWork,
     );
-    if (includesSomeLane(otherLanes, removeLanes(previousLanes, lanes))) {
-      // For example, a boundary that tried to show its content doesn't need its other
-      // retries anymore. Find out if something else has the same lanes.
-      otherLanes = removeLanes(
-        getLanesOfOtherChildren(current, completedWork),
-        renderLanesOfCompletedWork,
-      );
-    }
-    lanes = mergeLanes(lanes, otherLanes);
   }
   if (enableProfilerTimer && (completedWork.mode & ProfileMode) !== NoMode) {
     if (current !== null && (isPartial || isShared)) {
@@ -940,7 +984,7 @@ function bubbleProperties(completedWork: Fiber) {
     }
   }
   completedWork.subtreeFlags |= flags;
-  completedWork.childLanes = lanes;
+  completedWork.childLanes = mergeLanes(lanes, otherLanes);
   return didBailout;
 }
 
@@ -1089,8 +1133,10 @@ function completeSuspenseListComponent(
             // We might bail out of the loop before finding any but that
             // doesn't matter since that means that the other boundaries that
             // we did find already has their listeners attached.
-            const retryQueue: RetryQueue | null = suspended.updateQueue as any;
-            workInProgress.updateQueue = retryQueue;
+            const retryQueue: RetryQueue | null = getFiberUpdateQueue(
+              suspended,
+            ) as any;
+            setFiberUpdateQueue(workInProgress, retryQueue);
             scheduleRetryEffect(workInProgress, retryQueue);
             if (retryQueue === null) {
               // Its content is ready, but has to wait before it's shown.
@@ -1165,8 +1211,10 @@ function completeSuspenseListComponent(
 
         // Ensure we transfer the update queue to the parent so that it doesn't
         // get lost if this row ends up dropped during a second pass.
-        const retryQueue: RetryQueue | null = suspended.updateQueue as any;
-        workInProgress.updateQueue = retryQueue;
+        const retryQueue: RetryQueue | null = getFiberUpdateQueue(
+          suspended,
+        ) as any;
+        setFiberUpdateQueue(workInProgress, retryQueue);
         scheduleRetryEffect(workInProgress, retryQueue);
         if (retryQueue === null) {
           // A list around this one takes its lanes over from here.
@@ -1188,6 +1236,7 @@ function completeSuspenseListComponent(
           !renderedTail.alternate &&
           !getIsHydrating() // We don't cut it if we're hydrating.
         ) {
+          keepDroppedRowPromises(workInProgress, suspended, retryQueue);
           completeSuspenseList(workInProgress, renderState);
           return null;
         }
@@ -1289,12 +1338,12 @@ function completeHoistable(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ): null {
-  const newProps = workInProgress.pendingProps;
+  const newProps = workInProgress.memoizedProps;
   // The branching here is more complicated than you might expect because
   // a HostHoistable sometimes corresponds to a Resource and sometimes
   // corresponds to an Instance. It can also switch during an update.
 
-  const type = workInProgress.type;
+  const type = workInProgress.elementType;
   const nextResource: Resource | null = workInProgress.memoizedState;
   const oldProps = current === null ? null : current.memoizedProps;
   let didResourceChange = true;
@@ -1353,7 +1402,7 @@ function completeRareWork(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ): Fiber | null {
-  const newProps = workInProgress.pendingProps;
+  const newProps = workInProgress.memoizedProps;
   switch (workInProgress.tag) {
     case HostHoistable: {
       if (supportsResources) {
@@ -1365,7 +1414,7 @@ function completeRareWork(
       if (supportsSingletons) {
         popHostContext(workInProgress);
         const rootContainerInstance = getRootHostContainer();
-        const type = workInProgress.type;
+        const type = workInProgress.elementType;
         if (current !== null && workInProgress.stateNode != null) {
           if (supportsMutation) {
             const oldProps = current.memoizedProps;
@@ -1504,6 +1553,14 @@ function completeRareWork(
         if (nextDidTimeout) {
           const offscreenFiber: Fiber = workInProgress.child as any;
           offscreenFiber.flags |= Visibility;
+        } else if (current !== null && current.child !== null) {
+          // Only delete the fallback once the primary tree is complete.
+          // A failed retry would otherwise leave a ChildDeletion flag
+          // and schedule passive effects even though nothing was removed.
+          const fallback = current.child.sibling;
+          if (fallback !== null) {
+            deleteChild(workInProgress, fallback);
+          }
         }
       }
       if (
@@ -1518,7 +1575,9 @@ function completeRareWork(
         trackSuspenseBoundaryRetry(workInProgress, nextDidTimeout);
       }
 
-      const retryQueue: RetryQueue | null = workInProgress.updateQueue as any;
+      const retryQueue: RetryQueue | null = getFiberUpdateQueue(
+        workInProgress,
+      ) as any;
       scheduleRetryEffect(workInProgress, retryQueue);
 
       bubbleProperties(workInProgress);
@@ -1597,8 +1656,9 @@ function completeRareWork(
         }
       }
 
-      const offscreenQueue: OffscreenQueue | null =
-        workInProgress.updateQueue as any;
+      const offscreenQueue: OffscreenQueue | null = getFiberUpdateQueue(
+        workInProgress,
+      ) as any;
       // It also has to try again if only a stylesheet suspended. There's no queue then.
       scheduleRetryEffect(
         workInProgress,
@@ -1613,7 +1673,7 @@ function completeRareWork(
       // might need an exit View Transition upon unmount.
       workInProgress.flags |= ViewTransitionStatic | LayoutStatic;
       if (enableViewTransitionParentEnterExit) {
-        const props = workInProgress.pendingProps;
+        const props = workInProgress.memoizedProps;
         if (
           props.parentEnter !== undefined ||
           props.parentExit !== undefined ||
@@ -1643,7 +1703,7 @@ function completeWork(
   renderLanes: Lanes,
 ): Fiber | null {
   renderLanesOfCompletedWork = renderLanes;
-  const newProps = workInProgress.pendingProps;
+  const newProps = workInProgress.memoizedProps;
   // Note: This intentionally doesn't check if we're hydrating because comparing
   // to the current tree provider fiber is just as fast and less error-prone.
   // Ideally we would have a special version of the work loop only
@@ -1710,7 +1770,7 @@ function completeWork(
     }
     case HostComponent: {
       popHostContext(workInProgress);
-      const type = workInProgress.type;
+      const type = workInProgress.elementType;
       if (current !== null && workInProgress.stateNode != null) {
         updateHostComponent(
           current,
@@ -1761,7 +1821,10 @@ function completeWork(
           ) {
             workInProgress.flags |= Hydrating;
           }
-        } else {
+        } else if (
+          workInProgress.stateNode === null ||
+          !retryHostMount(workInProgress, type, newProps)
+        ) {
           createOwnInstance(
             workInProgress,
             currentHostContext,
@@ -1780,9 +1843,9 @@ function completeWork(
       // fully complete.
       preloadInstanceAndSuspendIfNeeded(
         workInProgress,
-        workInProgress.type,
+        workInProgress.elementType,
         current === null ? null : current.memoizedProps,
-        workInProgress.pendingProps,
+        workInProgress.memoizedProps,
         renderLanes,
       );
       return null;
@@ -1820,7 +1883,10 @@ function completeWork(
     }
     case ContextProvider:
       // Pop provider fiber
-      const context: ReactContext<any> = workInProgress.type;
+      const context: ReactContext<any> =
+        (workInProgress.mode & HasResolvedTypeMode) !== NoMode
+          ? getResolvedFiberType(workInProgress)
+          : workInProgress.elementType;
       popProvider(context, workInProgress);
       bubbleProperties(workInProgress);
       return null;
@@ -1835,7 +1901,7 @@ function createOwnInstance(
   hostContext: HostContext,
   container: Container,
 ): void {
-  const {tag, type, memoizedProps} = fiber;
+  const {tag, elementType: type, memoizedProps} = fiber;
   if (tag === HostText) {
     markCloned(fiber);
     fiber.stateNode = createTextInstance(
@@ -1855,7 +1921,9 @@ function createOwnInstance(
     markCloned(fiber);
     // TODO: For persistent renderers, we should pass children as part
     // of the initial instance creation
-    appendAllChildren(instance, fiber, false, false);
+    if (fiber.child !== null) {
+      appendAllChildren(instance, fiber, false, false);
+    }
     // Certain renderers require commit-time effects for initial mount.
     // (eg DOM renderer supports auto-focus for certain elements).
     // Make sure such renderers get scheduled for later work.

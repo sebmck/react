@@ -36,7 +36,10 @@ import {
   SuspenseComponent,
   ActivityComponent,
 } from './ReactWorkTags';
-import {getCurrentFirstChild} from './ReactFiberPermanentFiber';
+import {
+  getCurrentFirstChild,
+  setOverriddenPropsInDEV,
+} from './ReactFiberPermanentFiber';
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import isArray from 'shared/isArray';
 import {enableSchedulingProfiler} from 'shared/ReactFeatureFlags';
@@ -676,7 +679,7 @@ if (__DEV__) {
       // (There's no appropriate action type for DevTools overrides.)
       // As a result though, React will see the scheduled update as a noop and bailout.
       // Shallow cloning props works as a workaround for now to bypass the bailout check.
-      fiber.memoizedProps = {...fiber.memoizedProps};
+      setOverriddenPropsInDEV(fiber, {...fiber.memoizedProps});
 
       const root = enqueueConcurrentRenderForLane(fiber, SyncLane);
       if (root !== null) {
@@ -699,7 +702,7 @@ if (__DEV__) {
       // (There's no appropriate action type for DevTools overrides.)
       // As a result though, React will see the scheduled update as a noop and bailout.
       // Shallow cloning props works as a workaround for now to bypass the bailout check.
-      fiber.memoizedProps = {...fiber.memoizedProps};
+      setOverriddenPropsInDEV(fiber, {...fiber.memoizedProps});
 
       const root = enqueueConcurrentRenderForLane(fiber, SyncLane);
       if (root !== null) {
@@ -723,7 +726,7 @@ if (__DEV__) {
       // (There's no appropriate action type for DevTools overrides.)
       // As a result though, React will see the scheduled update as a noop and bailout.
       // Shallow cloning props works as a workaround for now to bypass the bailout check.
-      fiber.memoizedProps = {...fiber.memoizedProps};
+      setOverriddenPropsInDEV(fiber, {...fiber.memoizedProps});
 
       const root = enqueueConcurrentRenderForLane(fiber, SyncLane);
       if (root !== null) {
@@ -734,9 +737,10 @@ if (__DEV__) {
 
   // Support DevTools props for function components, forwardRef, memo, host components, etc.
   overrideProps = (fiber: Fiber, path: Array<string | number>, value: any) => {
-    fiber.pendingProps = copyWithSet(fiber.memoizedProps, path, value);
+    const nextProps = copyWithSet(fiber.memoizedProps, path, value);
+    setOverriddenPropsInDEV(fiber, nextProps);
     if (fiber.alternate) {
-      fiber.alternate.pendingProps = fiber.pendingProps;
+      setOverriddenPropsInDEV(fiber.alternate, nextProps);
     }
     const root = enqueueConcurrentRenderForLane(fiber, SyncLane);
     if (root !== null) {
@@ -744,9 +748,10 @@ if (__DEV__) {
     }
   };
   overridePropsDeletePath = (fiber: Fiber, path: Array<string | number>) => {
-    fiber.pendingProps = copyWithDelete(fiber.memoizedProps, path);
+    const nextProps = copyWithDelete(fiber.memoizedProps, path);
+    setOverriddenPropsInDEV(fiber, nextProps);
     if (fiber.alternate) {
-      fiber.alternate.pendingProps = fiber.pendingProps;
+      setOverriddenPropsInDEV(fiber.alternate, nextProps);
     }
     const root = enqueueConcurrentRenderForLane(fiber, SyncLane);
     if (root !== null) {
@@ -758,9 +763,10 @@ if (__DEV__) {
     oldPath: Array<string | number>,
     newPath: Array<string | number>,
   ) => {
-    fiber.pendingProps = copyWithRename(fiber.memoizedProps, oldPath, newPath);
+    const nextProps = copyWithRename(fiber.memoizedProps, oldPath, newPath);
+    setOverriddenPropsInDEV(fiber, nextProps);
     if (fiber.alternate) {
-      fiber.alternate.pendingProps = fiber.pendingProps;
+      setOverriddenPropsInDEV(fiber.alternate, nextProps);
     }
     const root = enqueueConcurrentRenderForLane(fiber, SyncLane);
     if (root !== null) {

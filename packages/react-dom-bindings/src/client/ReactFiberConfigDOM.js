@@ -633,6 +633,74 @@ export function cloneMutableInstance(
   return instance.cloneNode(keepChildren);
 }
 
+// Reusing a detached parent skips setup for a new instance. Only do
+// this for ordinary elements whose attributes are enough to recreate them.
+export function canReuseHostParent(type: string, props: Props): boolean {
+  switch (type) {
+    case 'img':
+    case 'title':
+    case 'meta':
+    case 'link':
+    case 'style':
+    case 'script':
+    case 'html':
+    case 'head':
+    case 'body':
+      return false;
+    default:
+      return (
+        canSkipUpdate(type) &&
+        !props.autoFocus &&
+        // Custom elements.
+        type.indexOf('-') === -1 &&
+        props.is == null
+      );
+  }
+}
+
+// Only for detached parents whose props have not changed. A retry can
+// replace a fallback in the middle without moving all the other children.
+export function replaceInitialChildren(
+  parent: Instance,
+  type: string,
+  props: Props,
+  children: Array<Instance | TextInstance>,
+): boolean {
+  if (
+    // A picture sets its children's image sources in finalizeInitialChildren.
+    type === 'picture' ||
+    parent.parentNode !== null ||
+    parent.isConnected ||
+    getFiberCurrentPropsFromNode(parent) !== props ||
+    !canReuseHostParent(type, props)
+  ) {
+    return false;
+  }
+  let first = parent.firstChild;
+  let start = 0;
+  let end = children.length;
+  while (first != null && first === children[start]) {
+    first = first.nextSibling;
+    start++;
+  }
+  let last = parent.lastChild;
+  let before = null;
+  while (end > start && last != null && last === children[end - 1]) {
+    before = last;
+    last = last.previousSibling;
+    end--;
+  }
+  while (first != null && first !== before) {
+    const next = first.nextSibling;
+    parent.removeChild(first);
+    first = next;
+  }
+  for (; start < end; start++) {
+    parent.insertBefore(children[start], before);
+  }
+  return true;
+}
+
 export function appendInitialChild(
   parentInstance: Instance,
   child: Instance | TextInstance,
@@ -655,7 +723,7 @@ export function finalizeInitialChildren(
         parent = parent.return;
       }
       // A <picture> that isn't created yet sets the source itself.
-      if (parent.type !== 'picture' || parent.stateNode !== null) {
+      if (parent.elementType !== 'picture' || parent.stateNode !== null) {
         setInitialImageSource(domElement, props);
       }
       return true;
@@ -705,12 +773,14 @@ export function finalizeHydratedChildren(
 }
 
 export function shouldSetTextContent(type: string, props: Props): boolean {
+  if (type === 'textarea' || type === 'noscript') {
+    return true;
+  }
+  const children = props.children;
   return (
-    type === 'textarea' ||
-    type === 'noscript' ||
-    typeof props.children === 'string' ||
-    typeof props.children === 'number' ||
-    typeof props.children === 'bigint' ||
+    typeof children === 'string' ||
+    typeof children === 'number' ||
+    typeof children === 'bigint' ||
     (typeof props.dangerouslySetInnerHTML === 'object' &&
       props.dangerouslySetInnerHTML !== null &&
       props.dangerouslySetInnerHTML.__html != null)
@@ -1004,11 +1074,12 @@ export function commitUpdate(
   newProps: Props,
   internalInstanceHandle: Object,
 ): void {
+  const isCustom = isCustomElement(type, newProps);
   if (
     newProps.is != null ||
     newProps.dangerouslySetInnerHTML != null ||
     oldProps.dangerouslySetInnerHTML != null ||
-    isCustomElement(type, newProps)
+    isCustom
   ) {
     // A custom element can run its own code when it changes.
     rememberFocus();
@@ -1033,7 +1104,7 @@ export function commitUpdate(
     newProps = getTitlePropsForUpdate(newProps);
   }
   // Diff and update the properties.
-  updateProperties(domElement, type, oldProps, newProps);
+  updateProperties(domElement, type, oldProps, newProps, isCustom);
 
   // Update the props handle so that we know which props are the ones with
   // with current event handlers.
@@ -2156,6 +2227,36 @@ function getPendingNavigation(ownerDocument: any): any {
     : null;
 }
 
+// Web Animations distinguishes an absent property from an explicit value.
+// Copy just the properties to animate, keeping the order from getKeyframes().
+function filterKeyframes(
+  keyframes: Array<any>,
+  isGesture: boolean,
+  omitDimensions: boolean,
+): void {
+  for (let i = 0; i < keyframes.length; i++) {
+    const source = keyframes[i];
+    const frame: any = {};
+    for (const name in source) {
+      if (!hasOwn(source, name)) {
+        continue;
+      }
+      const value = source[name];
+      if (
+        // Gestures use linear easing. Chrome may return unanimated sizes as "auto".
+        (isGesture && (name === 'easing' || name === 'computedOffset')) ||
+        ((name === 'width' || name === 'height') &&
+          (omitDimensions || (isGesture && value === 'auto'))) ||
+        (name === 'transform' && value === 'none')
+      ) {
+        continue;
+      }
+      frame[name] = value;
+    }
+    keyframes[i] = frame;
+  }
+}
+
 export function startViewTransition(
   suspendedState: null | SuspendedState,
   rootContainer: Container,
@@ -2210,7 +2311,10 @@ export function startViewTransition(
           }
         }
         const blockingIndexSnapshot = blockingPromises.length;
-        if (suspendedState !== null) {
+        if (
+          suspendedState !== null &&
+          suspendedState.suspenseyImages !== null
+        ) {
           // Suspend on any images that still haven't loaded and are in the viewport.
           const suspenseyImages = suspendedState.suspenseyImages;
           let imgBytes = 0;
@@ -2322,12 +2426,6 @@ export function startViewTransition(
               unchangedDimensions = false;
               break;
             }
-            // We're clearing the keyframes in case we are going to apply the optimization.
-            delete keyframe.width;
-            delete keyframe.height;
-            if (keyframe.transform === 'none') {
-              delete keyframe.transform;
-            }
           }
           if (
             unchangedDimensions &&
@@ -2335,6 +2433,7 @@ export function startViewTransition(
             height !== undefined
           ) {
             // Replace the keyframes with ones that don't animate the width/height.
+            filterKeyframes(keyframes, false, true);
             // $FlowFixMe[incompatible-type]
             effect.setKeyframes(keyframes);
             // Read back the new animation to see what the underlying width/height of the pseudo-element was.
@@ -2479,9 +2578,6 @@ function animateGesture(
   let unchangedDimensions = true;
   for (let i = 0; i < keyframes.length; i++) {
     const keyframe = keyframes[i];
-    // Delete any easing since we always apply linear easing to gestures.
-    delete keyframe.easing;
-    delete keyframe.computedOffset;
     const w = keyframe.width;
     if (width === undefined) {
       width = w;
@@ -2494,19 +2590,8 @@ function animateGesture(
     } else if (height !== h) {
       unchangedDimensions = false;
     }
-    // Chrome returns "auto" for width/height which is not a valid value to
-    // animate to. Similarly, transform: "none" is actually lack of transform.
-    if (keyframe.width === 'auto') {
-      delete keyframe.width;
-    }
-    if (keyframe.height === 'auto') {
-      delete keyframe.height;
-    }
-    if (keyframe.transform === 'none') {
-      delete keyframe.transform;
-    }
     if (moveAllFramesIntoViewport) {
-      if (keyframe.transform == null) {
+      if (keyframe.transform == null || keyframe.transform === 'none') {
         // If a transform is not explicitly specified to override the auto
         // generated one on the pseudo element, then we need to adjust it to
         // put it back into the viewport. We don't know the offset relative to
@@ -2534,24 +2619,21 @@ function animateGesture(
       }
     }
   }
+  let omitDimensions = false;
+  if (unchangedDimensions && width !== undefined && height !== undefined) {
+    // Read the underlying width/height of the pseudo-element. The previous animation
+    // should have already been cancelled so we should observe the underlying element.
+    const computedStyle = getComputedStyle(targetElement, pseudoElement);
+    omitDimensions =
+      computedStyle.width === width && computedStyle.height === height;
+  }
+  filterKeyframes(keyframes, true, omitDimensions);
   if (moveFirstFrameIntoViewport) {
     // If this is the generated animation that does a FLIP matrix translation
     // from the old position, we need to adjust it from the out of viewport
     // position. If this is going from old to new it only applies to first
     // keyframe. Otherwise it applies to every keyframe.
     moveOldFrameIntoViewport(keyframes[0]);
-  }
-  if (unchangedDimensions && width !== undefined && height !== undefined) {
-    // Read the underlying width/height of the pseudo-element. The previous animation
-    // should have already been cancelled so we should observe the underlying element.
-    const computedStyle = getComputedStyle(targetElement, pseudoElement);
-    if (computedStyle.width === width && computedStyle.height === height) {
-      for (let i = 0; i < keyframes.length; i++) {
-        const keyframe = keyframes[i];
-        delete keyframe.width;
-        delete keyframe.height;
-      }
-    }
   }
 
   // TODO: Reverse the reverse if the original direction is reverse.
@@ -3697,7 +3779,7 @@ export function canHydrateInstance(
     // Reading this leaves JavaScript, and it's for each element. So it's only read once, and
     // the type of an input only if it is one. A text or comment has a name too.
     const nodeName = getNodeName(element);
-    const isMatch = nodeName === type.toLowerCase();
+    const isMatch = nodeName === type || nodeName === type.toLowerCase();
     // Servers and browser extensions add hidden inputs, for example with extra form data. They
     // aren't in the props, so we skip past them.
     let isExtraInput =
@@ -4942,7 +5024,7 @@ function requestFormReset(form: HTMLFormElement) {
   if (
     formInst !== null &&
     formInst.tag === HostComponent &&
-    formInst.type === 'form'
+    formInst.elementType === 'form'
   ) {
     requestFormResetOnFiber(formInst);
   } else {
@@ -6098,7 +6180,7 @@ export opaque type SuspendedState = {
   count: number, // suspensey css and active view transitions
   imgCount: number, // suspensey images pending to load
   imgBytes: number, // number of bytes we estimate needing to download
-  suspenseyImages: Array<HTMLImageElement>, // instances of suspensey images (whether loaded or not)
+  suspenseyImages: null | Array<HTMLImageElement>,
   waitingForImages: boolean, // false when we're no longer blocking on images
   // Set if this has to wait for view transitions in there.
   viewTransitionDocument: null | Document,
@@ -6111,7 +6193,7 @@ export function startSuspendingCommit(): SuspendedState {
     count: 0,
     imgCount: 0,
     imgBytes: 0,
-    suspenseyImages: [],
+    suspenseyImages: null,
     waitingForImages: true,
     viewTransitionDocument: null,
     // We use a noop function when we begin suspending because if possible we want the
@@ -6151,7 +6233,11 @@ export function suspendInstance(
     // unspecified we'll fallback to a guess of 100x100 pixels.
     if (!(instance as any).complete) {
       state.imgBytes += estimateImageBytes(instance as any);
-      state.suspenseyImages.push(instance as any);
+      if (state.suspenseyImages === null) {
+        state.suspenseyImages = [instance as any];
+      } else {
+        state.suspenseyImages.push(instance as any);
+      }
     }
     const ping = () => {
       state.imgCount--;

@@ -18,16 +18,41 @@ describe('checkFiberTree', () => {
   let getFieldName;
   let Theme;
 
+  let permanentFiber;
+
   beforeEach(() => {
     jest.resetModules();
     React = require('react');
     ReactDOMClient = require('react-dom/client');
+    permanentFiber = require('react-reconciler/src/ReactFiberPermanentFiber');
     ({act, getFieldName} = require('internal-test-utils'));
     ({checkFiberTree} = require('../../../../scripts/shared/checkFiberTree'));
     Theme = React.createContext('default');
   });
 
-  const read = (object, name) => object[getFieldName(object, name)];
+  const read = (object, name) => {
+    if (
+      object !== null &&
+      typeof object === 'object' &&
+      'tag' in object &&
+      'mode' in object &&
+      'alternate' in object
+    ) {
+      if (name === 'dependencies') {
+        return permanentFiber.getFiberDependencies(object);
+      }
+      if (name === 'updateQueue') {
+        return permanentFiber.getFiberUpdateQueue(object);
+      }
+      if (name === 'ref') {
+        return permanentFiber.getFiberRef(object);
+      }
+      if (name === 'type') {
+        return permanentFiber.getFiberType(object);
+      }
+    }
+    return object[getFieldName(object, name)];
+  };
 
   function getFiber(node) {
     return node[

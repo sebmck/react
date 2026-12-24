@@ -22,7 +22,7 @@ import {callLazyInitInDEV} from './ReactFiberCallUserSpace';
 
 import {getWorkInProgressRoot} from './ReactFiberWorkLoop';
 import {getSuspenseHandler} from './ReactFiberSuspenseContext';
-import {getPermanentFiber} from './ReactFiberPermanentFiber';
+import {getFiberType, getPermanentFiber} from './ReactFiberPermanentFiber';
 import getComponentNameFromFiber from './getComponentNameFromFiber';
 
 import forgetStack from 'shared/forgetStack';
@@ -303,12 +303,21 @@ export function trackUsedThenable<T>(
   // a listener that will update its status and result when it resolves.
   if (!isThenableResolved(thenable)) {
     if (typeof thenable.status === 'string') {
-      // Only instrument the thenable if the status if not defined. If
-      // it's defined, but an unknown value, assume it's been instrumented by
-      // some custom userspace implementation. We treat it as "pending".
-      // Attach a dummy listener, to ensure that any lazy initialization can
-      // happen. Flight lazily parses JSON when the value is actually awaited.
-      thenable.then(noop, noop);
+      // A pending native promise with a ping listener has already been
+      // awaited. Each extra then would retain another promise until it settles.
+      // Custom thenables can still initialize lazily, as Flight does.
+      const root = getWorkInProgressRoot();
+      if (
+        thenable.status !== 'pending' ||
+        root === null ||
+        root.pingCache === null ||
+        !root.pingCache.has(thenable) ||
+        typeof Promise !== 'function' ||
+        // $FlowFixMe[method-unbinding] Only compare the methods by identity.
+        thenable.then !== Promise.prototype.then
+      ) {
+        thenable.then(noop, noop);
+      }
     } else {
       // This is an uncached thenable that we haven't seen before.
 
@@ -537,7 +546,7 @@ function areSameKeyPath(a: Fiber, b: Fiber): boolean {
   }
   if (
     a.tag !== b.tag ||
-    a.type !== b.type ||
+    getFiberType(a) !== getFiberType(b) ||
     a.key !== b.key ||
     a.index !== b.index
   ) {

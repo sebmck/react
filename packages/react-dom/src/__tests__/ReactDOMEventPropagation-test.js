@@ -55,6 +55,23 @@ describe('ReactDOMEventListener', () => {
     });
   }
 
+  it('keeps capture and bubble order for an emulated change through many levels', async () => {
+    const calls = [];
+    let tree = <input type="checkbox" onChange={() => calls.push(0)} />;
+    for (let i = 1; i <= 64; i++) {
+      tree = (
+        <div
+          onChangeCapture={() => calls.push(-i)}
+          onChange={() => calls.push(i)}>
+          {tree}
+        </div>
+      );
+    }
+    await render(tree);
+    await act(() => container.querySelector('input').click());
+    expect(calls).toEqual(Array.from({length: 129}, (_, i) => i - 64));
+  });
+
   describe('bubbling events', () => {
     it('onAnimationCancel', async () => {
       await testNativeBubblingEvent({

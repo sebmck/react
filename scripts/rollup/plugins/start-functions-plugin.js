@@ -2,15 +2,13 @@
 
 /* eslint-disable no-for-of-loops/no-for-of-loops */
 
-// Lets browsers compile the functions of an ES module right away that run when a page
-// opens, and in its first updates. Normally, they only check the syntax of a function while
-// a file loads, and compile it when it's first called, which blocks the page. With
-// parentheses around a function, V8 compiles it while the file loads, on another thread,
-// and keeps the result for the next visit.
+// Normally V8 checks a function's syntax while the file loads and compiles it
+// on the main thread at the first call. Parentheses around a function expression
+// let V8 compile it on a background thread while the file loads. Limit this
+// to functions used during startup because compiling more delays the script.
 //
-// They only mean that around a function expression, and minifiers have to leave them
-// there. Oxc does, which Vite 8 uses, and esbuild since 0.25.9. Terser and SWC remove them,
-// so apps with webpack or Next.js are as fast as without them.
+// Minifiers have to preserve those parentheses. Oxc does, which Vite 8 uses,
+// and esbuild since 0.25.9. Terser and SWC remove them.
 //
 // fixtures/update-bench/start-functions.js makes the list. As long as it's empty, this
 // doesn't change anything.
@@ -19,6 +17,12 @@ const {parse} = require('@babel/parser');
 const START_FUNCTIONS = new Set(
   require(process.env.START_FUNCTIONS || '../startFunctions.json').start
 );
+
+function isStartFunction(node) {
+  return (
+    node.type === 'FunctionDeclaration' && START_FUNCTIONS.has(node.id.name)
+  );
+}
 
 // Has to run last, because Prettier also removes the parentheses.
 function compileStartFunctionsEarly() {
@@ -39,16 +43,17 @@ function compileStartFunctionsEarly() {
         if (node.type === 'ImportDeclaration') {
           imports += before + text;
         } else if (node.type === 'FunctionDeclaration') {
+          // Keep the declarations of the other functions. Turning all of them
+          // into assignments costs time when Firefox evaluates the module.
+          if (!isStartFunction(node)) {
+            functions += before + text;
+            continue;
+          }
           const {id, async, generator} = node;
           const value =
             `${async ? 'async ' : ''}function${generator ? '*' : ''} ` +
             code.slice(id.end, node.end);
-          // The others become expressions too. Having both kinds is larger once it's
-          // compressed with Terser, by 0.4 KB.
-          functions +=
-            before +
-            `var ${id.name} = ` +
-            (START_FUNCTIONS.has(id.name) ? `(${value});` : `${value};`);
+          functions += before + `var ${id.name} = (${value});`;
         } else {
           rest += before + text;
         }

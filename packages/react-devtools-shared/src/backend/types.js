@@ -16,7 +16,7 @@
 
 import type {NodeRenderer} from './fiber/connectRenderer';
 import type {ReactContext, ReactComponentInfo} from 'shared/ReactTypes';
-import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
+import type {Fiber} from './fiber/shared/DevToolsFiberTypes';
 import type {
   ComponentFilter,
   ElementType,

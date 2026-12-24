@@ -7,9 +7,9 @@
  * @flow
  */
 
-import type {ReactNodeList, Wakeable} from 'shared/ReactTypes';
+import type {ReactNodeList} from 'shared/ReactTypes';
 import type {Lanes, LaneInstance} from './ReactFiberLane';
-import type {RetryQueue} from './ReactFiberSuspenseComponent';
+import type {RetryCache, RetryQueue} from './ReactFiberSuspenseComponent';
 import type {HeldLaneStorage} from './ReactFiberLaneStorage';
 
 type OffscreenMode = 'hidden' | 'visible';
@@ -53,5 +53,5 @@ export type OffscreenInstance = {
   // Set when the enclosing Suspense boundary commits a fallback.
   _mostRecentFallbackTime?: number,
   _visibility: OffscreenVisibility,
-  _retryCache: WeakSet<Wakeable> | Set<Wakeable> | null,
+  _retryCache: RetryCache | null,
 };

@@ -502,9 +502,14 @@ function getPlugins(
         }),
       needsCompression && require('./plugins/compression-plugins').simplify(),
       needsCompression &&
-        require('./plugins/compression-plugins').declareVariablesOnce(),
+        require('./plugins/compression-plugins').compressVariables(
+          entry === 'react-dom/client',
+          process.env.SPLIT_DOM_CLIENT === '1'
+        ),
       needsShortFields &&
-        require('./plugins/internal-fields-plugin').shortenInternalFields(),
+        require('./plugins/internal-fields-plugin').shortenInternalFields(
+          needsCompression
+        ),
       needsMinifiedByClosure &&
         // Add the whitespace back
         require('rollup-plugin-prettier')({
@@ -513,8 +518,9 @@ function getPlugins(
           trailingComma: 'none',
           bracketSpacing: true,
         }),
-      // Prettier would remove the parentheses.
-      isBundleOfESModules(bundle, bundleType) &&
+      // Prettier would remove the parentheses. Fast builds keep declarations
+      // so the coverage tools can identify each function.
+      needsCompression &&
         require('./plugins/start-functions-plugin').compileStartFunctionsEarly(),
       isBundleOfESModules(bundle, bundleType) && {
         name: 'exports-of-es-modules',

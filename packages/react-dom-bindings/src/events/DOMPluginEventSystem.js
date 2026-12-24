@@ -63,7 +63,7 @@ type DispatchListener = {
 };
 
 type DispatchEntry = {
-  event: ReactSyntheticEvent,
+  event: ReactSyntheticEvent | (() => void),
   listeners: Array<DispatchListener>,
 };
 
@@ -123,30 +123,34 @@ function extractEvents(
   // that might cause other unknown side-effects that we
   // can't foresee right now.
   if (shouldProcessPolyfillPlugins) {
-    switch (domEventName) {
-      case 'mouseover':
-      case 'mouseout':
-      case 'pointerover':
-      case 'pointerout':
-        EnterLeaveEventPlugin.extractEvents(
-          dispatchQueue,
-          domEventName,
-          targetInst,
-          nativeEvent,
-          nativeEventTarget,
-          eventSystemFlags,
-          targetContainer,
-        );
+    // Keep the larger plugins out of the code compiled for a first event
+    // unless they have work to do.
+    if (isEnterLeaveEvent(domEventName)) {
+      EnterLeaveEventPlugin.extractEvents(
+        dispatchQueue,
+        domEventName,
+        targetInst,
+        nativeEvent,
+        nativeEventTarget,
+        eventSystemFlags,
+        targetContainer,
+      );
     }
-    ChangeEventPlugin.extractEvents(
-      dispatchQueue,
-      domEventName,
-      targetInst,
-      nativeEvent,
-      nativeEventTarget,
-      eventSystemFlags,
-      targetContainer,
-    );
+    // Only a checkbox or radio button can fire onChange on a click.
+    if (
+      domEventName !== 'click' ||
+      (targetInst !== null && targetInst.elementType === 'input')
+    ) {
+      ChangeEventPlugin.extractEvents(
+        dispatchQueue,
+        domEventName,
+        targetInst,
+        nativeEvent,
+        nativeEventTarget,
+        eventSystemFlags,
+        targetContainer,
+      );
+    }
     SelectEventPlugin.extractEvents(
       dispatchQueue,
       domEventName,
@@ -316,8 +320,16 @@ function processDispatchQueueItemsInOrder(
 export function processDispatchQueue(dispatchQueue: DispatchQueue): void {
   for (let i = 0; i < dispatchQueue.length; i++) {
     const {event, listeners} = dispatchQueue[i];
-    processDispatchQueueItemsInOrder(event, listeners);
-    //  event system doesn't use pooling.
+    if (typeof event === 'function') {
+      // Internal work between handlers doesn't need a synthetic event.
+      try {
+        event();
+      } catch (error) {
+        reportGlobalError(error);
+      }
+    } else {
+      processDispatchQueueItemsInOrder(event, listeners);
+    }
   }
 }
 
@@ -516,6 +528,15 @@ function getHostParentOfContainer(
   return null;
 }
 
+function isEnterLeaveEvent(domEventName: DOMEventName): boolean {
+  return (
+    domEventName === 'mouseout' ||
+    domEventName === 'mouseover' ||
+    domEventName === 'pointerout' ||
+    domEventName === 'pointerover'
+  );
+}
+
 // Outside of a shadow root, the target of an event from inside is the element that has
 // the shadow root. This finds where it really comes from, because if that's in a portal,
 // the event already went through all of the portal's parents.
@@ -524,14 +545,9 @@ function getInstanceInShadowRoot(
   nativeEvent: AnyNativeEvent,
   target: any,
 ): null | Fiber {
-  if (
-    // EnterLeaveEventPlugin compares these with their relatedTarget, which is also an
-    // element outside of the shadow root.
-    domEventName === 'mouseout' ||
-    domEventName === 'mouseover' ||
-    domEventName === 'pointerout' ||
-    domEventName === 'pointerover'
-  ) {
+  // EnterLeaveEventPlugin compares these with their relatedTarget, which is also an
+  // element outside of the shadow root.
+  if (isEnterLeaveEvent(domEventName)) {
     return null;
   }
   const innerTarget: any = nativeEvent.composedPath()[0];
@@ -668,21 +684,6 @@ export function queueEvent(
   return event;
 }
 
-function addDispatchListener(
-  listeners: Array<DispatchListener>,
-  instance: null | Fiber,
-  listener: Function,
-  currentTarget: EventTarget,
-  inCapturePhase: boolean,
-): void {
-  const dispatchListener = {instance, listener, currentTarget};
-  if (inCapturePhase) {
-    listeners.unshift(dispatchListener);
-  } else {
-    listeners.push(dispatchListener);
-  }
-}
-
 // Finds the listeners between a target and its root, in the order in which they're
 // called. A plugin that emulates both phases passes the names for both.
 export function accumulateListeners(
@@ -692,6 +693,7 @@ export function accumulateListeners(
   accumulateTargetOnly: boolean,
 ): Array<DispatchListener> {
   const listeners: Array<DispatchListener> = [];
+  let captures: null | Array<DispatchListener> = null;
   let instance = targetFiber;
 
   while (instance !== null) {
@@ -705,7 +707,12 @@ export function accumulateListeners(
       if (captureName !== null) {
         const listener = getListener(instance, captureName);
         if (listener != null) {
-          addDispatchListener(listeners, instance, listener, stateNode, true);
+          // Collect both phases from the target up. Prepending each
+          // capture listener would move every listener collected so far.
+          if (captures === null) {
+            captures = bubbleName === null ? listeners : [];
+          }
+          captures.push({instance, listener, currentTarget: stateNode});
         }
       }
       if (
@@ -715,7 +722,7 @@ export function accumulateListeners(
       ) {
         const listener = getListener(instance, bubbleName);
         if (listener != null) {
-          addDispatchListener(listeners, instance, listener, stateNode, false);
+          listeners.push({instance, listener, currentTarget: stateNode});
         }
       }
     }
@@ -723,7 +730,13 @@ export function accumulateListeners(
     // continue to propagate through the React fiber tree to find other
     // listeners.
     if (accumulateTargetOnly || tag === HostRoot) {
-      return listeners;
+      if (captures === null) {
+        return listeners;
+      }
+      captures.reverse();
+      return captures === listeners || listeners.length === 0
+        ? captures
+        : captures.concat(listeners);
     }
     instance = instance.return;
   }
@@ -794,13 +807,7 @@ export function accumulateEnterLeaveListeners(
   ) {
     const listener = getListener(instance, reactName);
     if (listener != null) {
-      addDispatchListener(
-        listeners,
-        instance,
-        listener,
-        instance.stateNode,
-        false,
-      );
+      listeners.push({instance, listener, currentTarget: instance.stateNode});
     }
     instance = getParent(instance);
   }

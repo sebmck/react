@@ -18,12 +18,30 @@ import {
 import {isBeforeChange} from '../events/ReactDOMControlledComponent';
 import {isSelectionChanged} from './ReactDOMSelect';
 
+type Setter = (value: any) => void;
 type ValueTracker = {
+  setter: Setter,
+  [key: symbol]: string,
   getValue(): string,
   setValue(value: string | boolean): void,
 };
 interface ElementWithValueTracker extends HTMLInputElement {
   _valueTracker?: ?ValueTracker;
+}
+
+// The tracker is on the element, so keep its value out of JSON. The
+// methods can be shared without allocating two closures for each field.
+const trackedValue = Symbol();
+
+function getValue(this: ValueTracker): string {
+  return this[trackedValue];
+}
+
+function setValue(this: ValueTracker, value: any): void {
+  if (__DEV__) {
+    checkFormFieldValueStringCoercion(value);
+  }
+  this[trackedValue] = '' + value;
 }
 
 // A <textarea> also has a type, but it's always "textarea".
@@ -34,6 +52,69 @@ export function isCheckable(node: HTMLInputElement): boolean {
 
 export function getTrackedValue(node: HTMLInputElement): string {
   return isCheckable(node) ? (node.checked ? 'true' : 'false') : node.value;
+}
+
+// Avoid closing over the field. V8 can retain a setter after the page is removed.
+// Sharing the accessor lets the engine use the same shape for all the fields
+// with this property. Other windows and custom elements can have their own
+// accessors. A script can also replace just one of the pair.
+type TrackedDescriptor = {
+  get: () => any,
+  set: Setter,
+  enumerable: boolean | void,
+  configurable: boolean,
+};
+const trackedDescriptors: WeakMap<Setter, TrackedDescriptor> = new WeakMap();
+
+function getTrackedDescriptor(
+  get: () => any,
+  set: Setter,
+  enumerable: boolean | void,
+): TrackedDescriptor {
+  const cached = trackedDescriptors.get(set);
+  if (cached && cached.get === get) {
+    // Changing enumerability alone must not change which setter is tracked.
+    return cached.enumerable === enumerable ? cached : {...cached, enumerable};
+  }
+  function setTrackedValue(this: ElementWithValueTracker, value: any): void {
+    const tracker = this._valueTracker;
+    // A borrowed setter might write to a field that tracks another property.
+    if (!tracker || tracker.setter !== setTrackedValue) {
+      set.call(this, value);
+      return;
+    }
+    // Asking for the event is slow, and a commit can write many fields.
+    const event: any =
+      // eslint-disable-next-line react-internal/safe-string-coercion
+      '' + (get.call(this) as any) !== tracker.getValue() ? window.event : null;
+    if (
+      event &&
+      !event._reactHandled &&
+      event.target === this &&
+      wasChanged(this)
+    ) {
+      // A person changed the field, and a listener outside of React does it again
+      // before React knows. So the event remembers the value from before both.
+      event._reactValueBefore = getKnownValue(this, event);
+      event._reactField = this;
+    }
+    tracker.setValue(value);
+    if (isComposingIn(this) && this.value !== tracker.getValue()) {
+      // This ends the composition, and Chromium doesn't have an event for that.
+      forgetComposition();
+    }
+    set.call(this, value);
+    // The browser may have changed it, for example because a number is too high.
+    tracker.setValue(get.call(this));
+  }
+  const descriptor = {
+    get,
+    set: setTrackedValue,
+    configurable: true,
+    enumerable,
+  };
+  trackedDescriptors.set(set, descriptor);
+  return descriptor;
 }
 
 /**
@@ -63,58 +144,16 @@ export function track(
     return;
   }
   const {get, set} = descriptor;
-  // The functions below must not use `node`, only `this`. V8 can keep the setter of a removed
-  // field for as long as there's another field, and with it everything that it knows: the
-  // field, and the page that it was in.
-  let knownValue =
+  const knownValue =
     serverValue === null
       ? // eslint-disable-next-line react-internal/safe-string-coercion
         '' + (get.call(node) as any)
       : serverValue;
-  const setValue = (value: any) => {
-    if (__DEV__) {
-      checkFormFieldValueStringCoercion(value);
-    }
-    knownValue = '' + value;
-  };
-  Object.defineProperty(node, valueField, {
-    configurable: true,
-    enumerable: descriptor.enumerable,
-    get,
-    // $FlowFixMe[missing-local-annot]
-    // $FlowFixMe[missing-this-annot]
-    set: function (value) {
-      // Asking for the event is slow, and a commit can write many fields.
-      const event: any =
-        // eslint-disable-next-line react-internal/safe-string-coercion
-        '' + (get.call(this) as any) !== knownValue ? window.event : null;
-      if (
-        event &&
-        !event._reactHandled &&
-        event.target === this &&
-        wasChanged(this)
-      ) {
-        // A person changed the field, and a listener outside of React does it again
-        // before React knows. So the event remembers the value from before both.
-        event._reactValueBefore = getKnownValue(this);
-        event._reactField = this;
-      }
-      setValue(value);
-      if (isComposingIn(this) && this.value !== knownValue) {
-        // This ends the composition, and Chromium doesn't have an event for that.
-        forgetComposition();
-      }
-      set.call(this, value);
-      // The browser may have changed it, for example because a number is too high.
-      setValue(get.call(this));
-    },
-  });
-  node._valueTracker = {
-    getValue() {
-      return knownValue;
-    },
-    setValue,
-  };
+  const tracked = getTrackedDescriptor(get, set, descriptor.enumerable);
+  Object.defineProperty(node, valueField, tracked);
+  const tracker: ValueTracker = {setter: tracked.set, getValue, setValue};
+  tracker[trackedValue] = knownValue;
+  node._valueTracker = tracker;
 }
 
 /**
@@ -150,9 +189,9 @@ export function updateValueIfChanged(node: ElementWithValueTracker): boolean {
   }
 
   const nextValue = getTrackedValue(node);
-  if (nextValue !== getKnownValue(node)) {
-    const event: any = window.event;
-    if (event) {
+  const event: any = window.event;
+  if (nextValue !== getKnownValue(node, event)) {
+    if (event && event._reactField != null) {
       event._reactField = null;
     }
     tracker.setValue(nextValue);
@@ -172,14 +211,25 @@ export function isSameField(target: any, node: any): boolean {
 }
 
 export function hasSameField(fields: Set<any>, node: any): boolean {
-  return (
-    fields.size > 0 &&
-    Array.from(fields).some(field => isSameField(field, node))
-  );
+  if (fields.size === 0) {
+    return false;
+  }
+  if (fields.has(node)) {
+    return true;
+  }
+  // Only a radio button can be affected by another field's queued change.
+  if (node.type === 'radio') {
+    const iterator = fields.values();
+    for (let entry = iterator.next(); !entry.done; entry = iterator.next()) {
+      if (isSameField(entry.value, node)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
-function getKnownValue(node: any): string {
-  const event: any = window.event;
+function getKnownValue(node: any, event: any): string {
   return event && event._reactField === node
     ? event._reactValueBefore
     : node._valueTracker.getValue();
@@ -188,7 +238,7 @@ function getKnownValue(node: any): string {
 // Whether something else is in the field than what React knows about.
 export function wasChanged(node: any): boolean {
   return node._valueTracker
-    ? getKnownValue(node) !== getTrackedValue(node)
+    ? getKnownValue(node, window.event) !== getTrackedValue(node)
     : node.options !== undefined && isSelectionChanged(node);
 }
 

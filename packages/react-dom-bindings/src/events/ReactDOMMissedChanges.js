@@ -48,6 +48,10 @@ let hydratingEvent: any = null;
 export function setHydratingEvent(event: any): any {
   const previousEvent = hydratingEvent;
   hydratingEvent = event;
+  if (event === null && unwrittenFields.size > 0) {
+    // The browser event can stop before the field's handlers run.
+    setTimeout(restoreUnwrittenFields);
+  }
   return previousEvent;
 }
 
@@ -70,20 +74,47 @@ function isChangingNow(field: any): boolean {
   }
 }
 
+// A select's input event can hydrate it before the native change arrives.
+// Keep the selection until that event or replay it if the change never arrives.
+const waitingForChange: Set<any> = new Set();
+
+export function finishSelectChange(field: any): boolean {
+  return waitingForChange.delete(field);
+}
+
+function replaySelectChange(field: any): void {
+  if (finishSelectChange(field)) {
+    dispatchChangeEvent(field);
+  }
+  restoreUnwrittenFields();
+}
+
 export function queueChangeEvent(field: any): void {
   if (
     enableHydrationChangeEvent &&
     // For radio buttons, the change event only fires on the selected one.
-    (field.type !== 'radio' || field.checked) &&
-    !isChangingNow(field)
+    (field.type !== 'radio' || field.checked)
   ) {
-    missedChanges.add(field);
+    if (!isChangingNow(field)) {
+      missedChanges.add(field);
+    } else if (
+      field.nodeName === 'SELECT' &&
+      hydratingEvent.type === 'input' &&
+      !waitingForChange.has(field)
+    ) {
+      waitingForChange.add(field);
+      setTimeout(replaySelectChange, 0, field);
+    }
   }
 }
 
 // Whether the app still has to hear about a change of this field.
 export function hasMissedChange(node: any): boolean {
-  return isChangingNow(node) || hasSameField(missedChanges, node);
+  return (
+    isChangingNow(node) ||
+    (waitingForChange.size > 0 && waitingForChange.has(node)) ||
+    hasSameField(missedChanges, node)
+  );
 }
 
 function dispatchChangeEvent(field: any): void {

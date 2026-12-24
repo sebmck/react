@@ -89,6 +89,45 @@ describe('Activity Suspense', () => {
     return text;
   }
 
+  it('keeps the outer handler when a fallback in a visible Activity suspends', async () => {
+    const root = ReactNoop.createRoot();
+    let resolveContent;
+    let resolveFallback;
+    const content = new Promise(resolve => {
+      resolveContent = resolve;
+    });
+    const fallback = new Promise(resolve => {
+      resolveFallback = resolve;
+    });
+
+    function Read({promise}) {
+      return use(promise);
+    }
+
+    function App({mode}) {
+      return (
+        <Suspense fallback="Outer">
+          <Activity mode={mode}>
+            <Activity mode="visible">
+              <Suspense fallback={<Read promise={fallback} />}>
+                <Read promise={content} />
+              </Suspense>
+            </Activity>
+          </Activity>
+        </Suspense>
+      );
+    }
+
+    await act(() => root.render(<App mode="visible" />));
+    expect(root).toMatchRenderedOutput('Outer');
+    await act(() => resolveFallback('Inner'));
+    expect(root).toMatchRenderedOutput('Inner');
+    await act(() => root.render(<App mode="hidden" />));
+    await act(() => resolveContent('Content'));
+    await act(() => root.render(<App mode="visible" />));
+    expect(root).toMatchRenderedOutput('Content');
+  });
+
   it('basic example of suspending inside hidden tree', async () => {
     const root = ReactNoop.createRoot();
 
@@ -1564,6 +1603,76 @@ describe('Activity Suspense', () => {
         <suspensey-thing src="A" />
       </>,
     );
+  });
+
+  // @gate !persistent
+  test('keeps deferred and newly queued lanes when a delayed commit finishes', async () => {
+    const otherRoot = ReactNoop.createRoot();
+    let update;
+    function Child() {
+      const [text, setText] = useState('first');
+      update = setText;
+      return <Text text={text} />;
+    }
+    function App({image}) {
+      return (
+        <>
+          <span>
+            <Child />
+          </span>
+          <Text text="sibling" />
+          {image ? (
+            <ViewTransition>
+              <suspensey-thing src="A" timeout={100} />
+            </ViewTransition>
+          ) : null}
+        </>
+      );
+    }
+
+    await act(() => otherRoot.render(<Child />));
+    const updateDetached = update;
+    assertLog(['first']);
+    await act(() => otherRoot.render(null));
+    let defaultLane;
+    await act(() => {
+      ReactNoop.render(<App image={false} />);
+      defaultLane = ReactNoop.getRoot().pendingLanes;
+    });
+    assertLog(['first', 'sibling']);
+
+    await act(async () => {
+      ReactNoop.idleUpdates(() => ReactNoop.render(<App image={true} />));
+      const idleLane = ReactNoop.getRoot().pendingLanes;
+      // Wait until the span is complete so the new lane can't bubble
+      // through it as part of this render.
+      await waitFor(['first', 'sibling']);
+      ReactNoop.idleUpdates(() => update('second'));
+      Scheduler.unstable_flushAllWithoutAsserting();
+      expect(ReactNoop).toMatchRenderedOutput(
+        <>
+          <span>first</span>
+          sibling
+        </>,
+      );
+
+      // The other root's flush defers the idle update. The detached
+      // update has no root and still counts at the next commit.
+      ReactNoop.flushSync(() => otherRoot.render('other'));
+      updateDetached('detached');
+      startTransition(() => otherRoot.render('later'));
+      ReactNoop.resolveSuspenseyThing('A');
+      expect(ReactNoop.getRoot().pendingLanes).toBe(idleLane | defaultLane);
+    });
+    assertLog(['second']);
+    expect(ReactNoop).toMatchRenderedOutput(
+      <>
+        <span>second</span>
+        sibling
+        <suspensey-thing src="A" />
+      </>,
+    );
+    expect(otherRoot).toMatchRenderedOutput('later');
   });
 
   test('update to a hidden tree is revealed with its batch when its lane is updated again during the render', async () => {

@@ -51,10 +51,53 @@ const OffscreenLane = 1 << 29;
 const HookLayout = 0b0100;
 const HookPassive = 0b1000;
 
+const HasInlineRefMode = 1 << 11;
+const HasUpdateQueueMode = 1 << 13;
+const HasDependenciesMode = 1 << 14;
+const ContextConsumer = 9;
+
+const isFunctionQueueTag = tag =>
+  tag === FunctionComponent ||
+  tag === SimpleMemoComponent ||
+  tag === ForwardRef;
+const isFunctionDepTag = tag =>
+  isFunctionQueueTag(tag) || tag === ContextConsumer;
+
 const readField = (object, name) => object[name];
 
+function readFiberField(fiber, name, read) {
+  const value = read(fiber, name);
+  if (value !== undefined) {
+    return value;
+  }
+  const {tag, mode} = fiber;
+  if (name === 'type') {
+    return tag === SimpleMemoComponent && fiber.elementType != null
+      ? fiber.elementType.type
+      : fiber.elementType;
+  }
+  if (name === 'ref') {
+    return (mode & HasInlineRefMode) !== 0 ? fiber.memoizedState : null;
+  }
+  if (name === 'updateQueue') {
+    return isFunctionQueueTag(tag) && (mode & HasUpdateQueueMode) !== 0
+      ? fiber.stateNode
+      : null;
+  }
+  if (name === 'dependencies') {
+    if (!isFunctionDepTag(tag) || (mode & HasDependenciesMode) === 0) {
+      return null;
+    }
+    return (mode & HasUpdateQueueMode) !== 0
+      ? read(fiber.stateNode, 'dependencies')
+      : fiber.stateNode;
+  }
+  return value;
+}
+
 function describe(fiber, read) {
-  const {type, key, tag} = fiber;
+  const {key, tag} = fiber;
+  const type = readFiberField(fiber, 'type', read);
   const name =
     typeof type === 'string'
       ? type
@@ -69,13 +112,13 @@ function describe(fiber, read) {
 // What the fiber has to say about itself, from what it has.
 function getExpectedFlags(fiber, read) {
   let flags = 0;
-  const dependencies = read(fiber, 'dependencies');
+  const dependencies = readFiberField(fiber, 'dependencies', read);
   if (dependencies !== null && read(dependencies, 'firstContext') !== null) {
     flags |= ContextStatic;
   }
   const {tag} = fiber;
   // All others ignore it, or get it as an argument.
-  if (HAS_REF.has(tag) && read(fiber, 'ref') !== null) {
+  if (HAS_REF.has(tag) && readFiberField(fiber, 'ref', read) !== null) {
     flags |= LayoutStatic;
   }
   if (tag === SuspenseComponent && read(fiber, 'memoizedState') !== null) {
@@ -107,7 +150,7 @@ function getExpectedFlags(fiber, read) {
     tag === ForwardRef ||
     tag === SimpleMemoComponent
   ) {
-    const updateQueue = read(fiber, 'updateQueue');
+    const updateQueue = readFiberField(fiber, 'updateQueue', read);
     const last = updateQueue === null ? null : read(updateQueue, 'lastEffect');
     if (last !== null) {
       let effect = last;
@@ -185,7 +228,7 @@ function getWaitingLanes(fiber, pendingLanes, read) {
     }
     case ClassComponent:
     case HostRoot: {
-      const updateQueue = read(fiber, 'updateQueue');
+      const updateQueue = readFiberField(fiber, 'updateQueue', read);
       return updateQueue === null
         ? 0
         : getLanesOfUpdates(read(updateQueue, 'queue').pending, read) |
@@ -264,14 +307,15 @@ function mayRead(fiber, read) {
 
 // Whether something is shown with the value that a context had before.
 function hasOldValue(fiber, read) {
-  const dependencies = read(fiber, 'dependencies');
+  const dependencies = readFiberField(fiber, 'dependencies', read);
   let item = dependencies === null ? null : read(dependencies, 'firstContext');
   for (; item !== null; item = item.next) {
     // A provider can have its context as a child, and then reads its own value.
     let provider = fiber;
     while (
       provider !== null &&
-      (provider.tag !== ContextProvider || provider.type !== item.context)
+      (provider.tag !== ContextProvider ||
+        readFiberField(provider, 'type', read) !== item.context)
     ) {
       provider = provider.return;
     }

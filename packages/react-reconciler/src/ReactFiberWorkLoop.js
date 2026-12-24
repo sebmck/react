@@ -15,6 +15,8 @@ import type {Lanes, Lane} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {
   BoundaryReveal,
+  RetryCache,
+  RetryQueue,
   SuspenseListRenderState,
   SuspenseState,
 } from './ReactFiberSuspenseComponent';
@@ -102,6 +104,7 @@ import {
   preloadInstance,
   preloadResource,
   supportsHydration,
+  supportsDirectTextChildren,
   setCurrentUpdatePriority,
   getCurrentUpdatePriority,
   resolveUpdatePriority,
@@ -121,15 +124,16 @@ import {
   hydration,
 } from './ReactFiberHydrationContext';
 import {
+  HasAnyRefMode,
   NoMode,
   ProfileMode,
+  SuspenseyImagesMode,
   StrictLegacyMode,
   StrictEffectsMode,
 } from './ReactTypeOfMode';
 import {
   HostRoot,
   ClassComponent,
-  ActivityComponent,
   SuspenseComponent,
   SuspenseListComponent,
   OffscreenComponent,
@@ -146,6 +150,7 @@ import {
   Incomplete,
   StoreConsistency,
   HostEffectMask,
+  HostUpdate,
   StaticMask,
   ForceClientRender,
   BeforeMutationMask,
@@ -280,6 +285,7 @@ import {
 import {
   enqueueConcurrentRenderForLane,
   finishQueueingConcurrentUpdates,
+  resetUpdatePaths,
   getConcurrentlyUpdatedLanesForRoot,
 } from './ReactFiberConcurrentUpdates';
 
@@ -421,9 +427,15 @@ import {repairPage} from './ReactFiberMutationTracking';
 import type {PausedRender} from './ReactFiberPausedRender';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
+  getFiberRef,
+  getFiberRenderId,
+  getFiberType,
+  getFiberUpdateQueue,
   getParentOfChildren,
   getPermanentFiber,
   markTreeUnsettled,
+  setFiberDeletions,
+  setFiberUpdateQueue,
   warnIfPermanentFibersPointElsewhereInDEV,
 } from './ReactFiberPermanentFiber';
 import {
@@ -441,8 +453,10 @@ import {
   markCaptured,
   markThrew,
   markUnwound,
+  nextResumedSibling,
   pauseRender,
   keepFinishedRetry,
+  pingKeptChild,
   releasePausedRendersOnCommit,
   startRender,
   keepMemoCache,
@@ -455,6 +469,7 @@ export const NoContext = /*             */ 0b000;
 const BatchedContext = /*               */ 0b001;
 export const RenderContext = /*         */ 0b010;
 export const CommitContext = /*         */ 0b100;
+const StableEffectsContext = /*        */ 0b1000;
 
 type RootExitStatus = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 const RootInProgress = 0;
@@ -1280,13 +1295,31 @@ function hasOtherErrors(
   if (errorsAlone === null) {
     return false;
   }
-  const expected = errorsTogether.map(getMountedSource);
+  if (errorsAlone.length > errorsTogether.length) {
+    return true;
+  }
+  if (errorsAlone.length === 0) {
+    return false;
+  }
+  if (errorsTogether.length === 1) {
+    return (
+      getMountedSource(errorsTogether[0]) !== getMountedSource(errorsAlone[0])
+    );
+  }
+  // Several newly mounted boundaries can fail under the same parent. Count
+  // each occurrence so we can match them without repeatedly splicing a list.
+  const expected = new Map<Fiber | null, number>();
+  for (let i = 0; i < errorsTogether.length; i++) {
+    const source = getMountedSource(errorsTogether[i]);
+    expected.set(source, (expected.get(source) || 0) + 1);
+  }
   for (let i = 0; i < errorsAlone.length; i++) {
-    const index = expected.indexOf(getMountedSource(errorsAlone[i]));
-    if (index === -1) {
+    const source = getMountedSource(errorsAlone[i]);
+    const count = expected.get(source);
+    if (count === undefined || count === 0) {
       return true;
     }
-    expected.splice(index, 1);
+    expected.set(source, count - 1);
   }
   return false;
 }
@@ -1913,6 +1946,9 @@ function commitWithPriority<R>(
   ReactSharedInternals.T = null;
   setCurrentUpdatePriority(DiscreteEventPriority);
   executionContext |= CommitContext;
+  if ((phase as mixed) === commitLayoutEffects) {
+    executionContext |= StableEffectsContext;
+  }
   try {
     return phase(a, b, c, d);
   } finally {
@@ -2010,6 +2046,15 @@ export function isAlreadyRendering(): boolean {
   // Used by the renderer to print a warning if certain APIs are called from
   // the wrong context, and for profiling warnings.
   return (executionContext & (RenderContext | CommitContext)) !== NoContext;
+}
+
+// Mutation and passive unmount can detach fibers. By the time layout or
+// passive mount effects run, all parent links are stable for that phase.
+export function canShareUpdatePaths(): boolean {
+  return (
+    !isAlreadyRendering() ||
+    (executionContext & StableEffectsContext) !== NoContext
+  );
 }
 
 export function isInvalidExecutionContextForEventFunction(): boolean {
@@ -2135,7 +2180,7 @@ function pauseForHydration(
   }
   const render = getPausableRender(root, lanes);
   if (render !== null) {
-    pauseRender(root, render, unitOfWork);
+    pauseRender(root, render, unitOfWork, NoLanes);
   }
 }
 
@@ -2154,7 +2199,7 @@ export function discardUncommittedRenders(root: FiberRoot): void {
 // no matter which root that's for. A finished one is only replaced by another
 // render of the same root.
 /** @noinline */
-function pauseUncommittedRenders(root: FiberRoot): void {
+function pauseUncommittedRenders(root: FiberRoot, lanes: Lanes): void {
   const interruptedRoot = workInProgressRoot;
   if (interruptedRoot !== null && workInProgress !== null) {
     const interrupted = getPausableRender(
@@ -2162,7 +2207,7 @@ function pauseUncommittedRenders(root: FiberRoot): void {
       workInProgressRootRenderLanes,
     );
     if (interrupted !== null) {
-      pauseRender(interruptedRoot, interrupted, workInProgress);
+      pauseRender(interruptedRoot, interrupted, workInProgress, NoLanes);
     }
     // $FlowFixMe[invalid-compare] it's null in an app that never hydrates.
     if (hydration !== null && workInProgressSuspendedReason === NotSuspended) {
@@ -2174,6 +2219,8 @@ function pauseUncommittedRenders(root: FiberRoot): void {
     root.finishedRender = null;
     if (
       includesOnlyRetries(finished.lanes) &&
+      // A nested fallback can still resume siblings at their checkpoints.
+      (finished.boundaries === undefined || finished.boundaries.size === 0) &&
       // A deferred value in there would only get its next value once this commits.
       finished.deferredLane === NoLane &&
       !changesWhatShows(finished.root)
@@ -2181,7 +2228,7 @@ function pauseUncommittedRenders(root: FiberRoot): void {
       // Everything that it rendered is behind a fallback. The next retry finds it there.
       keepFinishedRetry(finished);
     } else {
-      pauseRender(root, finished, null);
+      pauseRender(root, finished, null, lanes);
     }
   }
 }
@@ -2453,7 +2500,7 @@ function prepareFreshStack(
     markReplacedLanes(root, workInProgressRootRenderLanes, lanes);
   }
   if (workInProgress !== null || root.finishedRender !== null) {
-    pauseUncommittedRenders(root);
+    pauseUncommittedRenders(root, lanes);
   }
   resetWorkInProgressStack();
   popProvidersInside(null);
@@ -2486,7 +2533,12 @@ function prepareFreshStack(
   }
   workInProgressRootIsPrerendering = checkIfRootIsPrerendering(root, lanes);
   workInProgressRootDidAttachPingListener = false;
-  workInProgressRootExitStatus = RootInProgress;
+  // The resumed retry can still include fallbacks from its last attempt.
+  // A completed sibling skipped by this retry still shows a fallback.
+  workInProgressRootExitStatus =
+    resumed !== null && resumed.boundaries.size > 0
+      ? RootSuspended
+      : RootInProgress;
   workInProgressRootInterleavedUpdatedLanes = NoLanes;
   workInProgressRootSkippedLanes =
     resumed !== null ? resumed.skippedLanes : NoLanes;
@@ -2926,6 +2978,13 @@ function continueAfterSuspending(
   } else {
     switch (reason) {
       case SuspendedOnImmediate: {
+        // During a prerender we may hit the same pending promise on
+        // every retry. We've already given it a chance to resolve in
+        // a microtask and subscribed to it for these lanes. Keep
+        // warming the siblings behind the fallback in this task.
+        if (isRetryingPendingPromise(root, thrownValue as any, lanes)) {
+          break;
+        }
         // If this fiber just suspended, it's possible the data is already
         // cached. Yield to the main thread to give it a chance to ping. If
         // it does, we can retry immediately without unwinding the stack.
@@ -2957,8 +3016,8 @@ function continueAfterSuspending(
             // Assigning this to a constant so Flow knows the binding won't
             // be mutated by `preloadInstance`.
             const hostFiber = unitOfWork;
-            const type = hostFiber.type;
-            const props = hostFiber.pendingProps;
+            const type = hostFiber.elementType;
+            const props = hostFiber.memoizedProps;
             const isReady = resource
               ? preloadResource(resource)
               : preloadInstance(hostFiber.stateNode, type, props);
@@ -3022,6 +3081,7 @@ function renderRoot(
 ): RootExitStatus {
   const prevExecutionContext = executionContext;
   executionContext |= RenderContext;
+  resetUpdatePaths();
   const prevDispatcher = pushDispatcher(root.containerInfo);
   const prevAsyncDispatcher = pushAsyncDispatcher();
 
@@ -3196,7 +3256,7 @@ function continueResumedWork(unitOfWork: Fiber): boolean {
       if (
         unitOfWork.child !== null &&
         // Otherwise it shares its children with the permanent fiber.
-        unitOfWork.child.renderId === unitOfWork.renderId
+        getFiberRenderId(unitOfWork.child) === getFiberRenderId(unitOfWork)
       ) {
         workInProgress = unitOfWork.child;
       } else {
@@ -3212,8 +3272,60 @@ function continueResumedWork(unitOfWork: Fiber): boolean {
   return false;
 }
 
+// A text-only update has no child context to push or pop, or any child
+// effects to bubble. Keep the props comparison and DOM writes in commit.
+// A mount never needs to compile this path.
+/** @noinline */
+function tryUpdateTextLeaf(current: Fiber, unitOfWork: Fiber): boolean {
+  if (
+    current.child !== null ||
+    current.subtreeFlags !== NoFlags ||
+    current.childLanes !== NoLanes ||
+    ((current.mode | unitOfWork.mode) & HasAnyRefMode) !== NoMode ||
+    unitOfWork.memoizedState !== null ||
+    unitOfWork.stateNode === null ||
+    unitOfWork.memoizedProps === current.memoizedProps ||
+    (unitOfWork.flags & ~StaticMask) !== NoFlags ||
+    resumedRender !== null ||
+    getIsHydrating() ||
+    (unitOfWork.mode & SuspenseyImagesMode) !== NoMode
+  ) {
+    return false;
+  }
+  const children = unitOfWork.memoizedProps.children;
+  if (
+    typeof children !== 'string' &&
+    typeof children !== 'number' &&
+    typeof children !== 'bigint'
+  ) {
+    return false;
+  }
+  unitOfWork.lanes = NoLanes;
+  unitOfWork.flags = (unitOfWork.flags & ~MaySuspendCommit) | HostUpdate;
+  const sibling = unitOfWork.sibling;
+  if (sibling !== null) {
+    workInProgress = sibling;
+  } else {
+    const parent: Fiber = unitOfWork.return as any;
+    workInProgress = parent;
+    completeUnitOfWork(parent);
+  }
+  return true;
+}
+
 function performUnitOfWork(unitOfWork: Fiber): void {
   if (resumedRender !== null && continueResumedWork(unitOfWork)) {
+    return;
+  }
+  if (
+    supportsDirectTextChildren &&
+    !enableProfilerTimer &&
+    !__DEV__ &&
+    unitOfWork.tag === HostComponent &&
+    unitOfWork.alternate !== null &&
+    unitOfWork.child === null &&
+    tryUpdateTextLeaf(unitOfWork.alternate, unitOfWork)
+  ) {
     return;
   }
   continueWith(unitOfWork, beginUnitOfWork(unitOfWork));
@@ -3258,7 +3370,6 @@ function beginUnitOfWork(unitOfWork: Fiber): Fiber | null {
 
 // Called after a unit of work began. `next` is its first child.
 function continueWith(unitOfWork: Fiber, next: Fiber | null): void {
-  unitOfWork.memoizedProps = unitOfWork.pendingProps;
   const current = unitOfWork.alternate;
   if (
     next === null ||
@@ -3305,12 +3416,12 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
       // TODO: Consider moving this switch statement into that module. Also,
       // could maybe use this as an opportunity to say `use` doesn't work with
       // `defaultProps` :)
-      const Component = unitOfWork.type;
+      const Component = getFiberType(unitOfWork);
       let context: any;
       next = replayFunctionComponent(
         current,
         unitOfWork,
-        unitOfWork.pendingProps,
+        unitOfWork.memoizedProps,
         Component,
         context,
         entangledRenderLanes,
@@ -3322,13 +3433,13 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
       // TODO: Consider moving this switch statement into that module. Also,
       // could maybe use this as an opportunity to say `use` doesn't work with
       // `defaultProps` :)
-      const Component = unitOfWork.type.render;
+      const Component = getFiberType(unitOfWork).render;
       next = replayFunctionComponent(
         current,
         unitOfWork,
-        unitOfWork.pendingProps,
+        unitOfWork.memoizedProps,
         Component,
-        unitOfWork.ref,
+        getFiberRef(unitOfWork),
         entangledRenderLanes,
       );
       break;
@@ -3374,6 +3485,28 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
   }
 
   return next;
+}
+
+// A ping can interrupt the shell's scheduled prerender. If an existing
+// fallback suspends again, waiting for the throttled commit would postpone
+// the first read of siblings that changed in the meantime.
+function hasPendingShellPrerender(root: FiberRoot): boolean {
+  if (!includesOnlyRetries(workInProgressRootRenderLanes)) {
+    return false;
+  }
+  const shell = getShellBoundary();
+  const current = getCurrentFallback(shell);
+  const handler = getSuspenseHandler();
+  return (
+    current !== null &&
+    handler !== shell &&
+    getCurrentFallback(handler) !== null &&
+    includesRetryLane(
+      current.lanes &
+        root.suspendedLanes &
+        ~(root.pingedLanes | root.warmLanes),
+    )
+  );
 }
 
 function throwAndUnwindWorkLoop(
@@ -3450,7 +3583,8 @@ function throwAndUnwindWorkLoop(
       // Check whether this is a prerender
       !workInProgressRootIsPrerendering &&
       // Offscreen rendering is also a form of speculative rendering
-      !includesSomeLane(workInProgressRootRenderLanes, OffscreenLane)
+      !includesSomeLane(workInProgressRootRenderLanes, OffscreenLane) &&
+      !hasPendingShellPrerender(root)
     ) {
       // This is not a prerender. Skip the siblings during this render. A
       // separate prerender will be scheduled for later.
@@ -3541,12 +3675,13 @@ function panicOnRootError(root: FiberRoot, error: mixed) {
 
 function beginAgain(unitOfWork: Fiber): void {
   resetDuration(unitOfWork);
-  const {flags, memoizedState, updateQueue} = unitOfWork;
+  const {flags, memoizedState} = unitOfWork;
+  const updateQueue = getFiberUpdateQueue(unitOfWork);
   keepMemoCache(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
   if (rendersWithKeptHooks(unitOfWork)) {
     unitOfWork.memoizedState = memoizedState;
-    unitOfWork.updateQueue = updateQueue;
+    setFiberUpdateQueue(unitOfWork, updateQueue);
   }
   // The parent set this, and may not render again.
   unitOfWork.flags |= flags & PlacementDEV;
@@ -3554,8 +3689,9 @@ function beginAgain(unitOfWork: Fiber): void {
 
 // Moves on from a node that was completed before the render was interrupted.
 function completeResumedUnitOfWork(unitOfWork: Fiber): void {
-  if (unitOfWork.sibling !== null) {
-    workInProgress = unitOfWork.sibling;
+  const sibling = nextResumedSibling(unitOfWork, entangledRenderLanes);
+  if (sibling !== null) {
+    workInProgress = sibling;
   } else {
     const returnFiber: Fiber = unitOfWork.return as any;
     workInProgress = returnFiber;
@@ -3688,7 +3824,7 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
         returnFiber.tag !== SuspenseListComponent ||
         (returnFiber.flags & ShouldCapture) === NoFlags
       ) {
-        returnFiber.deletions = null;
+        setFiberDeletions(returnFiber, null);
       } // Otherwise it goes on without the new row, and doesn't look at its children again.
     }
 
@@ -4017,6 +4153,19 @@ function commitRoot(
   if (lanesOfRunningActions !== NoLanes) {
     pingLanesWhenActionsFinish(root);
   }
+  if (
+    root.pingTarget !== null &&
+    root.pendingLanes === NoLanes &&
+    finishedWork.tag === HostRoot &&
+    (finishedWork.memoizedState as RootState).element === null
+  ) {
+    // Even after an unmount, an async action may need to ping a skipped
+    // update. Disconnect only once the root is empty and its work is done.
+    // A later render can wait on the same data again.
+    root.pingTarget.current = null;
+    root.pingTarget = null;
+    root.pingCache = null;
+  }
   releasePausedRendersOnCommit(root);
 
   // Reset this before firing side effects so we can detect recursive updates.
@@ -4211,10 +4360,7 @@ function flushAfterMutationEffects(): void {
     return;
   }
   pendingEffectsStatus = NO_PENDING_EFFECTS;
-  const root = pendingEffectsRoot;
-  const finishedWork = pendingFinishedWork;
-  const lanes = pendingEffectsLanes;
-  commitAfterMutationEffects(root, finishedWork, lanes);
+  commitAfterMutationEffects(pendingFinishedWork);
   pendingEffectsStatus = PENDING_SPAWNED_WORK;
 }
 
@@ -4415,11 +4561,12 @@ function runViewTransitionEvents(
   transition: RunningViewTransition | null,
 ): void {
   const pendingEvents = pendingViewTransitionEvents;
-  const types = pendingTransitionTypes || [];
+  const transitionTypes = pendingTransitionTypes;
   pendingTransitionTypes = null;
   if (pendingEvents !== null) {
     pendingViewTransitionEvents = null;
     if (transition !== null) {
+      const types = transitionTypes || [];
       for (let i = 0; i < pendingEvents.length; i++) {
         const viewTransitionEvent = pendingEvents[i];
         const cleanup = viewTransitionEvent(types);
@@ -4834,18 +4981,20 @@ export function flushPendingEffects(): boolean {
 }
 
 function schedulePassiveEffects(): void {
-  scheduleCallback(NormalSchedulerPriority, () => {
-    if (enableProfilerTimer && enableComponentPerformanceTrack) {
-      // Track the currently executing event if there is one so we can ignore this
-      // event when logging events.
-      trackSchedulerEvent();
-    }
-    if (pendingDelayedCommitReason === IMMEDIATE_COMMIT) {
-      pendingDelayedCommitReason = DELAYED_PASSIVE_COMMIT;
-    }
-    flushPassiveEffects();
-    return null;
-  });
+  scheduleCallback(NormalSchedulerPriority, flushScheduledPassiveEffects);
+}
+
+function flushScheduledPassiveEffects(): null {
+  if (enableProfilerTimer && enableComponentPerformanceTrack) {
+    // Track the currently executing event if there is one so we can ignore this
+    // event when logging events.
+    trackSchedulerEvent();
+  }
+  if (pendingDelayedCommitReason === IMMEDIATE_COMMIT) {
+    pendingDelayedCommitReason = DELAYED_PASSIVE_COMMIT;
+  }
+  flushPassiveEffects();
+  return null;
 }
 
 function flushPassiveEffects(): boolean {
@@ -4928,12 +5077,8 @@ function flushPassiveEffectsImpl() {
   executionContext |= CommitContext;
 
   commitPassiveUnmountEffects(root.current);
-  commitPassiveMountEffects(
-    root,
-    root.current,
-    lanes,
-    pendingEffectsRenderEndTime,
-  );
+  executionContext |= StableEffectsContext;
+  commitPassiveMountEffects(root.current, lanes, pendingEffectsRenderEndTime);
 
   if (enableSchedulingProfiler) {
     markPassiveEffectsStopped();
@@ -5051,7 +5196,7 @@ export function captureCommitPhaseError(
       captureCommitPhaseErrorOnRoot(fiber, sourceFiber, error);
       return;
     } else if (fiber.tag === ClassComponent) {
-      const ctor = fiber.type;
+      const ctor = getFiberType(fiber);
       const instance = fiber.stateNode;
       if (
         typeof ctor.getDerivedStateFromError === 'function' ||
@@ -5087,6 +5232,83 @@ export function captureCommitPhaseError(
   }
 }
 
+function isRetryingPendingPromise(
+  root: FiberRoot,
+  wakeable: Wakeable,
+  lanes: Lanes,
+): boolean {
+  if (!workInProgressRootIsPrerendering || getIsHydrating()) {
+    return false;
+  }
+  const isRetry = includesOnlyRetries(lanes);
+  if (
+    !isRetry &&
+    (workInProgressRootExitStatus !== RootSuspendedWithDelay ||
+      !includesOnlyTransitions(lanes))
+  ) {
+    return false;
+  }
+  const shell = getShellBoundary();
+  if (shell === null || shell.tag !== SuspenseComponent) {
+    return false;
+  }
+  if (getCurrentFallback(shell) !== null) {
+    // A transition can revisit its own pending promise before the hidden
+    // tree has retried. Only skip the yield if we're retrying or picked up
+    // retry work from the hidden tree's base lanes.
+    return (
+      (isRetry || includesRetryLane(entangledRenderLanes)) &&
+      hasPingListener(root, wakeable, lanes)
+    );
+  }
+  // A delayed transition can replace the boundary showing the fallback.
+  // If another render shares its first pending promise, yielding for each
+  // sibling can postpone new requests until a throttled retry commits.
+  const pingCache = root.pingCache;
+  if (
+    isRetry ||
+    shell.alternate !== null ||
+    pingCache === null ||
+    !includesRetryLane(root.pendingLanes & ~root.suspendedLanes)
+  ) {
+    return false;
+  }
+  const queue: RetryQueue | null = getFiberUpdateQueue(shell) as any;
+  const first = queue === null ? null : queue.first;
+  const threads = pingCache.get(first === null ? wakeable : first);
+  return (
+    typeof threads === 'object' &&
+    threads.has(lanes) &&
+    (first === null || hasPingListener(root, wakeable, lanes))
+  );
+}
+
+function getCurrentFallback(boundary: Fiber | null): Fiber | null {
+  if (boundary === null || boundary.tag !== SuspenseComponent) {
+    return null;
+  }
+  const current = boundary.alternate;
+  const state: SuspenseState | null =
+    current === null ? null : current.memoizedState;
+  return state !== null && state.dehydrated === null ? current : null;
+}
+
+export function hasPingListener(
+  root: FiberRoot,
+  wakeable: Wakeable,
+  lanes: Lanes,
+): boolean {
+  const pingCache = root.pingCache;
+  if (pingCache === null) {
+    return false;
+  }
+  const threadIDs = pingCache.get(wakeable);
+  return (
+    threadIDs === lanes ||
+    (typeof threadIDs === 'object' && threadIDs.has(lanes))
+  );
+}
+
 export function attachPingListener(
   root: FiberRoot,
   wakeable: Wakeable,
@@ -5116,24 +5338,32 @@ function addPingListener(
   // We only need to do this in concurrent mode. Legacy Suspense always
   // commits fallbacks synchronously, so there are no pings.
   let pingCache = root.pingCache;
-  let threadIDs;
   if (pingCache === null) {
     pingCache = root.pingCache = new WeakMap();
-    threadIDs = new Set<mixed>();
-    pingCache.set(wakeable, threadIDs);
-  } else {
-    threadIDs = pingCache.get(wakeable);
-    if (threadIDs === undefined) {
-      threadIDs = new Set();
-      pingCache.set(wakeable, threadIDs);
+  }
+  // Most promises are read in a single render. Only allocate a set when
+  // another combination of lanes suspends on the same promise.
+  const threadIDs = pingCache.get(wakeable);
+  if (threadIDs === undefined) {
+    pingCache.set(wakeable, lanes);
+  } else if (typeof threadIDs === 'number') {
+    if (threadIDs === lanes) {
+      return false;
     }
+    pingCache.set(wakeable, new Set([threadIDs, lanes]));
+  } else {
+    if (threadIDs.has(lanes)) {
+      return false;
+    }
+    threadIDs.add(lanes);
   }
-  if (threadIDs.has(lanes)) {
-    return false;
+  // A data cache can keep a promise pending beyond the lifetime of a root.
+  // Its listeners share a reference we can clear when the root unmounts.
+  let target = root.pingTarget;
+  if (target === null) {
+    target = root.pingTarget = {current: root};
   }
-  // Memoize using the thread ID to prevent redundant listeners.
-  threadIDs.add(lanes);
-  const ping = pingSuspendedRoot.bind(null, root, wakeable, lanes);
+  const ping = pingSuspendedRoot.bind(null, target, wakeable, lanes);
   if (enableUpdaterTracking) {
     if (isDevToolsPresent) {
       // If we have pending work still, restore the original updaters
@@ -5178,10 +5408,14 @@ export function attachContextPreservingListener(
 }
 
 function pingSuspendedRoot(
-  root: FiberRoot,
+  target: {current: FiberRoot | null},
   wakeable: Wakeable,
   pingedLanes: Lanes,
 ) {
+  const root = target.current;
+  if (root === null) {
+    return;
+  }
   if (root === rootWithoutSiblings) {
     rootWithoutSiblings = null;
   }
@@ -5190,6 +5424,7 @@ function pingSuspendedRoot(
     // The wakeable resolved, so we no longer need to memoize, because it will
     // never be thrown again.
     pingCache.delete(wakeable);
+    pingKeptChild(wakeable);
   }
 
   markRootPinged(root, pingedLanes);
@@ -5334,50 +5569,25 @@ export function retryDehydratedSuspenseBoundary(boundaryFiber: Fiber) {
 }
 
 export function resolveRetryWakeable(
-  boundaryFiber: Fiber,
+  cache: RetryCache,
   // Whether the boundary wasn't hydrated when it began to wait for this.
   wasDehydrated: boolean,
   wakeable: Wakeable,
 ) {
-  let retryLane: Lane = NoLane; // Default
-  let retryCache: WeakSet<Wakeable> | Set<Wakeable> | null;
-  switch (boundaryFiber.tag) {
-    case ActivityComponent:
-    case SuspenseComponent:
-      retryCache = boundaryFiber.stateNode;
-      const suspenseState: null | SuspenseState | ActivityState =
-        boundaryFiber.memoizedState;
-      if (suspenseState !== null && wasDehydrated) {
-        retryLane = suspenseState.retryLane;
-      }
-      break;
-    case SuspenseListComponent:
-      retryCache = boundaryFiber.stateNode;
-      break;
-    case OffscreenComponent: {
-      const instance: OffscreenInstance | null = boundaryFiber.stateNode;
-      if (instance === null) {
-        // The boundary was deleted before the wakeable resolved. Deletion
-        // detaches the stateNode, so there's nothing to retry.
-        return;
-      }
-      retryCache = instance._retryCache;
-      break;
+  const {boundary, wakeables} = cache;
+  if (boundary === null || wakeables === null) {
+    // The boundary was deleted before the data arrived.
+    return;
+  }
+  wakeables.delete(wakeable);
+  let retryLane: Lane = NoLane;
+  if (wasDehydrated) {
+    const state: SuspenseState | ActivityState | null = boundary.memoizedState;
+    if (state !== null) {
+      retryLane = state.retryLane;
     }
-    default:
-      throw new Error(
-        'Pinged unknown suspense boundary type. ' +
-          'This is probably a bug in React.',
-      );
   }
-
-  if (retryCache !== null) {
-    // The wakeable resolved, so we no longer need to memoize, because it will
-    // never be thrown again.
-    retryCache.delete(wakeable);
-  }
-
-  retryTimedOutBoundary(boundaryFiber, retryLane);
+  retryTimedOutBoundary(boundary, retryLane);
 }
 
 export function throwIfInfiniteUpdateLoopDetected() {
@@ -5418,7 +5628,6 @@ function flushRenderPhaseStrictModeWarningsInDEV() {
 }
 
 function recursivelyTraverseAndDoubleInvokeEffectsInDEV(
-  root: FiberRoot,
   parentFiber: Fiber,
   isInStrictMode: boolean,
 ) {
@@ -5429,19 +5638,19 @@ function recursivelyTraverseAndDoubleInvokeEffectsInDEV(
   }
   let child = parentFiber.child;
   while (child !== null) {
-    doubleInvokeEffectsInDEVIfNecessary(root, child, isInStrictMode);
+    doubleInvokeEffectsInDEVIfNecessary(child, isInStrictMode);
     child = child.sibling;
   }
 }
 
 // Unconditionally disconnects and connects passive and layout effects.
-function doubleInvokeEffectsOnFiber(root: FiberRoot, fiber: Fiber) {
+function doubleInvokeEffectsOnFiber(fiber: Fiber) {
   setIsStrictModeForDevtools(true);
   try {
     disappearLayoutEffectsForDEVValidation(fiber);
     disconnectPassiveEffect(fiber, false);
-    reappearLayoutEffectsForDEVValidation(root, fiber.alternate, fiber);
-    reconnectPassiveEffects(root, fiber, NoLanes, false, 0);
+    reappearLayoutEffectsForDEVValidation(fiber.alternate, fiber);
+    reconnectPassiveEffects(fiber, NoLanes, false, 0);
   } finally {
     setIsStrictModeForDevtools(false);
   }
@@ -5449,30 +5658,26 @@ function doubleInvokeEffectsOnFiber(root: FiberRoot, fiber: Fiber) {
 
 // Finds Strict Mode in a tree that has just mounted. Its fibers have no flags that
 // say so, because only the one at the top was inserted.
-function doubleInvokeEffectsOfStrictDescendantsInDEV(
-  root: FiberRoot,
-  parentFiber: Fiber,
-) {
+function doubleInvokeEffectsOfStrictDescendantsInDEV(parentFiber: Fiber) {
   let child = parentFiber.child;
   while (child !== null) {
-    if (child.type === REACT_STRICT_MODE_TYPE) {
-      runWithFiberInDEV(child, doubleInvokeEffectsOnFiber, root, child);
+    if (child.elementType === REACT_STRICT_MODE_TYPE) {
+      runWithFiberInDEV(child, doubleInvokeEffectsOnFiber, child);
     } else if (
       child.tag !== OffscreenComponent ||
       child.memoizedState === null
     ) {
-      doubleInvokeEffectsOfStrictDescendantsInDEV(root, child);
+      doubleInvokeEffectsOfStrictDescendantsInDEV(child);
     }
     child = child.sibling;
   }
 }
 
 function doubleInvokeEffectsInDEVIfNecessary(
-  root: FiberRoot,
   fiber: Fiber,
   parentIsInStrictMode: boolean,
 ) {
-  const isStrictModeFiber = fiber.type === REACT_STRICT_MODE_TYPE;
+  const isStrictModeFiber = fiber.elementType === REACT_STRICT_MODE_TYPE;
   const isInStrictMode = parentIsInStrictMode || isStrictModeFiber;
 
   // First case: the fiber **is not** of type OffscreenComponent. No
@@ -5480,18 +5685,14 @@ function doubleInvokeEffectsInDEVIfNecessary(
   if (fiber.tag !== OffscreenComponent) {
     if (fiber.flags & PlacementDEV) {
       if (isInStrictMode) {
-        runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, root, fiber);
+        runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, fiber);
       } else if (fiber.return !== null && fiber.return.tag !== HostRoot) {
         // Everything in here is new as well. On the first render of a root, only
         // Strict Mode around the whole root runs effects twice.
-        doubleInvokeEffectsOfStrictDescendantsInDEV(root, fiber);
+        doubleInvokeEffectsOfStrictDescendantsInDEV(fiber);
       }
     } else {
-      recursivelyTraverseAndDoubleInvokeEffectsInDEV(
-        root,
-        fiber,
-        isInStrictMode,
-      );
+      recursivelyTraverseAndDoubleInvokeEffectsInDEV(fiber, isInStrictMode);
     }
     return;
   }
@@ -5506,17 +5707,16 @@ function doubleInvokeEffectsInDEVIfNecessary(
       // if it is visible and its visibility has changed.
       // However, we also need to consider newly hydrated Offscreen because their
       // visibility flags might not have changed.
-      runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, root, fiber);
+      runWithFiberInDEV(fiber, doubleInvokeEffectsOnFiber, fiber);
     } else if (fiber.flags & Visibility) {
       // All of its effects just mounted, but only some of it is in Strict Mode.
-      doubleInvokeEffectsOfStrictDescendantsInDEV(root, fiber);
+      doubleInvokeEffectsOfStrictDescendantsInDEV(fiber);
     } else if (fiber.subtreeFlags & PlacementDEV) {
       // Something in the subtree could have been suspended.
       // We need to continue traversal and find newly inserted fibers.
       runWithFiberInDEV(
         fiber,
         recursivelyTraverseAndDoubleInvokeEffectsInDEV,
-        root,
         fiber,
         isInStrictMode,
       );
@@ -5529,7 +5729,6 @@ function commitDoubleInvokeEffectsInDEV(root: FiberRoot) {
     const doubleInvokeEffects =
       (root.current.mode & (StrictLegacyMode | StrictEffectsMode)) !== NoMode;
     recursivelyTraverseAndDoubleInvokeEffectsInDEV(
-      root,
       root.current,
       doubleInvokeEffects,
     );
@@ -5734,7 +5933,7 @@ function getSuspenseRevealTime(boundary: Fiber): number {
     return 0;
   }
   const fallbackTime = instance._mostRecentFallbackTime;
-  const props: SuspenseProps = boundary.pendingProps;
+  const props: SuspenseProps = boundary.memoizedProps;
   const throttle =
     getValidSuspenseThrottle(props.unstable_throttle) ?? root.suspenseThrottle;
   return fallbackTime + throttle;

@@ -201,12 +201,35 @@ jest.mock('react-reconciler/src/ReactFiberPermanentTree', () => {
       );
     }
   }
+  function read(object, name) {
+    if (
+      object !== null &&
+      typeof object === 'object' &&
+      'tag' in object &&
+      'mode' in object &&
+      'alternate' in object
+    ) {
+      if (name === 'dependencies') {
+        return permanentFiber.getFiberDependencies(object);
+      }
+      if (name === 'updateQueue') {
+        return permanentFiber.getFiberUpdateQueue(object);
+      }
+      if (name === 'ref') {
+        return permanentFiber.getFiberRef(object);
+      }
+      if (name === 'type') {
+        return permanentFiber.getFiberType(object);
+      }
+    }
+    return object[name];
+  }
   function settlePermanentTree() {
     const work = permanentFiber.unsettledRootFiber;
     actual.settlePermanentTree();
     const missing = global.missingInFiberTree;
     if (work !== null && work.alternate !== null && missing != null) {
-      missing.push(...checkFiberTree(work.stateNode.current).missing);
+      missing.push(...checkFiberTree(work.stateNode.current, read).missing);
     }
   }
   // If a test ends before the passive effects of its last commit have run, that isn't in the

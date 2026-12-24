@@ -19,6 +19,5 @@ export const Insertion = /* */ 0b0010;
 export const Layout = /*    */ 0b0100;
 export const Passive = /*   */ 0b1000;
 
-// This isn't the effect of a component. It tells a store what was rendered, see
-// useSyncExternalStore.
-export const Store = /*     */ 0b10000;
+// A passive subscription with a snapshot to check after subscribing.
+export const Store = /*    */ 0b10000;

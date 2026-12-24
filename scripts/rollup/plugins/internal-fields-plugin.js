@@ -78,6 +78,11 @@ const READ_BY_DEVTOOLS = [
   'renderId',
 ];
 
+// These names have to stay on the objects. In an ES module, a bundler can
+// still shorten a constant that holds the name. Only do this for fields that
+// occur often enough to save space even after gzip.
+const FREQUENT_FIELDS = ['memoizedState', 'stateNode', 'alternate'];
+
 const IS_FOR_OTHER_RENDERERS =
   /\.(fb|native|custom|noop|test|art|markup|fabric)\.js$/;
 
@@ -218,7 +223,7 @@ function findFields(code) {
     MemberExpression({node, parent}) {
       if (!node.computed) {
         const {name, start, end} = node.property;
-        fields.push({name, start, end, isShorthand: false});
+        fields.push({name, start, end, isShorthand: false, isAccess: true});
         const isOnlyWritten =
           parent.type === 'AssignmentExpression' &&
           parent.left === node &&
@@ -271,10 +276,21 @@ function checkNames(found) {
   }
 }
 
-function renameFields(code, {fields}, names) {
+function renameFields(code, {fields}, names, useConstants = false) {
+  const constants = new Map();
+  if (useConstants) {
+    for (const name of FREQUENT_FIELDS) {
+      const binding = 'field$' + name;
+      // A local with the same name would hide the constant.
+      if (!code.includes(binding)) {
+        constants.set(name, binding);
+      }
+    }
+  }
+  const used = new Set();
   let result = '';
   let position = 0;
-  for (const {name, start, end, isShorthand} of fields) {
+  for (const {name, start, end, isShorthand, isAccess} of fields) {
     const shortName = names.get(name);
     if (shortName !== undefined) {
       result +=
@@ -282,12 +298,24 @@ function renameFields(code, {fields}, names) {
         shortName +
         (isShorthand ? `: ${name}` : '');
       position = end;
+    } else if (isAccess && constants.has(name) && code[start - 1] === '.') {
+      used.add(name);
+      result +=
+        code.slice(position, start - 1) + '[' + constants.get(name) + ']';
+      position = end;
     }
+  }
+  if (used.size > 0) {
+    const declarations = Array.from(
+      used,
+      name => constants.get(name) + ' = ' + JSON.stringify(name)
+    );
+    result = 'const ' + declarations.join(', ') + ';\n' + result;
   }
   return result + code.slice(position);
 }
 
-function shortenInternalFields() {
+function shortenInternalFields(useConstants) {
   const names = new Map(Object.entries(shortNames));
   return {
     name: 'shorten-internal-fields',
@@ -298,7 +326,7 @@ function shortenInternalFields() {
       return {
         code: CHECK_INTERNAL_FIELDS
           ? checkInternalFields(code, names, CHECK_INTERNAL_FIELDS)
-          : renameFields(code, found, names),
+          : renameFields(code, found, names, useConstants),
       };
     },
   };

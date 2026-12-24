@@ -15,11 +15,14 @@ import {
   enableProfilerTimer,
 } from 'shared/ReactFeatureFlags';
 
-import {currentRootRenderLanes} from './ReactFiberPausedRender';
 import {
-  hasPartialChildren,
+  currentRootRenderLanes,
+  onPermanentTreeSettled,
+} from './ReactFiberPausedRender';
+import {
   forgetChildrenWithWork,
   markTreeSettled,
+  settleExternalSideStorage,
   unsettledRootFiber,
 } from './ReactFiberPermanentFiber';
 import {
@@ -42,10 +45,17 @@ import {
   MemoComponent,
   Mode,
   SimpleMemoComponent,
-  ViewTransitionComponent,
 } from './ReactWorkTags';
+import {Forked, NoFlags, StaticMask} from './ReactFiberFlags';
 import {isInRevealedTree} from './ReactFiberHiddenContext';
-import {HasViewTransitionMode, NoMode} from './ReactTypeOfMode';
+import {
+  HasExternalStorageMode,
+  HasViewTransitionMode,
+  InsideViewTransitionMode,
+  NoMode,
+  PartialChildrenMode,
+  SettledModeMask,
+} from './ReactTypeOfMode';
 // Every node has one permanent fiber. A render creates temporary work fibers, and
 // once it has committed, and its effects have run, their content moves into the
 // permanent ones. React used to keep both, and take turns between them.
@@ -79,39 +89,26 @@ export function canRenderPartialChildren(
 ): boolean {
   if (
     !canHavePartialChildren(current) ||
-    isInRevealedTree() ||
+    // A reveal has to reconnect effects and refs and check resources, even
+    // on unchanged children. A host element handles visibility for everything
+    // inside it when no such work is present. Forked only marks list items
+    // for useId during hydration.
+    (isInRevealedTree() &&
+      (current.tag !== HostComponent ||
+        (current.subtreeFlags & (StaticMask & ~Forked)) !== NoFlags)) ||
     // A gesture clones everything that's on the screen.
     isGestureRender(renderLanes)
   ) {
     return false;
   }
-  return !(
-    // The same lanes that the commit checks. A deferred render is entangled with
-    // others.
-    (
-      includesOnlyViewTransitionEligibleLanes(currentRootRenderLanes) &&
-      // What didn't change can still move, and view transitions animate that.
-      ((current.mode & HasViewTransitionMode) !== NoMode ||
-        isDirectlyInViewTransition(current))
-    )
+  // Unchanged children can still move. Check whether this fiber contains a
+  // ViewTransition or contributes elements to one without walking its parents.
+  return (
+    (current.mode & (HasViewTransitionMode | InsideViewTransitionMode)) ===
+      NoMode ||
+    // Use the same lanes as the commit. A deferred render can be entangled.
+    !includesOnlyViewTransitionEligibleLanes(currentRootRenderLanes)
   );
-}
-
-// A view transition names all the elements that it finds first, also those in
-// portals and singletons.
-function isDirectlyInViewTransition(fiber: Fiber): boolean {
-  let node: Fiber | null = fiber;
-  while (node !== null) {
-    switch (node.tag) {
-      case ViewTransitionComponent:
-        return true;
-      case HostRoot:
-      case HostComponent:
-        return false;
-    }
-    node = node.return;
-  }
-  return false;
 }
 
 // Called when a ViewTransition mounts.
@@ -129,7 +126,6 @@ export function markViewTransitionInParents(viewTransition: Fiber): void {
 
 // Moves everything but the pointers to other fibers.
 function moveContent(work: Fiber, permanent: Fiber): void {
-  permanent.pendingProps = work.pendingProps;
   permanent.memoizedProps = work.memoizedProps;
   permanent.flags = work.flags;
   permanent.lanes = work.lanes;
@@ -149,17 +145,18 @@ function moveContent(work: Fiber, permanent: Fiber): void {
   }
   permanent.childLanes = work.childLanes;
   permanent.subtreeFlags = work.subtreeFlags;
-  permanent.ref = work.ref;
-  // Elements have some if a context is their child.
-  permanent.dependencies = work.dependencies;
   if (enableOptimisticKey) {
     // It may have been filled in.
     permanent.key = work.key;
   }
-  permanent.type = work.type;
   permanent.stateNode = work.stateNode;
-  permanent.updateQueue = work.updateQueue;
   permanent.memoizedState = work.memoizedState;
+  const workMode = work.mode;
+  const prevMode = permanent.mode;
+  permanent.mode = (prevMode & ~SettledModeMask) | (workMode & SettledModeMask);
+  if (((workMode | prevMode) & HasExternalStorageMode) !== NoMode) {
+    settleExternalSideStorage(work, permanent);
+  }
 }
 
 // Nodes that are too deep to continue with recursion. The order in which nodes
@@ -168,18 +165,46 @@ const deepWork: Array<Fiber> = [];
 const MAX_DEPTH = 500;
 
 function settle(work: Fiber, permanent: Fiber, depth: number): void {
-  const firstChild = work.child;
-  const isShared = firstChild === permanent.child;
-  moveContent(work, permanent);
-  if (permanent.tag === Fragment && permanent.stateNode !== null) {
-    updateFragmentInstanceFiber(permanent, permanent.stateNode);
-  }
-  if (isShared) {
-    // It bailed out.
-  } else if (depth > MAX_DEPTH) {
-    deepWork.push(work, permanent);
-  } else {
-    settleChildren(work, firstChild, permanent, depth + 1);
+  for (;;) {
+    const firstChild = work.child;
+    const isShared = firstChild === permanent.child;
+    moveContent(work, permanent);
+    if (permanent.tag === Fragment && permanent.stateNode !== null) {
+      updateFragmentInstanceFiber(permanent, permanent.stateNode);
+    }
+    if (isShared) {
+      // It bailed out.
+      return;
+    }
+    const isPartial = (work.mode & PartialChildrenMode) !== NoMode;
+    if (firstChild === null) {
+      if (!isPartial) {
+        permanent.child = null;
+      }
+      return;
+    }
+    if (firstChild.sibling === null) {
+      const childPermanent = firstChild.alternate;
+      if (!isPartial) {
+        const kept = childPermanent !== null ? childPermanent : firstChild;
+        kept.return = permanent;
+        permanent.child = kept;
+        kept.sibling = null;
+        if (childPermanent === null) {
+          return;
+        }
+        childPermanent.index = firstChild.index;
+      }
+      work = firstChild;
+      permanent = childPermanent as any;
+      continue;
+    }
+    if (depth > MAX_DEPTH) {
+      deepWork.push(work, permanent);
+    } else {
+      settleChildren(work, firstChild, permanent, depth + 1);
+    }
+    return;
   }
 }
 
@@ -190,7 +215,7 @@ function settleChildren(
   depth: number,
 ): void {
   let child = firstChild;
-  if (hasPartialChildren(work)) {
+  if ((work.mode & PartialChildrenMode) !== NoMode) {
     // The list of children stays as it is, and so does their index.
     while (child !== null) {
       const childPermanent: Fiber = child.alternate as any;
@@ -255,4 +280,5 @@ export function settlePermanentTree(): void {
   }
   const root: FiberRoot = permanent.stateNode;
   root.current = permanent;
+  onPermanentTreeSettled();
 }

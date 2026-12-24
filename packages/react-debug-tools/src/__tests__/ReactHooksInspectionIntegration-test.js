@@ -1723,7 +1723,7 @@ describe('ReactHooksInspectionIntegration', () => {
         });
       });
       const childFiber = renderer.root.findByType(Foo)._currentFiber();
-      const {memoCache} = childFiber.updateQueue;
+      const {memoCache} = childFiber.updateQueue || childFiber.stateNode;
       const value = memoCache.data[0][0];
       cached.length = 0;
       ReactDebugTools.inspectHooksOfFiber(childFiber);
@@ -2488,7 +2488,47 @@ describe('ReactHooksInspectionIntegration', () => {
     `);
   });
 
-  it('should support composite useSyncExternalStore hook', async () => {
+  it.each([null, {value: 'nested'}])(
+    'should inspect the rendered store snapshot and following state across renderer versions (%s)',
+    async snapshot => {
+      let liveValue = snapshot;
+      let initialState = 'after';
+      function Foo() {
+        React.useSyncExternalStore(
+          () => () => {},
+          () => liveValue,
+        );
+        React.useState(initialState);
+        return null;
+      }
+      let renderer;
+      await act(() => {
+        renderer = ReactTestRenderer.create(<Foo />);
+      });
+      const fiber = renderer.root.findByType(Foo)._currentFiber();
+      liveValue = 'changed';
+      initialState = 'changed';
+
+      // Earlier renderers used a second hook for the subscription.
+      const legacyFiber = {
+        ...fiber,
+        memoizedState: {
+          memoizedState: snapshot,
+          queue: {value: liveValue},
+          next: {memoizedState: {}, next: fiber.memoizedState.next},
+        },
+      };
+      [fiber, legacyFiber].forEach(reader => {
+        const tree = ReactDebugTools.inspectHooksOfFiber(reader);
+        expect(tree[0].name).toBe('SyncExternalStore');
+        expect(tree[0].value).toBe(snapshot);
+        expect(tree[1].name).toBe('State');
+        expect(tree[1].value).toBe('after');
+      });
+    },
+  );
+
+  it('should support useSyncExternalStore hook', async () => {
     const useSyncExternalStore = React.useSyncExternalStore;
     function Foo() {
       const value = useSyncExternalStore(

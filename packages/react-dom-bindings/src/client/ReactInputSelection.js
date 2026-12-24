@@ -208,11 +208,18 @@ function limitOffset(node, offset) {
 let containerOfFocus = null;
 // Undefined until a commit asks for it. That's slow, and there can be many fields.
 let focusedElement = undefined;
+let didCheckField = false;
+let focusDocument = null;
 let selectionInformation = null;
+
+function invalidateFocusedElement() {
+  focusedElement = undefined;
+}
 
 export function waitForFocusChange(containerInfo) {
   containerOfFocus = containerInfo;
   focusedElement = undefined;
+  didCheckField = false;
 }
 
 export function rememberFocus() {
@@ -230,6 +237,10 @@ export function restoreFocus(containerInfo) {
   const mayHaveRemovedElements = containerOfFocus === null;
   containerOfFocus = null;
   focusedElement = null;
+  if (focusDocument !== null) {
+    focusDocument.removeEventListener('focus', invalidateFocusedElement, true);
+    focusDocument = null;
+  }
   if (selectionInformation !== null) {
     const information = selectionInformation;
     selectionInformation = null;
@@ -244,12 +255,27 @@ export function restoreFocus(containerInfo) {
 export function rememberFocusOfEditor(field) {
   if (
     containerOfFocus === null ||
-    (focusedElement !== undefined && focusedElement !== field)
+    (focusedElement !== undefined &&
+      focusedElement !== field &&
+      (field === undefined || focusDocument !== null))
   ) {
     return;
   }
   const ownerDocument = containerOfFocus.ownerDocument || containerOfFocus;
   const element = (focusedElement = ownerDocument.activeElement);
+  if (focusDocument === null && element !== field) {
+    if (didCheckField) {
+      // A setter can move focus while React's events are disabled. Listen
+      // before reusing the lookup for subsequent field or text changes.
+      focusDocument = ownerDocument;
+      ownerDocument.addEventListener('focus', invalidateFocusedElement, true);
+    } else if (field !== undefined) {
+      // Most edits change just one field. Look again on the next edit
+      // instead of subscribing for the rest of every single-field commit.
+      didCheckField = true;
+      focusedElement = undefined;
+    }
+  }
   if (
     element === null ||
     (element === ownerDocument.body && element.contentEditable !== 'true')

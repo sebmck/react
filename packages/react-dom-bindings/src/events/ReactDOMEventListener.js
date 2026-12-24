@@ -28,7 +28,8 @@ import {
   ActivityComponent,
   SuspenseComponent,
 } from 'react-reconciler/src/ReactWorkTags';
-import {eventPriorities} from './DOMEventProperties';
+import {eventPriorities, simpleEvents} from './DOMEventProperties';
+import {registrationNames} from './EventRegistry';
 import type {EventSystemFlags} from './EventSystemFlags';
 import {IS_CAPTURE_PHASE, IS_NON_DELEGATED} from './EventSystemFlags';
 
@@ -83,9 +84,32 @@ export function setEnabled(enabled: boolean): void {
   _enabled = enabled;
 }
 
+function canSkipUnhandledEvent(type: string): boolean {
+  // After hydrateRoot, discrete events can force hydration. Some continuous
+  // events, like pointerover, can queue or clear a replay. Movement and
+  // wheel events do neither, even if the target hasn't hydrated yet.
+  return (
+    _enabled &&
+    (eventReplaying === null ||
+      type === 'pointermove' ||
+      type === 'mousemove' ||
+      type === 'touchmove' ||
+      type === 'wheel')
+  );
+}
+
 // These are the listeners for every event and every root. The browser tells which event
 // it is, and where it was caught.
 export function onCapturedEvent(nativeEvent: AnyNativeEvent): void {
+  // Keep the native listener in its original order, but skip the traversal
+  // until a capture prop is used. Hydration can block an event even then.
+  const type = nativeEvent.type;
+  if (canSkipUnhandledEvent(type)) {
+    const event = simpleEvents.get(type as any);
+    if (event !== undefined && registrationNames[event.captureName] !== true) {
+      return;
+    }
+  }
   dispatchEventWithPriority(
     IS_CAPTURE_PHASE,
     nativeEvent.currentTarget as any,
@@ -94,6 +118,13 @@ export function onCapturedEvent(nativeEvent: AnyNativeEvent): void {
 }
 
 export function onBubbledEvent(nativeEvent: AnyNativeEvent): void {
+  const type = nativeEvent.type;
+  if (canSkipUnhandledEvent(type)) {
+    const event = simpleEvents.get(type as any);
+    if (event !== undefined && registrationNames[event.reactName] !== true) {
+      return;
+    }
+  }
   dispatchEventWithPriority(0, nativeEvent.currentTarget as any, nativeEvent);
 }
 

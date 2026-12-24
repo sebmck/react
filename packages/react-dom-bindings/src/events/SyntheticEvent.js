@@ -57,6 +57,15 @@ function createSyntheticEvent(Interface: EventInterfaceType) {
     this.target = nativeEventTarget;
     this.currentTarget = null;
 
+    // Every event has these fields. Copy them directly so the most common
+    // events do not need a dynamic lookup for each property.
+    this.eventPhase = nativeEvent.eventPhase;
+    this.bubbles = nativeEvent.bubbles;
+    this.cancelable = nativeEvent.cancelable;
+    this.timeStamp = nativeEvent.timeStamp || Date.now();
+    this.defaultPrevented = nativeEvent.defaultPrevented;
+    this.isTrusted = nativeEvent.isTrusted;
+
     for (const propName in Interface) {
       if (!Interface.hasOwnProperty(propName)) {
         continue;
@@ -124,20 +133,9 @@ function createSyntheticEvent(Interface: EventInterfaceType) {
  * @interface Event
  * @see http://www.w3.org/TR/DOM-Level-3-Events/
  */
-const EventInterface: EventInterfaceType = {
-  eventPhase: 0,
-  bubbles: 0,
-  cancelable: 0,
-  timeStamp: function (event: {[propName: string]: mixed}) {
-    return event.timeStamp || Date.now();
-  },
-  defaultPrevented: 0,
-  isTrusted: 0,
-};
-export const SyntheticEvent: $FlowFixMe = createSyntheticEvent(EventInterface);
+export const SyntheticEvent: $FlowFixMe = createSyntheticEvent({});
 
 const UIEventInterface: EventInterfaceType = {
-  ...EventInterface,
   view: 0,
   detail: 0,
 };
@@ -233,7 +231,6 @@ export const SyntheticFocusEvent: $FlowFixMe =
  * @see https://developer.mozilla.org/en-US/docs/Web/API/AnimationEvent
  */
 const AnimationEventInterface: EventInterfaceType = {
-  ...EventInterface,
   animationName: 0,
   elapsedTime: 0,
   pseudoElement: 0,
@@ -247,7 +244,6 @@ export const SyntheticAnimationEvent: $FlowFixMe = createSyntheticEvent(
  * @see http://www.w3.org/TR/clipboard-apis/
  */
 const ClipboardEventInterface: EventInterfaceType = {
-  ...EventInterface,
   clipboardData: 0,
 };
 export const SyntheticClipboardEvent: $FlowFixMe = createSyntheticEvent(
@@ -259,7 +255,6 @@ export const SyntheticClipboardEvent: $FlowFixMe = createSyntheticEvent(
  * @see http://www.w3.org/TR/DOM-Level-3-Events/#events-compositionevents
  */
 const CompositionEventInterface: EventInterfaceType = {
-  ...EventInterface,
   data: 0,
 };
 export const SyntheticCompositionEvent: $FlowFixMe = createSyntheticEvent(
@@ -495,7 +490,6 @@ export const SyntheticPointerEvent: $FlowFixMe = createSyntheticEvent(
  * @see https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#the-submitevent-interface
  */
 const SubmitEventInterface: EventInterfaceType = {
-  ...EventInterface,
   submitter: 0,
 };
 export const SyntheticSubmitEvent: $FlowFixMe =
@@ -525,7 +519,6 @@ export const SyntheticTouchEvent: $FlowFixMe =
  * @see https://developer.mozilla.org/en-US/docs/Web/API/TransitionEvent
  */
 const TransitionEventInterface: EventInterfaceType = {
-  ...EventInterface,
   propertyName: 0,
   elapsedTime: 0,
   pseudoElement: 0,
@@ -554,7 +547,6 @@ export const SyntheticWheelEvent: $FlowFixMe =
   createSyntheticEvent(WheelEventInterface);
 
 const ToggleEventInterface: EventInterfaceType = {
-  ...EventInterface,
   newState: 0,
   oldState: 0,
   source: 0,

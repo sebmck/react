@@ -1236,6 +1236,90 @@ describe('ReactDeferredValue', () => {
     expect(root).toMatchRenderedOutput('A:updatedupdated');
   });
 
+  // A suspended inner boundary discards its preview. Its sibling then
+  // suspends the outer boundary, discarding the deferred work as well.
+  async function checkDiscardedDeferredWork(inList, innerFirst) {
+    let attempts = 0;
+    let innerReady = false;
+    let outerReady = false;
+    let resolveInner;
+    let resolveOuter;
+    const inner = new Promise(r => (resolveInner = r));
+    const outer = new Promise(r => (resolveOuter = r));
+    function Deferred() {
+      const text = useDeferredValue('Final', 'Preview');
+      Scheduler.log(text);
+      if (++attempts > 100) {
+        throw new Error('Expected the deferred retry to settle.');
+      }
+      if (!innerReady) {
+        throw inner;
+      }
+      return text;
+    }
+    function Sibling() {
+      if (!outerReady) {
+        throw outer;
+      }
+      return 'Sibling';
+    }
+    const rows = [
+      <Suspense key="a" fallback="Inner">
+        <Deferred />
+      </Suspense>,
+      <Sibling key="b" />,
+    ];
+    const SuspenseList = React.SuspenseList;
+    const root = ReactNoop.createRoot();
+    root.render(
+      <Suspense fallback="Outer">
+        {inList ? (
+          <SuspenseList revealOrder="together">{rows}</SuspenseList>
+        ) : (
+          rows
+        )}
+      </Suspense>,
+    );
+    // Let the fallback throttle expire. Bound the work so a regression
+    // fails instead of spinning indefinitely.
+    for (let i = 0; i < 4; i++) {
+      await null;
+      Scheduler.unstable_flushNumberOfYields(10);
+      Scheduler.unstable_clearLog();
+      Scheduler.unstable_advanceTime(500);
+      jest.advanceTimersByTime(500);
+    }
+    expect(root).toMatchRenderedOutput('Outer');
+    expect(attempts).toBeLessThan(8);
+    expect(Scheduler.unstable_hasPendingWork()).toBe(false);
+
+    function finishInner() {
+      innerReady = true;
+      resolveInner();
+    }
+    function finishOuter() {
+      outerReady = true;
+      resolveOuter();
+    }
+    await act(innerFirst ? finishInner : finishOuter);
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput(innerFirst ? 'Outer' : 'InnerSibling');
+    await act(innerFirst ? finishOuter : finishInner);
+    Scheduler.unstable_clearLog();
+    expect(root).toMatchRenderedOutput('FinalSibling');
+  }
+
+  it('stops retrying deferred work discarded by an outer fallback', async () => {
+    await checkDiscardedDeferredWork(false, false);
+    await checkDiscardedDeferredWork(false, true);
+  });
+
+  // @gate enableSuspenseList
+  it('stops retrying a deferred row behind an outer fallback', async () => {
+    await checkDiscardedDeferredWork(true, false);
+    await checkDiscardedDeferredWork(true, true);
+  });
+
   it('a Suspense retry that suspends again after spawning a deferred task waits for its data', async () => {
     function Deferred() {
       return <Text text={useDeferredValue('Final', 'Initial')} />;

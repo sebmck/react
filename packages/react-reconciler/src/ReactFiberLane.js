@@ -7,7 +7,10 @@
  * @flow
  */
 
-import type {Fiber, FiberRoot, LaneStorage} from './ReactInternalTypes';
+import pushTransitionType from 'shared/pushTransitionType';
+import type {Fiber, FiberRoot} from './ReactInternalTypes';
+import type {SuspenseState} from './ReactFiberSuspenseComponent';
+import type {HeldLaneStorage} from './ReactFiberLaneStorage';
 import type {TransitionTypes} from 'react/src/ReactTransitionType';
 import type {Thenable} from 'shared/ReactTypes';
 import type {StateUpdate} from './ReactFiberStateQueue';
@@ -935,7 +938,7 @@ export function createLaneMap<T>(initial: T): LaneMap<T> {
 export type LaneInstance = {
   lane: Lane,
   holds: number,
-  storage: LaneStorage | null,
+  storage: HeldLaneStorage | null,
   // The queues that have received an update in this lane, and the transitions of
   // the actions that started in it.
   queues: WeakSet<interface {}> | Set<interface {}> | null,
@@ -1235,10 +1238,7 @@ function mergeTransitionTypes(
 ): TransitionTypes {
   const mergedTypes = existingTypes === null ? [] : existingTypes;
   for (let i = 0; i < newTypes.length; i++) {
-    const transitionType = newTypes[i];
-    if (mergedTypes.indexOf(transitionType) === -1) {
-      mergedTypes.push(transitionType);
-    }
+    pushTransitionType(mergedTypes, newTypes[i]);
   }
   return mergedTypes;
 }
@@ -1275,16 +1275,16 @@ export function getLanesWithStorage(): Lanes {
   return lanesWithStorage;
 }
 
-export function peekLaneStorage(index: number): LaneStorage | null {
+export function peekLaneStorage(index: number): HeldLaneStorage | null {
   const lane = laneInstances[index];
   return lane === null ? null : lane.storage;
 }
 
-export function getLaneStorage(index: number): LaneStorage {
+export function getLaneStorage(index: number): HeldLaneStorage {
   // The caller already holds this lane.
   const lane: LaneInstance = laneInstances[index] as any;
   if (lane.storage === null) {
-    lane.storage = new WeakMap();
+    lane.storage = {storage: {cache: null}, next: null};
     lanesWithStorage |= 1 << index;
   }
   return lane.storage;
@@ -1420,7 +1420,7 @@ export function markRootFinished(
   // that still wait for data. They can still render, but only to prerender.
   const isWaitUnchanged =
     (finishedLanes & ~TransitionDeferredLanes) === NoLanes ||
-    (includesOnlyRetries(finishedLanes) && suspendedRetryLanes !== NoLanes);
+    includesOnlyRetries(finishedLanes);
   const waitingRetryLanes = isWaitUnchanged
     ? root.suspendedLanes & ~root.pingedLanes & remainingLanes & RetryLanes
     : NoLanes;
@@ -1499,7 +1499,9 @@ export function markRootFinished(
     lanes &= ~lane;
   }
 
-  if (spawnedLane !== NoLane) {
+  // An outer boundary may have discarded the tree that deferred. An empty
+  // deferred render would commit and unblock the same suspended retry again.
+  if ((remainingLanes & spawnedLane) !== NoLanes) {
     markSpawnedDeferredLane(
       root,
       spawnedLane,
@@ -1680,6 +1682,8 @@ export function getLanesWithHiddenUpdates(
 export function getBumpedLaneForHydration(
   root: FiberRoot,
   renderLanes: Lanes,
+  state: SuspenseState,
+  boundaryLanes: Lanes,
 ): Lane {
   const renderLane = getHighestPriorityLane(renderLanes);
   const bumpedLane =
@@ -1694,9 +1698,42 @@ export function getBumpedLaneForHydration(
   // already attempted and failed to hydrate at that level. Also check if we're
   // already rendering that lane, which is rare but could happen.
   // TODO: This should move into the caller to decide whether giving up is valid.
-  if ((bumpedLane & (root.suspendedLanes | renderLanes)) !== NoLane) {
+  if (
+    bumpedLane === NoLane ||
+    (bumpedLane & (root.suspendedLanes | renderLanes)) !== NoLane
+  ) {
     // Give up trying to hydrate and fall back to client render.
     return NoLane;
+  }
+  // A retry can already be scheduled because the data arrived. Let it
+  // hydrate the existing content before a sync update can replace it.
+  if (
+    // If its commit threw, only the root knows the hydration attempt ended.
+    includesSomeLane(boundaryLanes & root.pendingLanes, bumpedLane) ||
+    (state.waitingUpdateOrder !== undefined &&
+      (root.pingedLanes & renderLane) !== NoLanes)
+  ) {
+    return bumpedLane;
+  }
+  // Scheduling hydration wakes suspended updates. If one of them already
+  // tried at another priority, don't let it interrupt and schedule hydration
+  // again. A later update that reuses its lane gets its own attempt.
+  if (
+    bumpedLane === state.retryLane ||
+    state.waitingUpdateOrder === root.transitionOrders[laneToIndex(renderLane)]
+  ) {
+    return NoLane;
+  }
+  const waiting =
+    root.suspendedLanes &
+    (state.retryLane === SyncHydrationLane
+      ? SyncUpdateLanes
+      : state.retryLane === TransitionHydrationLane
+        ? TransitionLanes | RetryLanes
+        : NoLanes);
+  if (waiting !== NoLanes) {
+    state.waitingUpdateOrder =
+      root.transitionOrders[laneToIndex(getHighestPriorityLane(waiting))];
   }
   return bumpedLane;
 }

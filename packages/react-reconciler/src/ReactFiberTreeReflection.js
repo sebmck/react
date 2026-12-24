@@ -218,19 +218,34 @@ export function traverseVisibleHostNodes(
   child: Fiber | null,
   searchWithinHosts: boolean,
   fn: Fiber => boolean,
+  fragmentPath?: Array<Fiber>,
 ): boolean {
   while (child !== null) {
     const {tag} = child;
+    const hidden = tag === OffscreenComponent && child.memoizedState !== null;
+    // For an empty fragment, consume the path as we encounter it. Its
+    // visible neighbors surround the entire subtree if an ancestor hides it.
+    if (
+      fragmentPath !== undefined &&
+      fragmentPath.length !== 0 &&
+      isSameNode(child, fragmentPath[fragmentPath.length - 1])
+    ) {
+      if (hidden) {
+        fragmentPath.length = 0;
+      } else {
+        fragmentPath.pop();
+      }
+    }
     const isHost = tag === HostComponent || tag === HostSingleton;
     if (
       ((isHost || tag === HostText) && fn(child)) ||
       ((searchWithinHosts || !isHost) &&
-        // Skip hidden subtrees
-        !(tag === OffscreenComponent && child.memoizedState !== null) &&
+        !hidden &&
         traverseVisibleHostNodes(
           getCurrentFirstChild(child),
           searchWithinHosts,
           fn,
+          fragmentPath,
         ))
     ) {
       return true;
@@ -266,27 +281,29 @@ export function getFragmentInstanceOrTextInstanceSiblings(
   let next: Fiber | null = null;
   const parentHostFiber = getFragmentParentInstanceOrContainerFiber(fiber);
   if (parentHostFiber !== null) {
+    const path = getPathToAncestor(fiber, parentHostFiber);
     traverseVisibleHostNodes(
       getCurrentFirstChild(parentHostFiber),
       false,
       child => {
-        if (compareTreePosition(fiber, child) > 0) {
+        if (path.length === 0) {
           next = child;
           return true;
         }
         previous = child;
         return false;
       },
+      path,
     );
   }
   return [previous, next];
 }
 
-function getPathFromRoot(fiber: Fiber): Array<Fiber> {
+function getPathToAncestor(fiber: Fiber, ancestor: Fiber | null): Array<Fiber> {
   const path: Array<Fiber> = [];
   let node: Fiber | null = fiber;
-  while (node !== null) {
-    path.unshift(node);
+  while (node !== null && node !== ancestor) {
+    path.push(node);
     node = node.return;
   }
   return path;
@@ -296,8 +313,8 @@ function getPathFromRoot(fiber: Fiber): Array<Fiber> {
 // if it comes later or is inside of this one. NaN if that can't be said, because it's hidden
 // or in another tree.
 export function compareTreePosition(fiber: Fiber, otherFiber: Fiber): number {
-  const path = getPathFromRoot(fiber);
-  const otherPath = getPathFromRoot(otherFiber);
+  const path = getPathToAncestor(fiber, null).reverse();
+  const otherPath = getPathToAncestor(otherFiber, null).reverse();
   let i = 0;
   while (
     i < path.length &&
@@ -306,15 +323,14 @@ export function compareTreePosition(fiber: Fiber, otherFiber: Fiber): number {
   ) {
     i++;
   }
-  if (
-    i === 0 ||
-    otherPath
-      .slice(i)
-      .some(
-        node => node.tag === OffscreenComponent && node.memoizedState !== null,
-      )
-  ) {
+  if (i === 0) {
     return NaN;
+  }
+  for (let j = i; j < otherPath.length; j++) {
+    const node = otherPath[j];
+    if (node.tag === OffscreenComponent && node.memoizedState !== null) {
+      return NaN;
+    }
   }
   return i < path.length && i < otherPath.length
     ? otherPath[i].index - path[i].index

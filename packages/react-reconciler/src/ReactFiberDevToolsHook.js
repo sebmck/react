@@ -235,6 +235,10 @@ export function onPostCommitRoot(root: FiberRoot) {
   }
 }
 
+export function hasDevToolsHook(): boolean {
+  return injectedHook !== null;
+}
+
 export function onCommitUnmount(fiber: Fiber) {
   if (injectedHook && typeof injectedHook.onCommitFiberUnmount === 'function') {
     try {

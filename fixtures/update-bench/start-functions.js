@@ -49,7 +49,7 @@ const LIST = path.join(__dirname, '../../scripts/rollup/startFunctions.json');
 const MAX_MISSING = 0.05;
 // How much longer the joined functions can make the file, before Closure makes them shorter.
 // With 5,000, joining costs half as much again with gzip, and saves only a sixth more.
-const MAX_ADDED_CHARACTERS = 3500;
+const MAX_ADDED_CHARACTERS = 2200;
 const UPDATES = [
   'attribute',
   'text',
@@ -140,75 +140,43 @@ async function getCoverage(browser, script, html, steps) {
   return coverage;
 }
 
-// How many functions browsers compile early. Those that save the most come first, and the
-// ones after this many save little. Each one costs about a byte with gzip, and the browser
-// compiles all of them before the page shows, also if that doesn't need them.
-const MAX_START_FUNCTIONS = 200;
-
-// What V8 takes to compile a function when it's first called, in microseconds. It's an
-// estimate, so that each machine makes the same list.
-const TIME_PER_FUNCTION = 12;
-const TIME_PER_CHARACTER = 0.035;
-
-// What people do first in an app, and how much each of it counts. Functions are only
-// compiled the first time, so the steps of one page depend on the ones before.
-const START_SCENARIOS = [
-  {
-    isFromServer: false,
-    steps: {openSmall: 1, updateSmall: 1, clickSmall: 0.25, typeSmall: 0.25},
-  },
-  {isFromServer: false, steps: {open: 0.5, click: 0.5, navigate: 0.5}},
-  {isFromServer: true, steps: {hydrate: 1, click: 0.5}},
-];
-
-// Finds the functions that are worth compiling early. The build has to have the joined
-// functions, but no list for this, and react-dom/server. Closure has to have run, because
-// it puts functions into each other, and those don't exist anymore then.
-async function rankStartFunctions(build) {
+// Ask browsers to compile a function early only if it ran in more than
+// one kind of opening. This keeps a single expensive path (for example
+// retrying an interrupted render) from delaying every page. The separate
+// UPDATES list still drives function joining.
+async function findStartFunctions(build) {
   const functionsOfReact = getFunctionsOfReact(build);
   const {text} = await bundleWithBuild(build, 'src/start-app.js');
   const html = await renderRealisticPage(build);
   const browser = await launchBrowser();
-  const savings = new Map();
+  const seen = new Set();
+  const shared = new Set();
   try {
-    for (const {isFromServer, steps} of START_SCENARIOS) {
-      const coverage = await getCoverage(
+    for (const step of ['openSmall', 'open', 'hydrate']) {
+      const [calls] = await getCoverage(
         browser,
         text,
-        isFromServer ? html : '',
-        Object.keys(steps)
+        step === 'hydrate' ? html : '',
+        [step]
       );
-      const compiled = new Set();
-      Object.values(steps).forEach((weight, i) => {
-        const times = new Map();
-        for (const called of coverage[i]) {
-          const name = getNameInReact(called.functionName, functionsOfReact);
-          const [{startOffset, endOffset}] = called.ranges;
-          if (name !== undefined && !compiled.has(startOffset)) {
-            compiled.add(startOffset);
-            times.set(
-              name,
-              TIME_PER_FUNCTION + (endOffset - startOffset) * TIME_PER_CHARACTER
-            );
-          }
+      const names = new Set();
+      for (const {functionName} of calls) {
+        const name = getNameInReact(functionName, functionsOfReact);
+        if (name !== undefined) {
+          names.add(name);
         }
-        // Going to another page needs few new functions. Each step counts as a whole, or
-        // those would never be worth it next to opening one.
-        const total = [...times.values()].reduce((sum, time) => sum + time, 0);
-        for (const [name, time] of times) {
-          const saved = (time / total) * weight;
-          savings.set(name, (savings.get(name) ?? 0) + saved);
+      }
+      for (const name of names) {
+        if (seen.has(name)) {
+          shared.add(name);
         }
-      });
+        seen.add(name);
+      }
     }
   } finally {
     await browser.close();
   }
-  return [...savings]
-    .sort(([nameA, a], [nameB, b]) => b - a || (nameA < nameB ? -1 : 1))
-    .slice(0, MAX_START_FUNCTIONS)
-    .map(([name]) => name)
-    .sort();
+  return [...shared].sort();
 }
 
 // Finds which functions called which others. V8 only tells which parts of a function ran.
@@ -256,7 +224,9 @@ function findCalls(script, coverage, functionsOfReact) {
 // Runs each kind of update, and returns their coverage with the script it belongs to.
 async function runUpdates(build) {
   const {text} = await bundleWithBuild(build, 'src/update-app.js');
-  const browser = await launchBrowser();
+  // Keep V8 from JIT-inlining tiny hot helpers before the second pass so precise
+  // coverage still sees every function called on cold updates.
+  const browser = await launchBrowser(undefined, '--no-maglev --no-turbofan');
   try {
     const coverage = await getCoverage(browser, text, '', [
       'mount',
@@ -292,7 +262,14 @@ async function withBuild(settings, list, callback) {
     fs.writeFileSync(listFile, JSON.stringify(list));
     execFileSync(process.execPath, [path.join(__dirname, 'build.js'), result], {
       stdio: 'inherit',
-      env: {...process.env, ...settings, START_FUNCTIONS: listFile},
+      // Coverage needs every declaration in the same file. Splitting happens
+      // after the list has already been applied to a production build.
+      env: {
+        ...process.env,
+        ...settings,
+        SPLIT_DOM_CLIENT: '0',
+        START_FUNCTIONS: listFile,
+      },
     });
     return await callback(findBuilds([result], {allowFastBuilds: true})[0]);
   } finally {
@@ -392,7 +369,7 @@ async function createList(hasStart) {
         return separateAgain.length > 0
           ? null
           : hasStart
-            ? rankStartFunctions(build)
+            ? findStartFunctions(build)
             : [];
       }
     );

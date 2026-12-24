@@ -35,6 +35,7 @@ import {
   validateSuspenseThrottle,
 } from 'shared/ReactSuspenseThrottle';
 import {initializeUpdateQueue} from './ReactFiberClassUpdateQueue';
+import {registerRootForSlotSweep} from './ReactFiberPausedRender';
 import {ConcurrentRoot} from './ReactRootTags';
 
 export type RootState = {
@@ -63,6 +64,7 @@ function FiberRootNode(
   this.pendingChildren = null;
   this.current = null;
   this.pingCache = null;
+  this.pingTarget = null;
   this.timeoutHandle = noTimeout;
   this.cancelPendingCommit = null;
   this.suspendedCommitLanes = NoLanes;
@@ -106,6 +108,7 @@ function FiberRootNode(
   this.pausedRenders = null;
   this.finishedRender = null;
   this.changedNodes = null;
+  this.rootUpdateQueue = null;
 
   if (enableSuspenseThrottleConfig) {
     this.pendingRevealThrottleCutoff = -1;
@@ -191,6 +194,7 @@ export function createFiberRoot(
   uninitializedFiber.memoizedState = initialState;
 
   initializeUpdateQueue(uninitializedFiber);
+  registerRootForSlotSweep(root);
 
   return root;
 }

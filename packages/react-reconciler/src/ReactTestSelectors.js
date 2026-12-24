@@ -13,6 +13,7 @@ import type {Instance} from './ReactFiberConfig';
 import {
   getCurrentFirstChild,
   getCurrentSibling,
+  getFiberType,
 } from './ReactFiberPermanentFiber';
 import {
   HostComponent,
@@ -143,7 +144,7 @@ function matchSelector(fiber: Fiber, selector: Selector): boolean {
   const tag = fiber.tag;
   switch (selector.$$typeof) {
     case COMPONENT_TYPE:
-      if (fiber.type === selector.value) {
+      if (getFiberType(fiber) === selector.value) {
         return true;
       }
       break;

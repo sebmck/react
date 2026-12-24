@@ -16,6 +16,7 @@ import type {
 } from './ReactFiberConfig';
 import type {Hook} from './ReactFiberHooks';
 
+import {HasInlineRefMode, NoMode} from './ReactTypeOfMode';
 import {
   getChildHostContext,
   getRootHostContext,
@@ -62,6 +63,9 @@ export function getHostTransitionProvider(): Fiber | null {
   return hostTransitionProviderCursor.current;
 }
 
+// Only roots and portals need this. Keep the renderer's root context
+// initialization out of each begin-work path that reaches it.
+/** @noinline */
 function pushHostContainer(fiber: Fiber, nextRootInstance: Container): void {
   // Push current root instance onto the stack;
   // This allows us to reset root when portals are popped.
@@ -76,10 +80,7 @@ function pushHostContainer(fiber: Fiber, nextRootInstance: Container): void {
   // whether getRootHostContext() throws somewhere in renderer code or not.
   // So we push an empty value first. This lets us safely unwind on errors.
   push(contextStackCursor, null, fiber);
-  const nextRootContext = getRootHostContext(nextRootInstance);
-  // Now that we know this function doesn't throw, replace it.
-  pop(contextStackCursor, fiber);
-  push(contextStackCursor, nextRootContext, fiber);
+  contextStackCursor.current = getRootHostContext(nextRootInstance);
 }
 
 function popHostContainer(fiber: Fiber) {
@@ -94,7 +95,8 @@ function getHostContext(): HostContext {
 }
 
 function pushHostContext(fiber: Fiber): void {
-  const stateHook: Hook | null = fiber.memoizedState;
+  const stateHook: Hook | null =
+    (fiber.mode & HasInlineRefMode) !== NoMode ? null : fiber.memoizedState;
   if (stateHook !== null) {
     // Propagate the current state to all the descendents.
     // We use Context as an implementation detail for this.
@@ -122,7 +124,7 @@ function pushHostContext(fiber: Fiber): void {
   }
 
   const context: HostContext = requiredContext(contextStackCursor.current);
-  const nextContext = getChildHostContext(context, fiber.type);
+  const nextContext = getChildHostContext(context, fiber.elementType);
 
   // Don't push this Fiber's context unless it's unique.
   if (context !== nextContext) {

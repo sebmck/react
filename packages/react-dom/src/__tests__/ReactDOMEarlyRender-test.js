@@ -57,6 +57,43 @@ describe('ReactDOMEarlyRender', () => {
     await act(() => root.render(<App />));
   }
 
+  it('finishes context effects before reusing their updates', async () => {
+    const Context = React.createContext(0);
+    function Reader({name}) {
+      const value = React.useContext(Context);
+      React.useEffect(() => {
+        Scheduler.log('mount ' + name + value);
+        if (name === 'a' && value === 1) {
+          setApp(2);
+        }
+        return () => Scheduler.log('cleanup ' + name + value);
+      }, [name, value]);
+      return <b>{name + value}</b>;
+    }
+    const readers = (
+      <>
+        <Reader name="a" />
+        <Reader name="b" />
+      </>
+    );
+    await mount(value => <Context value={value}>{readers}</Context>, 0);
+    assertLog(['mount a0', 'mount b0']);
+    await act(() => setApp(1));
+    assertLog([
+      'cleanup a0',
+      'cleanup b0',
+      'mount a1',
+      'mount b1',
+      'cleanup a1',
+      'cleanup b1',
+      'mount a2',
+      'mount b2',
+    ]);
+    expect(container.textContent).toBe('a2b2');
+    await act(() => root.unmount());
+    assertLog(['cleanup a2', 'cleanup b2']);
+  });
+
   it('applies an update that a class made while it rendered', async () => {
     class Child extends React.Component {
       constructor(props) {
@@ -657,6 +694,74 @@ describe('ReactDOMEarlyRender', () => {
     await act(() => setApp('c'));
     expect(container.innerHTML).toBe('<p><b title="c">c<i>same</i></b></p>');
     expect(container.querySelector('b')).toBe(inner);
+  });
+
+  it('keeps renders and effect order when a chain adds a boundary', async () => {
+    let setCount;
+    function Nested({depth, value, ref}) {
+      Scheduler.log('render ' + depth);
+      React.useLayoutEffect(() => {
+        Scheduler.log('layout ' + depth);
+      });
+      const [count, set] = React.useState(0);
+      if (depth === 0) {
+        setCount = set;
+        const child = <b ref={ref}>{value + count}</b>;
+        return value === 2 ? <React.Suspense>{child}</React.Suspense> : child;
+      }
+      return <Nested depth={depth - 1} value={value} ref={ref} />;
+    }
+    const refs = [React.createRef(), React.createRef()];
+    const log = [
+      'render 2',
+      'render 1',
+      'render 0',
+      'layout 0',
+      'layout 1',
+      'layout 2',
+    ];
+    await mount(
+      value => <Nested depth={2} value={value} ref={refs[value % 2]} />,
+      0,
+    );
+    assertLog(log);
+    const first = refs[0].current;
+    await act(() => {
+      setCount(3);
+      setApp(1);
+    });
+    assertLog(log);
+    expect(refs[0].current).toBe(null);
+    expect(refs[1].current).toBe(first);
+    expect(first.textContent).toBe('4');
+    // Add a boundary while preserving the order of the layout effects.
+    await act(() => setApp(2));
+    assertLog(log);
+    expect(refs[1].current).toBe(null);
+    expect(refs[0].current.textContent).toBe('5');
+  });
+
+  it('renders each component once in a deep chain of children', async () => {
+    let renders = 0;
+    function Child({depth, value}) {
+      renders++;
+      return depth === 0 ? (
+        <b>{value}</b>
+      ) : (
+        <Child depth={depth - 1} value={value} />
+      );
+    }
+    await mount(value => <Child depth={125} value={value} />, 'a');
+    const first = container.firstChild;
+    const values = ['b', 'c'];
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i];
+      renders = 0;
+      await act(() => setApp(value));
+      expect(renders).toBe(126);
+      expect(container.firstChild).toBe(first);
+      expect(container.textContent).toBe(value);
+    }
   });
 
   it('updates a component that returns something else', async () => {
@@ -1799,6 +1904,47 @@ describe('ReactDOMEarlyRender', () => {
     expect(container.querySelector('p').lastChild.textContent).toBe('2 1');
   });
 
+  it('keeps a child and its layout effects across repeated reveals', async () => {
+    function Result({data, suffix}) {
+      const value = React.use(data);
+      const [first] = React.useState(value);
+      React.useLayoutEffect(() => {
+        Scheduler.log('show ' + value);
+        return () => Scheduler.log('hide ' + value);
+      }, [value]);
+      return <b title={first}>{value + suffix}</b>;
+    }
+    const values = ['a', 'b', 'c', 'd'];
+    let data = Promise.resolve(values[0]);
+    await mount(
+      props => (
+        <React.Suspense fallback={<i>Loading</i>}>
+          <Result {...props} />
+        </React.Suspense>
+      ),
+      {data, suffix: ''},
+    );
+    const result = container.querySelector('b');
+    assertLog(['show a']);
+    for (let i = 1; i < values.length; i++) {
+      let resolve;
+      data = new Promise(r => (resolve = r));
+      await act(() => setApp({data, suffix: ''}));
+      assertLog(['hide ' + values[i - 1]]);
+      expect(result.style.display).toBe('none');
+      expect(container.querySelector('i').textContent).toBe('Loading');
+      await act(() => resolve(values[i]));
+      assertLog(['show ' + values[i]]);
+      expect(container.querySelector('b')).toBe(result);
+      expect(container.querySelector('i')).toBe(null);
+      expect(result.title).toBe('a');
+      expect(result.textContent).toBe(values[i]);
+    }
+    await act(() => setApp({data, suffix: '!'}));
+    expect(result.textContent).toBe('d!');
+    assertLog([]);
+  });
+
   it('shows the fallback of a boundary inside of elements', async () => {
     const promises = new Map();
     const Content = ({value}) => {
@@ -2159,6 +2305,153 @@ describe('ReactDOMEarlyRender', () => {
     // The ones before the pause aren't called again.
     await waitForAll(['b2', 'b3', 'b4']);
     expect(container.textContent).toBe('b0b1b2b3b4');
+  });
+
+  it('pauses between nested components without repeating their renders', async () => {
+    function Nested({depth, value}) {
+      Scheduler.log(value + depth);
+      return depth === 0 ? (
+        <b>{value}</b>
+      ) : (
+        <Nested depth={depth - 1} value={value} />
+      );
+    }
+    await mount(value => <Nested depth={3} value={value} />, 'a');
+    assertLog(['a3', 'a2', 'a1', 'a0']);
+    React.startTransition(() => setApp('b'));
+    await waitFor(['b3', 'b2']);
+    expect(container.textContent).toBe('a');
+    await waitForAll(['b1', 'b0']);
+    expect(container.textContent).toBe('b');
+  });
+
+  it('keeps paused context readers separate from work on another root', async () => {
+    const Context = React.createContext('default');
+    const other = document.createElement('div');
+    const otherRoot = ReactDOMClient.createRoot(other);
+    const Reader = ({name}) => {
+      const label = React.useContext(Context) + name;
+      Scheduler.log(label);
+      return <b>{label}</b>;
+    };
+    const readers = (
+      <>
+        <Reader name="1" />
+        <Reader name="2" />
+        <Reader name="3" />
+      </>
+    );
+    const page = value => <Context value={value}>{readers}</Context>;
+    await mount(page, 'a');
+    assertLog(['a1', 'a2', 'a3']);
+    await act(() => setApp('b'));
+    assertLog(['b1', 'b2', 'b3']);
+
+    React.startTransition(() => setApp('c'));
+    await waitFor(['c1']);
+    const labels = ['x', 'y', 'z'];
+    for (let i = 0; i < labels.length; i++) {
+      const label = labels[i];
+      ReactDOM.flushSync(() => otherRoot.render(page(label)));
+      assertLog([label + '1', label + '2', label + '3']);
+      expect(other.textContent).toBe(label + '1' + label + '2' + label + '3');
+    }
+    expect(container.textContent).toBe('b1b2b3');
+    await waitForAll(['c2', 'c3']);
+    expect(container.textContent).toBe('c1c2c3');
+    expect(other.textContent).toBe('z1z2z3');
+    await act(() => otherRoot.unmount());
+  });
+
+  it.each([3, 250])(
+    'pauses in a chain of depth %i without repeating renders',
+    async chainDepth => {
+      function Nested({depth, value}) {
+        Scheduler.log(value + depth);
+        return depth === 0 ? (
+          <b>{value}</b>
+        ) : (
+          <Nested depth={depth - 1} value={value} />
+        );
+      }
+      const values = value =>
+        Array.from(
+          {length: chainDepth + 1},
+          (_, i) => value + (chainDepth - i),
+        );
+      await mount(value => <Nested depth={chainDepth} value={value} />, 'a');
+      assertLog(values('a'));
+      const node = container.firstChild;
+      const next = values('b');
+      // Pause the longer chain past the limit for recursive comparisons.
+      const pause = Math.ceil(chainDepth / 2);
+      React.startTransition(() => setApp('b'));
+      await waitFor(next.slice(0, pause));
+      expect(container.textContent).toBe('a');
+      await waitForAll(next.slice(pause));
+      expect(container.firstChild).toBe(node);
+      expect(container.textContent).toBe('b');
+    },
+  );
+
+  it('commits a long chain and preserves the leaf across a fallback', async () => {
+    let resolve;
+    const data = new Promise(r => (resolve = r));
+    const events = [];
+    function Leaf({value}) {
+      React.useLayoutEffect(() => {
+        events.push('show ' + value);
+        return () => events.push('hide ' + value);
+      }, [value]);
+      React.useEffect(() => {
+        events.push('mount');
+        return () => events.push('unmount');
+      }, []);
+      if (value === 'b') {
+        React.use(data);
+      }
+      return <b>{value}</b>;
+    }
+    function Link({remaining, value}) {
+      return remaining === 0 ? (
+        <Leaf value={value} />
+      ) : (
+        <Link remaining={remaining - 1} value={value} />
+      );
+    }
+    // Profiling visits each component to record its duration.
+    const depth = gate(flags => flags.enableProfilerTimer) ? 100 : 2800;
+    await mount(
+      value => (
+        <React.Suspense fallback={<i>waiting</i>}>
+          <Link remaining={depth} value={value} />
+        </React.Suspense>
+      ),
+      'a',
+    );
+    const node = container.firstChild;
+    expect(node.textContent).toBe('a');
+    await act(() => ReactDOM.flushSync(() => setApp('b')));
+    expect(container.querySelector('i').textContent).toBe('waiting');
+    expect(node.style.display).toBe('none');
+    await act(() => resolve());
+    expect(container.firstChild).toBe(node);
+    expect(container.textContent).toBe('b');
+    await act(() => setApp('c'));
+    expect(container.firstChild).toBe(node);
+    expect(node.textContent).toBe('c');
+    await act(() => root.unmount());
+    expect(container.firstChild).toBe(null);
+    expect(events).toEqual([
+      'show a',
+      'mount',
+      'hide a',
+      'show b',
+      'hide b',
+      'show c',
+      'hide c',
+      'unmount',
+    ]);
   });
 
   it('continues a paused render after a component in it was removed', async () => {

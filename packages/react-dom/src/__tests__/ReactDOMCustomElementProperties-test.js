@@ -113,6 +113,25 @@ describe('ReactDOMCustomElementProperties', () => {
     expect(node.outerHTML).toBe(html);
   });
 
+  it('updates common attributes through custom property setters', async () => {
+    const Tag = define(['title', 'lang', 'width']);
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => root.render(<Tag title="One" lang="en" width={10} />));
+    const node = container.firstChild;
+    expect(node.title).toBe('One');
+    expect(node.lang).toBe('en');
+    expect(node.width).toBe(10);
+    log = [];
+    await act(() => root.render(<Tag title="Two" lang="en" width={0} />));
+    expect(log).toEqual([
+      ['', 'title', 'Two'],
+      ['', 'width', 0],
+    ]);
+    expect(node.hasAttribute('title')).toBe(false);
+    expect(node.hasAttribute('width')).toBe(false);
+    await act(() => root.unmount());
+  });
+
   it('does not turn null into text for a property that every element has', async () => {
     const Tag = define(['own', 'version']);
     await hydrate(

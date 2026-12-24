@@ -41,6 +41,58 @@ describe('ReactLazyContextPropagation', () => {
     return text;
   }
 
+  it('restores changed contexts across nested providers and sibling branches', async () => {
+    const root = ReactNoop.createRoot();
+    const A = React.createContext('a');
+    const B = React.createContext('b');
+    function Reader() {
+      return useContext(A) + useContext(B);
+    }
+    function Branch({children}) {
+      return children;
+    }
+    const tree = (
+      <Branch>
+        <Branch>
+          <Reader />
+        </Branch>
+        <A value="X">
+          <Branch>
+            <Reader />
+          </Branch>
+          <B value="Y">
+            <Reader />
+          </B>
+          <Reader />
+        </A>
+        <Branch>
+          <Reader />
+        </Branch>
+        <B value="Z">
+          <Reader />
+        </B>
+        <Reader />
+      </Branch>
+    );
+    function show(a, b) {
+      return act(() =>
+        root.render(
+          <A value={a}>
+            <B value={b}>{tree}</B>
+          </A>,
+        ),
+      );
+    }
+    await show('1', '2');
+    expect(root).toMatchRenderedOutput('12X2XYX2121Z12');
+    await show('3', '4');
+    expect(root).toMatchRenderedOutput('34X4XYX4343Z34');
+    await show('3', '5');
+    expect(root).toMatchRenderedOutput('35X5XYX5353Z35');
+    await show('6', '5');
+    expect(root).toMatchRenderedOutput('65X5XYX5656Z65');
+  });
+
   it(
     'context change should prevent bailout of memoized component (useMemo -> ' +
       'no intermediate fiber)',
@@ -841,6 +893,44 @@ describe('ReactLazyContextPropagation', () => {
     });
     assertLog(['Result']);
     expect(root).toMatchRenderedOutput('Result');
+  });
+
+  it('reads the latest context as nested boundaries finish their first mount', async () => {
+    const root = ReactNoop.createRoot();
+    const Context = React.createContext(null);
+    let resolveOuter;
+    let resolveInner;
+    const outer = new Promise(resolve => (resolveOuter = resolve));
+    const inner = new Promise(resolve => (resolveInner = resolve));
+    function Wait({promise}) {
+      return use(promise);
+    }
+    function Reader() {
+      return useContext(Context);
+    }
+    // Reuse the elements so only context changes and retries can reach them.
+    const content = (
+      <Suspense fallback={<Reader />}>
+        <Wait promise={outer} />
+        <Suspense fallback={<Reader />}>
+          <Wait promise={inner} />
+          <Reader />
+        </Suspense>
+        <Reader />
+      </Suspense>
+    );
+    const render = value =>
+      act(() => root.render(<Context value={value}>{content}</Context>));
+    await render('A');
+    expect(root).toMatchRenderedOutput('A');
+    await render('B');
+    expect(root).toMatchRenderedOutput('B');
+    await act(async () => resolveOuter('outer'));
+    expect(root).toMatchRenderedOutput('outerBB');
+    await render('C');
+    expect(root).toMatchRenderedOutput('outerCC');
+    await act(async () => resolveInner('inner'));
+    expect(root).toMatchRenderedOutput('outerinnerCC');
   });
 
   it('context change propagates to Suspense fallback (memo boundary)', async () => {
@@ -1696,4 +1786,81 @@ describe('ReactLazyContextPropagation', () => {
       expect(root).toMatchRenderedOutput('first data new');
     },
   );
+
+  it('keeps hook reads and all the contexts returned as children', async () => {
+    const root = ReactNoop.createRoot();
+    const A = React.createContext('a');
+    const B = React.createContext('b');
+    const C = React.createContext('c');
+    const D = React.createContext('d');
+
+    function Read() {
+      return [useContext(A), B, C, B, D];
+    }
+
+    const children = <Read />;
+    async function render(a, b, c, d) {
+      await act(() => {
+        root.render(
+          <A value={a}>
+            <B value={b}>
+              <C value={c}>
+                <D value={d}>{children}</D>
+              </C>
+            </B>
+          </A>,
+        );
+      });
+      expect(root).toMatchRenderedOutput(a + b + c + b + d);
+    }
+
+    await render('a', 'b', 'c', 'd');
+    await render('a', 'b', 'C', 'd');
+    await render('A', 'b', 'C', 'd');
+    await render('A', 'b', 'C', 'D');
+    await render('A', 'B', 'C', 'D');
+  });
+
+  it('rechecks other dependencies after an interrupted provider change', async () => {
+    const root = ReactNoop.createRoot();
+    const A = React.createContext('a');
+    const B = React.createContext('b');
+    let resolve;
+    const promise = new Promise(r => {
+      resolve = r;
+    });
+    let suspended = false;
+
+    function Read() {
+      const a = useContext(A);
+      const b = useContext(B);
+      if (b === 'pending') {
+        suspended = true;
+        use(promise);
+      }
+      return a + b;
+    }
+    const child = <Read />;
+    function render(a, b) {
+      root.render(
+        <Suspense fallback="Loading">
+          <A value={a}>
+            <B value={b}>{child}</B>
+          </A>
+        </Suspense>,
+      );
+    }
+
+    await act(() => render('a', 'b'));
+    expect(root).toMatchRenderedOutput('ab');
+    await act(() => React.startTransition(() => render('a', 'pending')));
+    expect(suspended).toBe(true);
+    expect(root).toMatchRenderedOutput('ab');
+
+    // B returns to its committed value while A changes.
+    await act(() => render('A', 'b'));
+    expect(root).toMatchRenderedOutput('Ab');
+    await act(() => resolve());
+    expect(root).toMatchRenderedOutput('Ab');
+  });
 });

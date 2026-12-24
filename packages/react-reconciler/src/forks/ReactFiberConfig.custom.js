@@ -75,6 +75,9 @@ export const canMoveInitialChildren: (type: mixed) => boolean =
   $$$config.canMoveInitialChildren || (() => false);
 export const canSkipUpdate: (type: mixed) => boolean =
   $$$config.canSkipUpdate || (() => false);
+export const canReuseHostParent = null;
+export const replaceInitialChildren = null;
+
 export const setInstanceProps: (instance: mixed, props: mixed) => void =
   $$$config.setInstanceProps || (() => {});
 export const supportsMutation = $$$config.supportsMutation;
@@ -297,3 +300,5 @@ export const acquireSingletonInstance = $$$config.acquireSingletonInstance;
 export const releaseSingletonInstance = $$$config.releaseSingletonInstance;
 export const isHostSingletonType = $$$config.isHostSingletonType;
 export const isSingletonScope = $$$config.isSingletonScope;
+
+export const supportsDirectTextChildren: boolean = false;

@@ -16,6 +16,7 @@ import type {
   Awaited,
 } from 'shared/ReactTypes';
 import type {
+  Dependencies,
   Fiber,
   FiberRoot,
   Dispatcher,
@@ -50,7 +51,13 @@ import {
   REACT_MEMO_CACHE_SENTINEL,
 } from 'shared/ReactSymbols';
 
-import {NoMode, StrictEffectsMode, StrictLegacyMode} from './ReactTypeOfMode';
+import {
+  HasDependenciesMode,
+  HasUpdateQueueMode,
+  NoMode,
+  StrictEffectsMode,
+  StrictLegacyMode,
+} from './ReactTypeOfMode';
 import {
   NoLane,
   SyncLane,
@@ -86,6 +93,7 @@ import {
 import {HostComponent} from './ReactWorkTags';
 import {
   NoFlags,
+  Insertion as InsertionEffect,
   LayoutStatic as LayoutStaticEffect,
   Passive as PassiveEffect,
   PassiveStatic as PassiveStaticEffect,
@@ -140,6 +148,11 @@ import {
   getCurrentFiber,
   getPermanentFiber,
   isSameNode,
+  getFiberDependencies,
+  getFiberType,
+  getFiberUpdateQueue,
+  setFiberDependencies,
+  setFiberUpdateQueue,
 } from './ReactFiberPermanentFiber';
 import {
   markDidReadStore,
@@ -225,13 +238,27 @@ type EffectInstance = {
   destroy: void | (() => void),
 };
 
-export type Effect = {
+type SimpleEffect = {
   tag: HookFlags,
   inst: EffectInstance,
   create: () => (() => void) | void,
   deps: Array<mixed> | void | null,
   next: Effect,
 };
+
+type StoreEffect = {
+  tag: HookFlags,
+  inst: EffectInstance,
+  create: () => (() => void) | void,
+  next: Effect,
+  subscribe: (() => void) => () => void,
+  store: StoreSnapshot<any>,
+  value: any,
+  getSnapshot: () => any,
+  changed: boolean,
+};
+
+export type Effect = SimpleEffect | StoreEffect;
 
 type EventFunctionPayload<Args, Return, F: (...Array<Args>) => Return> = {
   ref: {
@@ -244,10 +271,12 @@ type EventFunctionPayload<Args, Return, F: (...Array<Args>) => Return> = {
 export type FunctionComponentUpdateQueue = {
   lastEffect: Effect | null,
   events: Array<EventFunctionPayload<any, any, any>> | null,
-  stores: Array<StoreSnapshot<any>> | null,
+  stores: StoreEffect | Array<StoreEffect> | null,
   memoCache: MemoCache | null,
   // What a component that uses forwardRef got, if its ref had to be left out.
   propsWithoutRef: {[string]: any} | null,
+  // Context dependencies when a function component also has an update queue.
+  dependencies: Dependencies | null,
 };
 
 type Dispatch<A> = A => void;
@@ -261,6 +290,7 @@ let renderLanes: Lanes = NoLanes;
 // the init function of `lazy`.
 export let currentlyRenderingFiber: Fiber = null as any;
 let isRendering: boolean = false;
+let hooksNeedReset: boolean = false;
 
 // Hooks are stored as a linked list on the fiber's memoizedState field. The
 // current hook list is the list that belongs to the current fiber. The
@@ -547,17 +577,31 @@ function areHookInputsEqual(
 
 export function renderWithHooks<Props, SecondArg>(
   current: Fiber | null,
-  workInProgress: Fiber | null,
+  workInProgress: Fiber,
   Component: (p: Props, arg: SecondArg) => any,
   props: Props,
   secondArg: SecondArg,
   nextRenderLanes: Lanes,
 ): any {
+  // This is for all components and roots. Usually it's reset already, but not if one threw
+  // (for replay or without room on the stack to handle that).
+  if (hooksNeedReset || isRendering) {
+    currentHook = null;
+    workInProgressHook = null;
+    didScheduleRenderPhaseUpdate = false;
+    didScheduleRenderPhaseUpdateDuringThisPass = false;
+    localIdCounter = 0;
+    thenableIndexCounter = 0;
+    thenableState = null;
+    hooksNeedReset = false;
+  }
+
   renderLanes = nextRenderLanes;
-  // Without a fiber, that's the permanent one, and nothing changes it.
-  currentlyRenderingFiber = (workInProgress || current) as any;
+  currentlyRenderingFiber = workInProgress;
   isRendering = true;
-  isRerender = false;
+  if (isRerender) {
+    isRerender = false;
+  }
 
   if (__DEV__) {
     hookTypesDev =
@@ -568,7 +612,8 @@ export function renderWithHooks<Props, SecondArg>(
     isRecordingHookTypesDev = hookTypesDev === null;
     // Used for hot reloading:
     ignorePreviousDependencies =
-      current !== null && current.type !== (workInProgress as any).type;
+      current !== null &&
+      getFiberType(current) !== getFiberType(workInProgress);
 
     if (current === null || ignorePreviousDependencies) {
       warnIfAsyncClientComponent(Component);
@@ -577,27 +622,24 @@ export function renderWithHooks<Props, SecondArg>(
 
   const hasKeptHooks =
     current === null &&
-    (workInProgress as any).memoizedState !== null &&
-    takeKeptHooks(workInProgress as any);
-  if (workInProgress !== null) {
-    if (!hasKeptHooks) {
+    workInProgress.memoizedState !== null &&
+    takeKeptHooks(workInProgress);
+  if (!hasKeptHooks) {
+    if (workInProgress.memoizedState !== null) {
       workInProgress.memoizedState = null;
-      workInProgress.updateQueue = null;
-    } else if (workInProgress.updateQueue !== null) {
-      resetFunctionComponentUpdateQueue(workInProgress.updateQueue as any);
     }
+    if ((workInProgress.mode & HasUpdateQueueMode) !== NoMode) {
+      setFiberUpdateQueue(workInProgress, null);
+    }
+  } else {
+    const keptQueue = getFiberUpdateQueue(workInProgress);
+    if (keptQueue !== null) {
+      resetFunctionComponentUpdateQueue(keptQueue);
+    }
+  }
+  if (workInProgress.lanes !== NoLanes) {
     workInProgress.lanes = NoLanes;
   }
-
-  // This is for all components and roots. Usually it's reset already, but not if one threw and
-  // there was no room on the stack to handle that.
-  currentHook = null;
-  workInProgressHook = null;
-  didScheduleRenderPhaseUpdate = false;
-  didScheduleRenderPhaseUpdateDuringThisPass = false;
-  localIdCounter = 0;
-  thenableIndexCounter = 0;
-  thenableState = null;
 
   // In Strict Mode, during development, user functions are double invoked to
   // help detect side effects. The logic for how this is implemented for in
@@ -683,7 +725,7 @@ function checkIfEffectsWereAddedInDEV(
     ) {
       return;
     }
-    if (current.type !== workInProgress.type) {
+    if (getFiberType(current) !== getFiberType(workInProgress)) {
       // Someone just added the effect, and the component was hot reloaded.
       return;
     }
@@ -722,15 +764,16 @@ function finishRenderingHooks<Props, SecondArg>(
     workInProgress._debugHookTypes = hookTypesDev;
     checkIfEffectsWereAddedInDEV(current, workInProgress);
     // Stash the thenable state for use by DevTools.
-    if (workInProgress.dependencies === null) {
+    const workDeps = getFiberDependencies(workInProgress);
+    if (workDeps === null) {
       if (thenableState !== null) {
-        workInProgress.dependencies = {
+        setFiberDependencies(workInProgress, {
           firstContext: null,
           _debugThenableState: thenableState,
-        };
+        });
       }
     } else {
-      workInProgress.dependencies._debugThenableState = thenableState;
+      workDeps._debugThenableState = thenableState;
     }
     checkIfUseWasUsedBefore(workInProgress, thenableState);
   }
@@ -742,6 +785,7 @@ function finishRenderingHooks<Props, SecondArg>(
 
   renderLanes = NoLanes;
   isRendering = false;
+  hooksNeedReset = false;
 
   currentHook = null;
   workInProgressHook = null;
@@ -756,10 +800,13 @@ function finishRenderingHooks<Props, SecondArg>(
   // This is reset by checkDidRenderIdHook
   // localIdCounter = 0;
 
-  thenableIndexCounter = 0;
-  thenableState = null;
+  if (thenableIndexCounter !== 0 || thenableState !== null) {
+    thenableIndexCounter = 0;
+    thenableState = null;
+  }
 
   if (didRenderTooFewHooks) {
+    localIdCounter = 0;
     throw new Error(
       'Rendered fewer hooks than expected. This may be caused by an accidental ' +
         'early return statement.',
@@ -767,7 +814,10 @@ function finishRenderingHooks<Props, SecondArg>(
   }
 
   if (current !== null) {
-    if (!checkIfWorkInProgressReceivedUpdate()) {
+    if (
+      !checkIfWorkInProgressReceivedUpdate() &&
+      (current.mode & HasDependenciesMode) !== NoMode
+    ) {
       // If there were no changes to props or state, we need to check if there
       // was a context change. We didn't already do this because there's no
       // 1:1 correspondence between dependencies and hooks. Although, because
@@ -775,7 +825,7 @@ function finishRenderingHooks<Props, SecondArg>(
       // internal API), we could compare in there. OTOH, we only hit this case
       // if everything else bails out, so on the whole it might be better to
       // keep the comparison out of the common path.
-      const currentDependencies = current.dependencies;
+      const currentDependencies = getFiberDependencies(current);
       if (
         currentDependencies !== null &&
         checkIfContextChanged(currentDependencies)
@@ -826,14 +876,15 @@ export function replaySuspendedComponentWithHooks<Props, SecondArg>(
     hookTypesUpdateIndexDev = -1;
     // Used for hot reloading:
     ignorePreviousDependencies =
-      current !== null && current.type !== workInProgress.type;
+      current !== null &&
+      getFiberType(current) !== getFiberType(workInProgress);
   }
   // renderWithHooks only resets the updateQueue but does not clear it, since
   // it needs to work for both this case (suspense replay) as well as for double
   // renders in dev and setState-in-render. However, for the suspense replay case
   // we need to reset the updateQueue to correctly handle unmount effects, so we
   // clear the queue here
-  workInProgress.updateQueue = null;
+  setFiberUpdateQueue(workInProgress, null);
   const children = renderWithHooksAgain(
     workInProgress,
     Component,
@@ -894,8 +945,9 @@ function renderWithHooksAgain<Props, SecondArg>(
     currentHook = null;
     workInProgressHook = null;
 
-    if (workInProgress.updateQueue != null) {
-      resetFunctionComponentUpdateQueue(workInProgress.updateQueue as any);
+    const rerenderQueue = getFiberUpdateQueue(workInProgress);
+    if (rerenderQueue != null) {
+      resetFunctionComponentUpdateQueue(rerenderQueue);
     }
 
     if (__DEV__) {
@@ -965,7 +1017,7 @@ export function checkDidRenderIdHook(): boolean {
 }
 
 export function bailoutHooks(current: Fiber, workInProgress: Fiber): void {
-  workInProgress.updateQueue = current.updateQueue;
+  setFiberUpdateQueue(workInProgress, getFiberUpdateQueue(current));
   // The state didn't change, but the dependencies of effects or memos can be new.
   // These effects won't run, so if we kept their dependencies, the next render
   // would skip them as well.
@@ -982,11 +1034,12 @@ export function bailoutHooks(current: Fiber, workInProgress: Fiber): void {
     workInProgress.flags &= ~(
       MountPassiveDevEffect |
       MountLayoutDevEffect |
+      InsertionEffect |
       PassiveEffect |
       UpdateEffect
     );
   } else {
-    workInProgress.flags &= ~(PassiveEffect | UpdateEffect);
+    workInProgress.flags &= ~(InsertionEffect | PassiveEffect | UpdateEffect);
   }
 }
 
@@ -1002,6 +1055,7 @@ export function resetHooksAfterThrow(): void {
   //
   // It should only prevent hooks from being called outside of a component.
   isRendering = false;
+  hooksNeedReset = true;
 }
 
 export function resetHooksOnUnwind(workInProgress: Fiber): void {
@@ -1042,6 +1096,7 @@ export function resetHooksOnUnwind(workInProgress: Fiber): void {
   localIdCounter = 0;
   thenableIndexCounter = 0;
   thenableState = null;
+  hooksNeedReset = false;
 }
 
 function createHook(): Hook {
@@ -1085,13 +1140,16 @@ function getNextHook(): Hook {
   isReusedHook = hook !== null;
   isNewHook = false;
   if (hook === null) {
-    hook = createHook();
     if (nextCurrentHook !== null) {
-      hook.memoizedState = nextCurrentHook.memoizedState;
-      hook.baseState = nextCurrentHook.baseState;
-      hook.baseQueue = nextCurrentHook.baseQueue;
-      hook.queue = nextCurrentHook.queue;
+      hook = {
+        memoizedState: nextCurrentHook.memoizedState,
+        baseState: nextCurrentHook.baseState,
+        baseQueue: nextCurrentHook.baseQueue,
+        queue: nextCurrentHook.queue,
+        next: null,
+      };
     } else if (isMounting()) {
+      hook = createHook();
       isNewHook = true;
     } else if (current === null) {
       // It rendered more hooks when it rendered again than it did the first time.
@@ -1117,16 +1175,19 @@ function getNextHook(): Hook {
 function getComponentUpdateQueue(
   workInProgress: Fiber,
 ): FunctionComponentUpdateQueue {
-  let updateQueue: FunctionComponentUpdateQueue | null =
-    workInProgress.updateQueue as any;
+  let updateQueue: FunctionComponentUpdateQueue | null = getFiberUpdateQueue(
+    workInProgress,
+  ) as any;
   if (updateQueue === null) {
-    updateQueue = workInProgress.updateQueue = {
+    updateQueue = {
       lastEffect: null,
       events: null,
       stores: null,
       memoCache: null,
       propsWithoutRef: null,
+      dependencies: null,
     };
+    setFiberUpdateQueue(workInProgress, updateQueue);
   }
   return updateQueue;
 }
@@ -1139,7 +1200,7 @@ export function getPropsWithoutRef(
 ): {[string]: any} {
   if (current !== null && current.memoizedProps === props) {
     const updateQueue: FunctionComponentUpdateQueue | null =
-      current.updateQueue as any;
+      getFiberUpdateQueue(current) as any;
     if (updateQueue !== null && updateQueue.propsWithoutRef !== null) {
       return updateQueue.propsWithoutRef;
     }
@@ -1163,7 +1224,7 @@ export function keepPropsWithoutRef(
   // Without these, it only renders again if it gets other props.
   if (
     workInProgress.memoizedState !== null ||
-    workInProgress.dependencies !== null
+    (workInProgress.mode & HasDependenciesMode) !== NoMode
   ) {
     getComponentUpdateQueue(workInProgress).propsWithoutRef = propsWithoutRef;
   }
@@ -1251,7 +1312,7 @@ function useMemoCache(size: number): Array<any> {
       // Otherwise clone from the current fiber
       const current: Fiber | null = currentlyRenderingFiber.alternate;
       const currentUpdateQueue: FunctionComponentUpdateQueue | null =
-        current !== null ? (current.updateQueue as any) : null;
+        current !== null ? (getFiberUpdateQueue(current) as any) : null;
       const currentMemoCache =
         currentUpdateQueue !== null ? currentUpdateQueue.memoCache : null;
       if (currentMemoCache === null) {
@@ -1413,7 +1474,6 @@ function useSyncExternalStore<T>(
   }
   const hook = getNextHook();
   const fiber = currentlyRenderingFiber;
-  const isNew = isNewHook;
   // Read the current snapshot from the store on every render. This breaks the
   // normal rules of React, and only works because store updates are
   // always synchronous.
@@ -1451,69 +1511,63 @@ function useSyncExternalStore<T>(
       }
     }
   }
-  let snapshotChanged = false;
-  if (isNew) {
-    hook.memoizedState = nextSnapshot;
-    hook.queue = {value: nextSnapshot, getSnapshot} as StoreSnapshot<T>;
-  } else {
-    snapshotChanged = !is((currentHook || hook).memoizedState, nextSnapshot);
-    if (snapshotChanged) {
-      hook.memoizedState = nextSnapshot;
-      markWorkInProgressReceivedUpdate();
+  // Like other effects, keep this in memoizedState so a bailout restores
+  // the subscription that actually committed. On a rerender we reuse the
+  // instances from the last pass, but still compare with the committed one.
+  const rendered: StoreEffect | null = hook.memoizedState;
+  const previous: StoreEffect | null =
+    currentHook !== null ? currentHook.memoizedState : null;
+  const snapshotChanged =
+    rendered !== null && !is((previous || rendered).value, nextSnapshot);
+  if (snapshotChanged) {
+    markWorkInProgressReceivedUpdate();
+  }
+  const inst: StoreSnapshot<T> =
+    rendered !== null ? rendered.store : {value: nextSnapshot, getSnapshot};
+
+  // Keep the subscription and the snapshot it checks in the same effect.
+  // Only a change of subscribe should tear down the subscription. Even if
+  // nothing changed, reconnecting the effect has to check the snapshot.
+  const subscribeChanged =
+    previous === null ||
+    previous.subscribe !== subscribe ||
+    (__DEV__ && ignorePreviousDependencies);
+  const storeChanged =
+    subscribeChanged || inst.getSnapshot !== getSnapshot || snapshotChanged;
+  if (subscribeChanged) {
+    fiber.flags |= PassiveStaticEffect;
+    if (
+      __DEV__ &&
+      rendered === null &&
+      (fiber.mode & StrictEffectsMode) !== NoMode
+    ) {
+      fiber.flags |= MountPassiveDevEffect;
     }
   }
-  const inst: StoreSnapshot<T> = hook.queue;
-
-  // Schedule an effect to subscribe to the store. Usually that's the same as before. Many
-  // components can read a store, so this doesn't create it again then.
-  const nextCurrentHook = currentHook !== null ? currentHook.next : null;
-  const previousEffect: Effect | null =
-    nextCurrentHook !== null ? (nextCurrentHook.memoizedState as any) : null;
-  if (
-    previousEffect !== null &&
-    previousEffect.deps !== null &&
-    previousEffect.deps !== undefined &&
-    previousEffect.deps[0] === subscribe
-  ) {
-    pushPassiveEffect(previousEffect.create, previousEffect.deps);
-  } else {
-    pushPassiveEffect(
-      subscribeToStore.bind(null, getPermanentFiber(fiber), inst, subscribe),
-      [subscribe],
-    );
-  }
-
-  // Whenever getSnapshot or subscribe changes, we need to check in the
-  // commit phase if there was an interleaved mutation. In concurrent mode
-  // this can happen all the time, but even in synchronous mode, an earlier
-  // effect may have mutated the store.
-  const storeChanged =
-    inst.getSnapshot !== getSnapshot ||
-    snapshotChanged ||
-    // Check if the subscribe function changed. We can save some memory by
-    // checking whether we scheduled a subscription effect above.
-    (workInProgressHook !== null &&
-      (workInProgressHook.memoizedState.tag & HookHasEffect) !== HookNoFlags);
-
-  // Even if nothing changed during this render, we push the effect so it is
-  // always in the effect list. That way it re-runs whenever the passive
-  // effects are reconnected, like when a hidden Activity tree is shown again.
-  // While the tree was hidden we were not subscribed to the store, so
-  // mutations during that window notified nobody, and if the reveal didn't
-  // re-render this component (or rendered before the mutation), nothing
-  // would ever detect them. When nothing changed, the effect is pushed
-  // without the HasEffect tag so a regular commit skips it.
-  //
-  // Many components can read a store. So this has what was rendered in the fields of the
-  // effect, instead of a function that has it.
-  pushSimpleEffect(
-    storeChanged
-      ? HookHasEffect | HookPassive | HookStore
-      : HookPassive | HookStore,
-    inst as any,
-    getSnapshot as any,
-    nextSnapshot as any,
-  );
+  const effect: StoreEffect = {
+    tag:
+      HookPassive |
+      HookStore |
+      (subscribeChanged ? HookHasEffect : HookNoFlags),
+    inst: rendered !== null ? rendered.inst : createEffectInstance(),
+    create:
+      previous !== null && previous.subscribe === subscribe
+        ? previous.create
+        : subscribeToStore.bind(
+            null,
+            getPermanentFiber(fiber),
+            inst,
+            subscribe,
+          ),
+    next: null as any,
+    subscribe,
+    store: inst,
+    value: nextSnapshot,
+    getSnapshot,
+    changed: storeChanged,
+  };
+  hook.memoizedState = effect;
+  pushEffect(effect);
 
   if (storeChanged) {
     fiber.flags |= PassiveEffect;
@@ -1539,36 +1593,33 @@ function useSyncExternalStore<T>(
     (currentHook === null ||
       !includesBlockingLane(getWorkInProgressRootRenderLanes()))
   ) {
-    pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
+    pushStoreConsistencyCheck(fiber, effect);
   }
 
   return nextSnapshot;
 }
 
-function pushStoreConsistencyCheck<T>(
-  fiber: Fiber,
-  getSnapshot: () => T,
-  renderedSnapshot: T,
-): void {
+function pushStoreConsistencyCheck(fiber: Fiber, effect: StoreEffect): void {
   fiber.flags |= StoreConsistency;
   markDidReadStore();
-  const check: StoreSnapshot<T> = {
-    getSnapshot,
-    value: renderedSnapshot,
-  };
-  const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
-  if (updateQueue.stores === null) {
-    updateQueue.stores = [check];
+  // The effect already holds this render's snapshot, independently of
+  // the mutable subscription. Only allocate a list for multiple reads.
+  const updateQueue = getComponentUpdateQueue(fiber);
+  const stores = updateQueue.stores;
+  if (stores === null) {
+    updateQueue.stores = effect;
+  } else if (isArray(stores)) {
+    stores.push(effect);
   } else {
-    updateQueue.stores.push(check);
+    updateQueue.stores = [stores, effect];
   }
 }
 
-export function updateStoreInstance(finishedWork: Fiber, effect: Effect): void {
-  const inst: StoreSnapshot<mixed> = effect.inst as any;
+export function updateStoreInstance(fiber: Fiber, effect: StoreEffect): void {
   // These are updated in the passive phase
-  inst.value = effect.deps;
-  inst.getSnapshot = effect.create;
+  const inst = effect.store;
+  inst.value = effect.value;
+  inst.getSnapshot = effect.getSnapshot;
 
   // Something may have been mutated in between render and commit. This could
   // have been in an event that fired before the passive effects, or it could
@@ -1579,7 +1630,7 @@ export function updateStoreInstance(finishedWork: Fiber, effect: Effect): void {
     // Force a re-render.
     // We intentionally don't log update times and stacks here because this
     // was not an external trigger but rather an internal one.
-    forceStoreRerender(getPermanentFiber(finishedWork));
+    forceStoreRerender(getPermanentFiber(fiber));
   }
 }
 
@@ -2105,6 +2156,9 @@ function useActionStateImpl<S, P>(
   // an event instead of during render.
   const actionQueueHook = getNextHook();
   if (isNewHook) {
+    // An action changed while hidden is installed by a passive effect
+    // when the tree becomes visible, even if this component bails out.
+    fiber.flags |= PassiveStaticEffect;
     const newActionQueue: ActionStateQueue<S, P> = {
       state,
       dispatch: null as any, // circular
@@ -2155,7 +2209,7 @@ function pushSimpleEffect(
   create: () => (() => void) | void,
   deps: Array<mixed> | void | null,
 ): Effect {
-  const effect: Effect = {
+  const effect: SimpleEffect = {
     tag,
     create,
     deps,
@@ -2163,6 +2217,11 @@ function pushSimpleEffect(
     // Circular
     next: null as any,
   };
+  pushEffect(effect);
+  return effect;
+}
+
+function pushEffect(effect: Effect): void {
   const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
   const lastEffect = updateQueue.lastEffect;
   if (lastEffect === null) {
@@ -2172,7 +2231,6 @@ function pushSimpleEffect(
     lastEffect.next = effect;
   }
   updateQueue.lastEffect = effect;
-  return effect;
 }
 
 function createEffectInstance(): EffectInstance {
@@ -2287,7 +2345,14 @@ function useInsertionEffect(
   if (__DEV__) {
     checkHookInDEV('useInsertionEffect', deps);
   }
-  pushEffectOfHook(UpdateEffect, NoFlags, HookInsertion, create, deps);
+  // Like layout effects, insertion effects need cleanup during deletion.
+  pushEffectOfHook(
+    InsertionEffect | UpdateEffect | LayoutStaticEffect,
+    NoFlags,
+    HookInsertion,
+    create,
+    deps,
+  );
 }
 
 function pushLayoutEffect(

@@ -7,18 +7,19 @@
  * @flow
  */
 
+import type {FragmentParents} from './ReactFiberFragmentInstance';
 import type {
   Instance,
   TextInstance,
   Container,
   ChildSet,
-  FragmentInstanceType,
 } from './ReactFiberConfig';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 
 import {
+  FunctionComponent,
   HostRoot,
   HostComponent,
   HostHoistable,
@@ -28,7 +29,13 @@ import {
   DehydratedFragment,
   ActivityComponent,
 } from './ReactWorkTags';
-import {ContentReset, NoFlags, Hydrating, Placement} from './ReactFiberFlags';
+import {
+  ContentReset,
+  NoFlags,
+  Hydrating,
+  Insertion,
+  Placement,
+} from './ReactFiberFlags';
 import {
   supportsMutation,
   supportsResources,
@@ -71,6 +78,7 @@ import {
   Layout as HookLayout,
 } from './ReactHookEffectTags';
 import {
+  getFiberUpdateQueue,
   getFirstChildInFinishedTree,
   getPermanentFiber,
   getSiblingInFinishedTree,
@@ -82,10 +90,12 @@ import {runWithFiberInDEV} from './ReactCurrentFiber';
 import {
   commitNewChildToFragmentInstances,
   getParentFragmentInstances,
+  isFragmentInstanceHostBoundary,
+  isFragmentInstanceParent,
 } from './ReactFiberFragmentInstance';
 
 export function commitHostMount(finishedWork: Fiber) {
-  const type = finishedWork.type;
+  const type = finishedWork.elementType;
   const props = finishedWork.memoizedProps;
   const instance: Instance = finishedWork.stateNode;
   try {
@@ -132,7 +142,7 @@ export function commitHostHydratedInstances(parent: Fiber): Flags {
 }
 
 function commitHostHydratedInstance(finishedWork: Fiber) {
-  const type = finishedWork.type;
+  const type = finishedWork.elementType;
   const props = finishedWork.memoizedProps;
   const instance: Instance = finishedWork.stateNode;
   try {
@@ -158,7 +168,7 @@ export function commitHostUpdate(
   newProps: any,
   oldProps: any,
 ): void {
-  const {type, stateNode: instance} = finishedWork;
+  const {elementType: type, stateNode: instance} = finishedWork;
   try {
     if (!needsHostUpdate(type, oldProps, newProps)) {
       // Only something inside of it changed.
@@ -184,8 +194,9 @@ export function commitHostUpdate(
 
 // Parents and siblings can call these in an effect, so they change before anything else.
 export function commitEffectEvents(finishedWork: Fiber): void {
-  const updateQueue: FunctionComponentUpdateQueue | null =
-    finishedWork.updateQueue as any;
+  const updateQueue: FunctionComponentUpdateQueue | null = getFiberUpdateQueue(
+    finishedWork,
+  ) as any;
   const eventPayloads = updateQueue !== null ? updateQueue.events : null;
   if (eventPayloads !== null) {
     for (let i = 0; i < eventPayloads.length; i++) {
@@ -197,13 +208,17 @@ export function commitEffectEvents(finishedWork: Fiber): void {
 
 // The same as what the commit phases do for a component with a fiber.
 export function commitHookMutationEffects(finishedWork: Fiber): void {
-  commitHookEffectListUnmount(
-    HookInsertion | HookHasEffect,
-    finishedWork,
-    finishedWork.return,
-  );
-  // TODO: Use a commitHookInsertionUnmountEffects wrapper to record timings.
-  commitHookEffectListMount(HookInsertion | HookHasEffect, finishedWork);
+  // Most components only have layout effects. Avoid scanning the entire
+  // list twice for insertion effects when none of them changed.
+  if ((finishedWork.flags & Insertion) !== NoFlags) {
+    commitHookEffectListUnmount(
+      HookInsertion | HookHasEffect,
+      finishedWork,
+      finishedWork.return,
+    );
+    // TODO: Use a commitHookInsertionUnmountEffects wrapper to record timings.
+    commitHookEffectListMount(HookInsertion | HookHasEffect, finishedWork);
+  }
   commitHookLayoutUnmountEffects(
     finishedWork,
     finishedWork.return,
@@ -333,27 +348,31 @@ export function isHostParent(fiber: Fiber): boolean {
     fiber.tag === HostRoot ||
     (supportsResources ? fiber.tag === HostHoistable : false) ||
     (supportsSingletons
-      ? fiber.tag === HostSingleton && isSingletonScope(fiber.type)
+      ? fiber.tag === HostSingleton && isSingletonScope(fiber.elementType)
       : false) ||
     fiber.tag === HostPortal
   );
 }
 
-// When several empty components gain their first child, each insertion looks
-// past the remaining empty siblings. Mutations run from left to right, so
-// those searches share the same next host node until this commit finishes.
-let emptySiblingTargets: Map<Fiber, Instance | null> | null = null;
+// A search can cross several levels before reaching a stable host node.
+// A sibling entered from outside shares that target, even if we find it
+// inside the sibling. An ancestor we climb out of can have earlier host
+// children, so we only remember the placements we skip along the way.
+let siblingTargets: Map<Fiber, Instance | null> | null = null;
 
 function getHostSibling(fiber: Fiber): ?Instance {
-  // We're going to search forward into the tree until we find a sibling host
-  // node. If multiple insertions are done in a row, we have to search past them.
-  // getInsertionPoint makes sure that this only happens once for all of them.
-  let empty: Array<Fiber> | null = null;
+  if (siblingTargets !== null) {
+    const target = siblingTargets.get(fiber);
+    if (target !== undefined) {
+      return target;
+    }
+  }
+  let visited: Array<Fiber> | null = null;
   let before = null;
   let node: Fiber = fiber;
   let parent: Fiber | null = fiber.return;
   // The parents between a node and the one that has the sibling.
-  const parents: Array<Fiber | null> = [];
+  let parents: Array<Fiber | null> | null = null;
   siblings: while (true) {
     let sibling = null;
     while (sibling === null) {
@@ -367,75 +386,87 @@ function getHostSibling(fiber: Fiber): ?Instance {
         }
         node = parent;
         // A child is inserted before its parent moves. Once the search
-        // leaves that parent, it has the same target as the move. Leave
-        // the entry on the stack for the move itself.
-        if (
-          (node.flags & Placement) !== NoFlags &&
-          nextInsertions[nextInsertions.length - 2] === node
-        ) {
-          before = nextInsertions[nextInsertions.length - 1];
-          break siblings;
-        }
-        if (parents.length > 0) {
-          // We entered this sibling from the outside and found no stable
-          // host node anywhere in it. It may contain several placements.
-          if (empty === null) {
-            empty = [];
+        // leaves that parent, it has the same target as the move.
+        if ((node.flags & Placement) !== NoFlags) {
+          if (nextInsertions[nextInsertions.length - 2] === node) {
+            before = nextInsertions[nextInsertions.length - 1];
+            break siblings;
           }
-          empty.push(node);
+          if (siblingTargets !== null) {
+            const target = siblingTargets.get(node);
+            if (target !== undefined) {
+              before = target;
+              break siblings;
+            }
+          }
+        }
+        if (parents !== null && parents.length > 0) {
           parent = parents.pop() as any;
         } else {
-          // We started inside this ancestor. Its earlier children weren't
-          // searched, so we don't know whether it's empty.
           parent = node.return;
         }
       }
     }
     node = sibling;
-    while (
-      node.tag !== HostComponent &&
-      node.tag !== HostText &&
-      node.tag !== DehydratedFragment
-    ) {
+    while (true) {
+      if ((node.flags & Placement) !== NoFlags) {
+        // getInsertionPoint already covers consecutive placements on
+        // the same level. Remember those we pass on the way up.
+        if (parent !== fiber.return) {
+          if (visited === null) {
+            visited = [];
+          }
+          visited.push(node);
+        }
+        continue siblings;
+      }
       if (
-        (supportsSingletons &&
-          node.tag === HostSingleton &&
-          isSingletonScope(node.type)) ||
-        node.flags & Placement ||
-        node.tag === HostPortal
+        node.tag === HostComponent ||
+        node.tag === HostText ||
+        node.tag === DehydratedFragment
+      ) {
+        before = node.stateNode;
+        break siblings;
+      }
+      if (
+        supportsSingletons &&
+        node.tag === HostSingleton &&
+        isSingletonScope(node.elementType)
       ) {
         continue siblings;
       }
-      if (emptySiblingTargets !== null) {
-        const target = emptySiblingTargets.get(node);
+      if (siblingTargets !== null) {
+        const target = siblingTargets.get(node);
         if (target !== undefined) {
           before = target;
           break siblings;
         }
       }
-      const child = getFirstChildInFinishedTree(node);
+      if (visited === null) {
+        visited = [];
+      }
+      visited.push(node);
+      // A portal has no host children in this parent.
+      const child =
+        node.tag === HostPortal ? null : getFirstChildInFinishedTree(node);
       if (child === null) {
-        if (empty === null) {
-          empty = [];
-        }
-        empty.push(node);
         continue siblings;
       }
-      parents.push(parent);
+      if (parents === null) {
+        parents = [parent];
+      } else {
+        parents.push(parent);
+      }
       parent = node;
       node = child;
     }
-    if (!(node.flags & Placement)) {
-      before = node.stateNode;
-      break;
-    }
   }
-  if (empty !== null && empty.length > 1) {
+  if (visited !== null && visited.length > 1) {
     const targets: Map<Fiber, Instance | null> =
-      emptySiblingTargets === null ? new Map() : emptySiblingTargets;
-    emptySiblingTargets = targets;
-    for (let i = 0; i < empty.length; i++) {
-      targets.set(empty[i], before);
+      siblingTargets === null ? new Map() : siblingTargets;
+    siblingTargets = targets;
+    for (let i = 0; i < visited.length; i++) {
+      targets.set(visited[i], before);
     }
   }
   return before;
@@ -467,16 +498,86 @@ export function resetInsertionPoints(): void {
   if (nextInsertions.length !== 0) {
     nextInsertions.length = 0;
   }
-  emptySiblingTargets = null;
+  siblingTargets = null;
+  hostAncestors = fragmentAncestors = null;
+  previousParent = previousHost = null;
+  previousFragmentParent = previousFragments = null;
 }
 
-// Finds the closest fiber, starting with this one, whose node has the nodes of its children.
-export function getHostParent(fiber: Fiber | null): Fiber | null {
-  let parent = fiber;
-  while (parent !== null && !isHostParent(parent)) {
-    parent = parent.return;
+// Siblings added or removed together share their ancestry. Portals
+// are host parents, but fragments can have listeners across a portal,
+// so the two walks have different stopping points.
+let previousParent: Fiber | null = null;
+let previousHost: Fiber | null = null;
+let previousFragmentParent: Fiber | null = null;
+let previousFragments: FragmentParents | null = null;
+
+// Siblings at different depths can have the same host parent or fragment
+// listeners. Remember long paths only for this mutation pass. The next
+// lookup can stop when it reaches a path we've already followed.
+let hostAncestors: Map<Fiber, Fiber | null> | null = null;
+let fragmentAncestors: Map<Fiber, Fiber | null> | null = null;
+
+function getMutationAncestor(
+  start: Fiber | null,
+  fragments: boolean,
+): Fiber | null {
+  let ancestors = fragments ? fragmentAncestors : hostAncestors;
+  let node = start;
+  let depth = 0;
+  while (
+    node !== null &&
+    !(fragments
+      ? isFragmentInstanceHostBoundary(node) || isFragmentInstanceParent(node)
+      : isHostParent(node))
+  ) {
+    if (ancestors !== null) {
+      const ancestor = ancestors.get(node);
+      if (ancestor !== undefined) {
+        node = ancestor;
+        break;
+      }
+    }
+    depth++;
+    node = node.return;
   }
-  return parent;
+  // Keep short paths and ordinary sibling lists allocation-free.
+  if (depth > 8) {
+    if (ancestors === null) {
+      ancestors = new Map();
+      if (fragments) {
+        fragmentAncestors = ancestors;
+      } else {
+        hostAncestors = ancestors;
+      }
+    }
+    let parent = start;
+    while (parent !== null && depth-- > 0) {
+      ancestors.set(parent, node);
+      parent = parent.return;
+    }
+  }
+  return node;
+}
+
+export function getHostParent(fiber: Fiber | null): Fiber | null {
+  if (fiber !== previousParent) {
+    previousHost = getMutationAncestor(fiber, false);
+    previousParent = fiber;
+  }
+  return previousHost;
+}
+
+function nextFragmentParent(fiber: Fiber): Fiber | null {
+  return getMutationAncestor(fiber.return, true);
+}
+
+export function getMutationFragments(fiber: Fiber): FragmentParents | null {
+  if (fiber.return !== previousFragmentParent) {
+    previousFragmentParent = fiber.return;
+    previousFragments = getParentFragmentInstances(fiber, nextFragmentParent);
+  }
+  return previousFragments;
 }
 
 export function isHostContainer(hostParent: Fiber): boolean {
@@ -486,12 +587,29 @@ export function isHostContainer(hostParent: Fiber): boolean {
 // Whether what's inserted was already in the page.
 let isMoving = false;
 
+export function skipSingleChildren(node: Fiber): Fiber {
+  // A chain of components with a single child inserts just its output.
+  // Use the finished tree here since a move can include partial children.
+  while (node.tag === FunctionComponent) {
+    const only = getFirstChildInFinishedTree(node);
+    if (only === null) {
+      break;
+    }
+    if (getSiblingInFinishedTree(only, node) !== null) {
+      break;
+    }
+    node = only;
+  }
+  return node;
+}
+
 function insertOrAppendPlacementNode(
   node: Fiber,
   before: ?Instance,
   hostParent: Fiber,
-  parentFragmentInstances: null | Array<FragmentInstanceType>,
+  parentFragmentInstances: null | FragmentParents,
 ): void {
+  node = skipSingleChildren(node);
   const {tag} = node;
   const isHost = tag === HostComponent || tag === HostText;
   if (isHost) {
@@ -526,7 +644,7 @@ function insertOrAppendPlacementNode(
     // attributed to the fragment instances above it.
     commitNewChildToFragmentInstances(node, parentFragmentInstances);
     parentFragmentInstances = null;
-    if (isSingletonScope(node.type)) {
+    if (isSingletonScope(node.elementType)) {
       // This singleton is the parent of deeper nodes and needs to become
       // the parent for child insertions and appends
       hostParent = node;
@@ -547,8 +665,11 @@ function insertOrAppendPlacementNode(
 }
 
 function commitPlacement(finishedWork: Fiber): void {
+  isMoving = finishedWork.alternate !== null;
   if (!supportsMutation) {
-    commitUninsertedPlacement(finishedWork);
+    if (!isMoving) {
+      commitUninsertedPlacement(finishedWork);
+    }
     return;
   }
 
@@ -559,16 +680,17 @@ function commitPlacement(finishedWork: Fiber): void {
         'in React. Please file an issue.',
     );
   }
-  // Fragment ancestry is collected separately so portals remain placement
-  // parents while fragment bookkeeping still walks past them to ancestors.
-  const parentFragmentInstances = getParentFragmentInstances(finishedWork);
   if (hostParent.tag === HostComponent && hostParent.flags & ContentReset) {
     // Reset the text content of the parent before doing any insertions
     resetTextContent(hostParent.stateNode);
     // Clear ContentReset from the effect tag
     hostParent.flags &= ~ContentReset;
   }
-  isMoving = finishedWork.alternate !== null;
+  // Moving a child doesn't change which Fragments observe it. New
+  // descendants have already been registered by their own placements.
+  const parentFragmentInstances = isMoving
+    ? null
+    : getMutationFragments(finishedWork);
   // We only have the top Fiber that was inserted but we need to recurse down its
   // children to find all the terminal nodes.
   insertOrAppendPlacementNode(
@@ -583,7 +705,7 @@ function commitPlacement(finishedWork: Fiber): void {
 // they were hydrated.
 function commitNewTreeToFragmentInstances(
   node: Fiber,
-  parentFragmentInstances: Array<FragmentInstanceType>,
+  parentFragmentInstances: FragmentParents,
 ): void {
   commitNewChildToFragmentInstances(node, parentFragmentInstances);
   switch (node.tag) {
@@ -754,13 +876,18 @@ export function commitHostSingletonAcquisition(finishedWork: Fiber) {
       runWithFiberInDEV(
         finishedWork,
         acquireSingletonInstance,
-        finishedWork.type,
+        finishedWork.elementType,
         props,
         singleton,
         permanent,
       );
     } else {
-      acquireSingletonInstance(finishedWork.type, props, singleton, permanent);
+      acquireSingletonInstance(
+        finishedWork.elementType,
+        props,
+        singleton,
+        permanent,
+      );
     }
   } catch (error) {
     captureCommitPhaseError(finishedWork, finishedWork.return, error);
@@ -773,13 +900,13 @@ export function commitHostSingletonRelease(releasingWork: Fiber) {
       releasingWork,
       releaseSingletonInstance,
       releasingWork.stateNode,
-      releasingWork.type,
+      releasingWork.elementType,
       releasingWork.memoizedProps,
     );
   } else {
     releaseSingletonInstance(
       releasingWork.stateNode,
-      releasingWork.type,
+      releasingWork.elementType,
       releasingWork.memoizedProps,
     );
   }

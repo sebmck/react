@@ -480,6 +480,9 @@ export function canMoveInitialChildren(type: string): boolean {
 export function canSkipUpdate(type: string): boolean {
   return false;
 }
+export const canReuseHostParent = null;
+export const replaceInitialChildren = null;
+
 export function setInstanceProps(instance: Object, props: Object): void {}
 
 export const scheduleTimeout = setTimeout;

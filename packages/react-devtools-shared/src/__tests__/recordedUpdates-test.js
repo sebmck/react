@@ -468,6 +468,41 @@ describe('updates of one permanent tree', () => {
     });
   });
 
+  it('adds time from separate branches below unchanged components', () => {
+    const setters = [];
+    const Counter = ({index}) => {
+      const [value, update] = React.useState(0);
+      setters[index] = update;
+      Scheduler.unstable_advanceTime(index + 1);
+      return <b>{value}</b>;
+    };
+    const Wrapper = ({children}) => <div>{children}</div>;
+    const children = (
+      <Wrapper>
+        <Wrapper>
+          <Counter index={0} />
+          <Counter index={1} />
+        </Wrapper>
+        <Wrapper>
+          <Counter index={2} />
+        </Wrapper>
+      </Wrapper>
+    );
+    mount(value => {
+      Scheduler.unstable_advanceTime(10);
+      return <section title={value}>{children}</section>;
+    });
+    const rendered = profile(() => {
+      set(1);
+      setters.forEach(update => update(1));
+    });
+    expect(Object.keys(rendered).sort()).toEqual(['App', 'Counter']);
+    expect(rendered.App.actual).toBe(16);
+    expect(rendered.App.self).toBe(10);
+    expect(getContainer().textContent).toBe('111');
+  });
+
+  // @reactVersion >= 18.0
   it('records an update inside of components that have nothing to do', () => {
     const Added = () => {
       Scheduler.unstable_advanceTime(2);

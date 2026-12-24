@@ -103,9 +103,14 @@ describe('ReactDOMSelection', () => {
 
   // Browsers move the caret to the end when a field gets another value. The same for an
   // element that can be edited is in check-forms, because jsdom doesn't know those.
-  it.each(['input', 'textarea'])(
-    'keeps the selection in an %s that changes and moves at once',
-    async type => {
+  it.each([
+    ['input', 'before', 1],
+    ['textarea', 'before', 1],
+    ['input', 'during', 1],
+    ['input', 'during', 2],
+  ])(
+    'keeps the selection in an %s focused %s a commit that edits %i other fields and moves it',
+    async (type, when, count) => {
       const container = document.createElement('div');
       document.body.appendChild(container);
       let move;
@@ -119,13 +124,45 @@ describe('ReactDOMSelection', () => {
           <Field key="field" value={isMoved ? 'abcde' : 'abcdef'} />
         );
         const line = <hr key="line" />;
-        return <div>{isMoved ? [line, field] : [field, line]}</div>;
+        return (
+          <div>
+            {Array.from({length: count}, (_, i) => (
+              <input
+                key={i}
+                value={isMoved ? 'after' : 'before'}
+                readOnly={true}
+              />
+            ))}
+            {isMoved ? [line, field] : [field, line]}
+          </div>
+        );
       }
       const root = ReactDOMClient.createRoot(container);
       await act(() => root.render(<App />));
-      const field = container.firstChild.firstChild;
-      field.focus();
-      field.setSelectionRange(1, 3);
+      const field = container.firstChild.children[count];
+      function focus() {
+        field.focus();
+        field.setSelectionRange(1, 3);
+      }
+      if (when === 'before') {
+        focus();
+      } else {
+        // A native setter can move focus without React hearing about it.
+        document.addEventListener('focusin', event => event.stopPropagation(), {
+          capture: true,
+          once: true,
+        });
+        // The first write invalidates the lookup. A later write can change
+        // focus after React has started reusing the lookup.
+        const previous = field.previousSibling;
+        const {set} = Object.getOwnPropertyDescriptor(previous, 'value');
+        Object.defineProperty(previous, 'value', {
+          set(value) {
+            set.call(this, value);
+            focus();
+          },
+        });
+      }
       await act(() => ReactDOM.flushSync(move));
       expect(container.firstChild.lastChild).toBe(field);
       expect(field.value).toBe('abcde');
@@ -135,6 +172,32 @@ describe('ReactDOMSelection', () => {
       container.remove();
     },
   );
+
+  it('does not subscribe to focus for a single unfocused field update', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOMClient.createRoot(container);
+    const render = value =>
+      act(() => root.render(<input value={value} readOnly={true} />));
+    await render('before');
+    const addEventListener = document.addEventListener;
+    let subscriptions = 0;
+    document.addEventListener = function (type, ...rest) {
+      if (type === 'focus') {
+        subscriptions++;
+      }
+      return addEventListener.call(this, type, ...rest);
+    };
+    try {
+      await render('after');
+      expect(container.firstChild.value).toBe('after');
+      expect(subscriptions).toBe(0);
+    } finally {
+      document.addEventListener = addEventListener;
+      await act(() => root.unmount());
+      container.remove();
+    }
+  });
 
   // Asking the browser for it is slow, and a form can have many fields.
   it('looks for the focus as often for many fields as for a few', async () => {

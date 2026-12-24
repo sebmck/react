@@ -167,19 +167,23 @@ async function bundleWithBuild(build, file, options) {
 
 // Starts Chromium, or the browser in BROWSER. It uses the one that's installed, also if this
 // version of Playwright would download another one, and returns null without any.
-async function launchBrowser(name = process.env.BROWSER || 'chromium') {
+async function launchBrowser(
+  name = process.env.BROWSER || 'chromium',
+  jsFlags = ''
+) {
+  const flags = `--js-flags=--expose-gc${jsFlags ? ' ' + jsFlags : ''}`;
   if (name === 'chrome') {
     // Google's own build of what people use. It has to be chrome-headless-shell, because the
     // Chrome that's installed shows up in the Dock each time that it starts.
     return playwright.chromium.launch({
       executablePath: process.env.CHROME,
-      args: ['--js-flags=--expose-gc'],
+      args: [flags],
     });
   }
   const type = playwright[name];
   const options = {
     // Lets a page collect garbage before it measures something.
-    chromium: {args: ['--js-flags=--expose-gc']},
+    chromium: {args: [flags]},
     // It rounds times to a millisecond otherwise.
     firefox: {firefoxUserPrefs: {'privacy.reduceTimerPrecision': false}},
   }[name];

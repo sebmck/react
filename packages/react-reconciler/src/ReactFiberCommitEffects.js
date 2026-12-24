@@ -30,6 +30,9 @@ import {
 
 import {
   getCurrentFirstChild,
+  getFiberRef,
+  getFiberType,
+  getFiberUpdateQueue,
   getPermanentFiber,
 } from './ReactFiberPermanentFiber';
 import {
@@ -65,6 +68,7 @@ import {
 } from './ReactFiberWorkLoop';
 import {
   NoFlags as NoHookEffect,
+  HasEffect as HookHasEffect,
   Layout as HookLayout,
   Insertion as HookInsertion,
   Passive as HookPassive,
@@ -160,7 +164,7 @@ export function commitHookEffectListMount(
 ) {
   try {
     const updateQueue: FunctionComponentUpdateQueue | null =
-      finishedWork.updateQueue as any;
+      getFiberUpdateQueue(finishedWork) as any;
     const lastEffect = updateQueue !== null ? updateQueue.lastEffect : null;
     if (lastEffect !== null) {
       const firstEffect = lastEffect.next;
@@ -180,18 +184,7 @@ export function commitHookEffectListMount(
           if ((flags & HookInsertion) !== NoHookEffect) {
             willRunCallback();
           }
-          if ((effect.tag & HookStore) !== NoHookEffect) {
-            if (__DEV__) {
-              runWithFiberInDEV(
-                finishedWork,
-                updateStoreInstance,
-                finishedWork,
-                effect,
-              );
-            } else {
-              updateStoreInstance(finishedWork, effect);
-            }
-          } else if (__DEV__) {
+          if (__DEV__) {
             if ((flags & HookInsertion) !== NoHookEffect) {
               setIsRunningInsertionEffect(true);
             }
@@ -268,6 +261,31 @@ export function commitHookEffectListMount(
             }
           }
         }
+        // The subscription above only changes with subscribe. Check a new
+        // snapshot in its place in the effect list, also on every reconnect.
+        if (
+          (flags & HookPassive) !== NoHookEffect &&
+          (effect.tag & HookStore) !== NoHookEffect &&
+          'store' in effect &&
+          (effect.changed || (flags & HookHasEffect) === NoHookEffect)
+        ) {
+          if (enableSchedulingProfiler) {
+            markComponentPassiveEffectMountStarted(finishedWork);
+          }
+          if (__DEV__) {
+            runWithFiberInDEV(
+              finishedWork,
+              updateStoreInstance,
+              finishedWork,
+              effect,
+            );
+          } else {
+            updateStoreInstance(finishedWork, effect);
+          }
+          if (enableSchedulingProfiler) {
+            markComponentPassiveEffectMountStopped();
+          }
+        }
         effect = effect.next;
       } while (effect !== firstEffect);
     }
@@ -283,7 +301,7 @@ export function commitHookEffectListUnmount(
 ) {
   try {
     const updateQueue: FunctionComponentUpdateQueue | null =
-      finishedWork.updateQueue as any;
+      getFiberUpdateQueue(finishedWork) as any;
     const lastEffect = updateQueue !== null ? updateQueue.lastEffect : null;
     if (lastEffect !== null) {
       const firstEffect = lastEffect.next;
@@ -363,7 +381,7 @@ export function commitClassLayoutLifecycles(
     // TODO: revisit this when we implement resuming.
     if (__DEV__) {
       if (
-        !finishedWork.type.defaultProps &&
+        !getFiberType(finishedWork).defaultProps &&
         !('ref' in finishedWork.memoizedProps) &&
         !didWarnAboutReassigningProps
       ) {
@@ -407,7 +425,7 @@ export function commitClassLayoutLifecycles(
     recordDuration(finishedWork);
   } else {
     const prevProps = resolveClassComponentProps(
-      finishedWork.type,
+      getFiberType(finishedWork),
       current.memoizedProps,
     );
     const prevState = current.memoizedState;
@@ -416,7 +434,7 @@ export function commitClassLayoutLifecycles(
     // TODO: revisit this when we implement resuming.
     if (__DEV__) {
       if (
-        !finishedWork.type.defaultProps &&
+        !getFiberType(finishedWork).defaultProps &&
         !('ref' in finishedWork.memoizedProps) &&
         !didWarnAboutReassigningProps
       ) {
@@ -492,13 +510,14 @@ export function commitClassDidMount(finishedWork: Fiber) {
 export function commitClassCallbacks(finishedWork: Fiber) {
   // TODO: I think this is now always non-null by the time it reaches the
   // commit phase. Consider removing the type check.
-  const updateQueue: ClassUpdateQueue<mixed> | null =
-    finishedWork.updateQueue as any;
+  const updateQueue: ClassUpdateQueue<mixed> | null = getFiberUpdateQueue(
+    finishedWork,
+  ) as any;
   if (updateQueue !== null) {
     const instance = finishedWork.stateNode;
     if (__DEV__) {
       if (
-        !finishedWork.type.defaultProps &&
+        !getFiberType(finishedWork).defaultProps &&
         !('ref' in finishedWork.memoizedProps) &&
         !didWarnAboutReassigningProps
       ) {
@@ -542,8 +561,9 @@ export function commitClassCallbacks(finishedWork: Fiber) {
 export function commitClassHiddenCallbacks(finishedWork: Fiber) {
   // Commit any callbacks that would have fired while the component
   // was hidden.
-  const updateQueue: ClassUpdateQueue<mixed> | null =
-    finishedWork.updateQueue as any;
+  const updateQueue: ClassUpdateQueue<mixed> | null = getFiberUpdateQueue(
+    finishedWork,
+  ) as any;
   if (updateQueue !== null) {
     const instance = finishedWork.stateNode;
     try {
@@ -567,8 +587,9 @@ export function commitClassHiddenCallbacks(finishedWork: Fiber) {
 export function commitRootCallbacks(finishedWork: Fiber) {
   // TODO: I think this is now always non-null by the time it reaches the
   // commit phase. Consider removing the type check.
-  const updateQueue: ClassUpdateQueue<mixed> | null =
-    finishedWork.updateQueue as any;
+  const updateQueue: ClassUpdateQueue<mixed> | null = getFiberUpdateQueue(
+    finishedWork,
+  ) as any;
   if (updateQueue !== null) {
     let instance = null;
     const child = getCurrentFirstChild(finishedWork);
@@ -618,7 +639,7 @@ export function commitClassSnapshot(finishedWork: Fiber, current: Fiber) {
   // TODO: revisit this when we implement resuming.
   if (__DEV__) {
     if (
-      !finishedWork.type.defaultProps &&
+      !getFiberType(finishedWork).defaultProps &&
       !('ref' in finishedWork.memoizedProps) &&
       !didWarnAboutReassigningProps
     ) {
@@ -646,7 +667,7 @@ export function commitClassSnapshot(finishedWork: Fiber, current: Fiber) {
   }
   try {
     const resolvedPrevProps = resolveClassComponentProps(
-      finishedWork.type,
+      getFiberType(finishedWork),
       prevProps,
     );
     let snapshot;
@@ -660,8 +681,11 @@ export function commitClassSnapshot(finishedWork: Fiber, current: Fiber) {
       );
       const didWarnSet =
         didWarnAboutUndefinedSnapshotBeforeUpdate as any as Set<mixed>;
-      if (snapshot === undefined && !didWarnSet.has(finishedWork.type)) {
-        didWarnSet.add(finishedWork.type);
+      if (
+        snapshot === undefined &&
+        !didWarnSet.has(getFiberType(finishedWork))
+      ) {
+        didWarnSet.add(getFiberType(finishedWork));
         runWithFiberInDEV(finishedWork, () => {
           console.error(
             '%s.getSnapshotBeforeUpdate(): A snapshot value (or null) ' +
@@ -690,7 +714,7 @@ export function safelyCallComponentWillUnmount(
   instance: any,
 ) {
   instance.props = resolveClassComponentProps(
-    current.type,
+    getFiberType(current),
     current.memoizedProps,
   );
   instance.state = current.memoizedState;
@@ -731,7 +755,7 @@ function setRefCleanup(fiber: Fiber, refCleanup: any): void {
 }
 
 function commitAttachRef(finishedWork: Fiber) {
-  const ref = finishedWork.ref;
+  const ref = getFiberRef(finishedWork);
   if (ref !== null) {
     let instanceToUse;
     switch (finishedWork.tag) {
@@ -817,7 +841,7 @@ export function safelyDetachRef(
   current: Fiber,
   nearestMountedAncestor: Fiber | null,
 ) {
-  const ref = current.ref;
+  const ref = getFiberRef(current);
 
   if (ref !== null) {
     willRunCallback();

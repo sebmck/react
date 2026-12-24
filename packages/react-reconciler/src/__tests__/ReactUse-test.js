@@ -535,6 +535,72 @@ describe('ReactUse', () => {
     expect(root).toMatchRenderedOutput('Caught an error: Oops!');
   });
 
+  it('retries a pending promise that resolves while prerendering its siblings', async () => {
+    let resolve;
+    const pending = new Promise(r => {
+      resolve = r;
+    });
+    function Data() {
+      return use(pending);
+    }
+    function Sibling({value}) {
+      Scheduler.log(value);
+      if (value === 10) {
+        // The fallback is still on screen. Its retry must receive this ping
+        // even if React didn't yield again for the same pending promise.
+        Promise.resolve().then(() => resolve('ready'));
+      }
+      return <b>{value}</b>;
+    }
+
+    const root = ReactNoop.createRoot();
+    // Keep updating long enough to reuse a retry lane.
+    for (let value = 0; value <= 10; value++) {
+      await act(() => {
+        ReactNoop.flushSync(() => {
+          root.render(
+            <Suspense fallback="loading">
+              <Data />
+              <Sibling value={value} />
+            </Suspense>,
+          );
+        });
+        expect(root).toMatchRenderedOutput('loading');
+      });
+      assertLog([value]);
+    }
+    expect(root).toMatchRenderedOutput(
+      <>
+        ready<b>10</b>
+      </>,
+    );
+  });
+
+  it('gives a new promise a microtask during a prerender', async () => {
+    const pending = new Promise(() => {});
+    const cached = Promise.resolve('data');
+    function Data({promise}) {
+      return <Text text={use(promise)} />;
+    }
+
+    const root = ReactNoop.createRoot();
+    await act(() => {
+      ReactNoop.flushSync(() => {
+        root.render(
+          <Suspense fallback="loading">
+            <Data promise={pending} />
+            <Suspense fallback={<Text text="inner fallback" />}>
+              <Data promise={cached} />
+            </Suspense>
+          </Suspense>,
+        );
+      });
+    });
+    // The sibling got to replay without unwinding to its own fallback.
+    assertLog(['data']);
+    expect(root).toMatchRenderedOutput('loading');
+  });
+
   it('basic use(context)', async () => {
     const ContextA = React.createContext('');
     const ContextB = React.createContext('B');

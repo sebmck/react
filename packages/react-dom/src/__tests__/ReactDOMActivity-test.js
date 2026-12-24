@@ -904,6 +904,54 @@ describe('ReactDOMActivity', () => {
     assertLog([]);
   });
 
+  it('cleans up effects added before hiding and deleting a deferred tree', async () => {
+    let setActive;
+    const ref = node => {
+      Scheduler.log(node ? 'attach' : 'detach');
+    };
+
+    function Child() {
+      React.useInsertionEffect(() => {
+        return () => Scheduler.log('delete');
+      }, []);
+      useLayoutEffect(() => {
+        return () => Scheduler.log('layout');
+      }, []);
+      React.useEffect(() => {
+        return () => Scheduler.log('passive');
+      }, []);
+      return <button ref={ref} />;
+    }
+
+    function Row() {
+      const [active, set] = useState(false);
+      setActive = set;
+      return active ? <Child /> : null;
+    }
+
+    const root = ReactDOMClient.createRoot(container);
+    const rows = (
+      <>
+        <span />
+        <Row />
+      </>
+    );
+    await act(() => root.render(<Activity mode="visible">{rows}</Activity>));
+    await act(() => setActive(true));
+    assertLog(['attach']);
+
+    // Delete before the hidden render has a chance to visit the children.
+    await act(() => {
+      ReactDOM.flushSync(() => {
+        root.render(<Activity mode="hidden">{rows}</Activity>);
+      });
+      assertLog(['layout', 'detach', 'passive']);
+      ReactDOM.flushSync(() => root.render(null));
+      assertLog(['delete']);
+    });
+    expect(container.innerHTML).toBe('');
+  });
+
   it('deletes insertion effects in something hidden that waits to render again', async () => {
     function Insertion({value}) {
       Scheduler.log('render ' + value);

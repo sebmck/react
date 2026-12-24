@@ -15,7 +15,7 @@ import type {
   ActivityProps,
   ReactKey,
 } from 'shared/ReactTypes';
-import type {Fiber} from './ReactInternalTypes';
+import type {Fiber, FiberRef} from './ReactInternalTypes';
 import type {WorkTag} from './ReactWorkTags';
 import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Lanes} from './ReactFiberLane';
@@ -67,7 +67,22 @@ import {
 } from './ReactWorkTags';
 import {getComponentNameFromOwner} from 'react-reconciler/src/getComponentNameFromFiber';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
-import {currentRenderId, markFiberOwner} from './ReactFiberPausedRender';
+import {
+  currentRenderSlotBits,
+  markFiberOwner,
+  markRenderSlotDirty,
+} from './ReactFiberPausedRender';
+import {
+  canStoreRefInline,
+  copyExternalSideStorage,
+  getFiberRef,
+  getFiberType,
+  setFiberDeletions,
+  setFiberDependencies,
+  setFiberType,
+  setFiberUpdateQueue,
+} from './ReactFiberPermanentFiber';
+import {clearClassRenderedProps} from './ReactFiberClassComponent';
 import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
 import {getLanesForFiber, NoLanes} from './ReactFiberLane';
 import {
@@ -77,10 +92,20 @@ import {
   StrictLegacyMode,
   StrictEffectsMode,
   SuspenseyImagesMode,
+  InsideViewTransitionMode,
+  InheritedModeMask,
+  HasAnyRefMode,
+  HasDeletionsMode,
+  HasDependenciesMode,
+  HasExternalRefMode,
+  HasExternalStorageMode,
+  HasInlineRefMode,
+  HasResolvedTypeMode,
+  HasUpdateQueueMode,
   IncompleteMode,
-  ModesOfOneFiber,
   NotStartedMode,
   PartialChildrenMode,
+  RenderIdMask,
 } from './ReactTypeOfMode';
 import {
   REACT_FORWARD_REF_TYPE,
@@ -122,48 +147,44 @@ if (__DEV__) {
 
 // This creates a plain object with all fields at once, instead of a constructor that
 // adds them one by one. A fiber has more fields than SpiderMonkey keeps inside of an
-// object, so there each new fiber had to grow twice.
+// object, so there each new fiber had to grow twice. Pass the initial lanes
+// and types here so we only write those fields once for a new element.
 function createFiber(
   tag: WorkTag,
   pendingProps: mixed,
   key: ReactKey,
   mode: TypeOfMode,
+  lanes: Lanes,
+  elementType: any,
+  type: any,
 ): Fiber {
+  markRenderSlotDirty();
+  // Exactly 16 fields so every fiber fits in SpiderMonkey's inline fixed slots
+  // without a second dynamic-slots allocation.
   const fiber: Fiber = {
-    // Instance
     tag,
-    key,
-    elementType: null,
-    type: null,
+    elementType,
     stateNode: null,
 
-    // Fiber
     return: null,
     child: null,
     sibling: null,
-    index: 0,
+    alternate: null,
 
-    ref: null,
-
-    pendingProps,
-    memoizedProps: null,
-    updateQueue: null,
-    memoizedState: null,
-    dependencies: null,
-
-    mode: mode & ~ModesOfOneFiber,
-
-    // Effects
+    memoizedProps: pendingProps,
+    mode: (mode & InheritedModeMask) | currentRenderSlotBits,
     flags: NoFlags,
     subtreeFlags: NoFlags,
-    deletions: null,
-
-    lanes: NoLanes,
+    lanes: getLanesForFiber(lanes),
     childLanes: NoLanes,
 
-    alternate: null,
-    renderId: currentRenderId,
+    key,
+    index: 0,
+    memoizedState: null,
   };
+  if (type !== elementType) {
+    setFiberType(fiber, type);
+  }
   return addDevelopmentFields(fiber);
 }
 
@@ -228,15 +249,35 @@ function copyCurrent(workInProgress: Fiber, current: Fiber): void {
   // If this began before a pause, something may have committed since then in which the
   // component read a context for the first time.
   workInProgress.flags |= current.flags & StaticMask;
-  workInProgress.type = current.type;
   workInProgress.stateNode = current.stateNode;
   workInProgress.childLanes = current.childLanes;
   workInProgress.lanes = current.lanes;
   workInProgress.child = current.child;
-  workInProgress.memoizedProps = current.memoizedProps;
-  workInProgress.memoizedState = current.memoizedState;
-  workInProgress.updateQueue = current.updateQueue;
-  workInProgress.dependencies = current.dependencies;
+  if ((workInProgress.mode & HasInlineRefMode) === NoMode) {
+    workInProgress.memoizedState =
+      (current.mode & HasInlineRefMode) !== NoMode
+        ? null
+        : current.memoizedState;
+  }
+  const copyMask =
+    HasResolvedTypeMode | HasUpdateQueueMode | HasDependenciesMode;
+  workInProgress.mode =
+    (workInProgress.mode & ~copyMask) | (current.mode & copyMask);
+  if (
+    ((workInProgress.mode | current.mode) & HasExternalStorageMode) !==
+    NoMode
+  ) {
+    copyExternalSideStorage(
+      current,
+      workInProgress,
+      (workInProgress.mode & HasExternalRefMode) !== NoMode
+        ? getFiberRef(workInProgress)
+        : null,
+    );
+  }
+  if (workInProgress.tag === ClassComponent) {
+    clearClassRenderedProps(workInProgress);
+  }
   if (enableProfilerTimer) {
     // The actual times aren't reset. They add up over several passes.
     workInProgress.selfBaseDuration = current.selfBaseDuration;
@@ -247,53 +288,80 @@ function copyCurrent(workInProgress: Fiber, current: Fiber): void {
 // Creates a temporary fiber for a render to work on. Its result moves into the permanent
 // one when it commits.
 export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
-  const workInProgress = createUnconnectedWork(current, pendingProps);
-  current.alternate = workInProgress;
-  return workInProgress;
+  return createWorkInProgressWithLinks(
+    current,
+    pendingProps,
+    current.return,
+    current.sibling,
+    (current.mode & HasAnyRefMode) !== NoMode ? getFiberRef(current) : null,
+  );
 }
 
-// The same, but the permanent fiber doesn't know about it.
-function createUnconnectedWork(current: Fiber, pendingProps: any): Fiber {
-  // The same fields in the same order as in createFiber. A render creates one for each
-  // component, so this sets each of them only once.
+// A parent reconciling its children in place already knows these links.
+// Set them once instead of copying them over and immediately replacing them.
+export function createWorkInProgressWithLinks(
+  current: Fiber,
+  pendingProps: any,
+  returnFiber: Fiber | null,
+  sibling: Fiber | null,
+  ref: FiberRef,
+): Fiber {
+  const currentMode = current.mode;
+  let nextMode =
+    (currentMode &
+      ~(
+        IncompleteMode |
+        NotStartedMode |
+        HasDeletionsMode |
+        HasInlineRefMode |
+        HasExternalRefMode |
+        HasExternalStorageMode |
+        RenderIdMask
+      )) |
+    currentRenderSlotBits;
+  let nextMemoizedState =
+    (currentMode & HasInlineRefMode) !== NoMode ? null : current.memoizedState;
+  let hasExternalRef = false;
+  if (ref !== null) {
+    if (canStoreRefInline(current)) {
+      nextMode |= HasInlineRefMode;
+      nextMemoizedState = ref;
+    } else {
+      nextMode |= HasExternalRefMode | HasExternalStorageMode;
+      hasExternalRef = true;
+    }
+  }
+  // The same 16 fields in the same order as in createFiber.
   const workInProgress: Fiber = {
     tag: current.tag,
-    key: current.key,
     elementType: current.elementType,
-    type: current.type,
     stateNode: current.stateNode,
 
-    // For component stacks, if the parent has no fiber yet. These three and the ref will be
-    // overridden during the parent's reconciliation.
-    return: current.return,
+    return: returnFiber,
     child: current.child,
-    sibling: current.sibling,
-    index: current.index,
+    sibling,
+    alternate: current,
 
-    ref: current.ref,
-
-    pendingProps,
-    memoizedProps: current.memoizedProps,
-    updateQueue: current.updateQueue,
-    memoizedState: current.memoizedState,
-    dependencies: current.dependencies,
-
-    // A new fiber only has the modes that are for everything below it.
-    mode: current.mode & ~(IncompleteMode | NotStartedMode),
-
-    // Static effects are not specific to a render.
+    memoizedProps: pendingProps,
+    mode: nextMode,
     flags: current.flags & StaticMask,
     subtreeFlags: NoFlags,
-    deletions: null,
-
     lanes: current.lanes,
     childLanes: current.childLanes,
 
-    alternate: current,
-    renderId: currentRenderId,
+    key: current.key,
+    index: current.index,
+    memoizedState: nextMemoizedState,
   };
+  if (hasExternalRef || (currentMode & HasExternalStorageMode) !== NoMode) {
+    copyExternalSideStorage(
+      current,
+      workInProgress,
+      hasExternalRef ? ref : null,
+    );
+  }
   addDevelopmentFields(workInProgress);
-  markFiberOwner(current, workInProgress);
+  markFiberOwner(current);
   if (enableProfilerTimer) {
     // The actual times aren't reset. They add up over several passes.
     workInProgress.selfBaseDuration = current.selfBaseDuration;
@@ -312,14 +380,20 @@ function createUnconnectedWork(current: Fiber, pendingProps: any): Fiber {
       case SimpleMemoComponent:
       case MemoComponent:
       case ClassComponent:
-      case ForwardRef:
-        workInProgress.type = resolveTypeForHotReloading(current.type);
+      case ForwardRef: {
+        const currentType = getFiberType(current);
+        const resolvedType = resolveTypeForHotReloading(currentType);
+        if (resolvedType !== currentType) {
+          setFiberType(workInProgress, resolvedType);
+        }
         break;
+      }
       default:
         break;
     }
   }
 
+  current.alternate = workInProgress;
   return workInProgress;
 }
 
@@ -343,20 +417,29 @@ export function resetWorkInProgress(
 
   // The effects are no longer valid.
   workInProgress.subtreeFlags = NoFlags;
-  workInProgress.deletions = null;
+  if ((workInProgress.mode & HasDeletionsMode) !== NoMode) {
+    setFiberDeletions(workInProgress, null);
+  }
 
   const current = workInProgress.alternate;
   if (current === null) {
-    // Reset to createFiber's initial values.
+    // Reset to createFiber's initial values (keeping incoming memoizedProps).
     workInProgress.childLanes = NoLanes;
     workInProgress.lanes = getLanesForFiber(renderLanes);
 
     workInProgress.child = null;
-    workInProgress.memoizedProps = null;
-    workInProgress.memoizedState = null;
-    workInProgress.updateQueue = null;
-
-    workInProgress.dependencies = null;
+    if ((workInProgress.mode & HasInlineRefMode) === NoMode) {
+      workInProgress.memoizedState = null;
+    }
+    if ((workInProgress.mode & HasUpdateQueueMode) !== NoMode) {
+      setFiberUpdateQueue(workInProgress, null);
+    }
+    if ((workInProgress.mode & HasDependenciesMode) !== NoMode) {
+      setFiberDependencies(workInProgress, null);
+    }
+    if (workInProgress.tag === ClassComponent) {
+      clearClassRenderedProps(workInProgress);
+    }
 
     // These get their instance when the fiber is created. For all others, it's
     // created while they render.
@@ -392,7 +475,9 @@ export function createHostRootFiber(isStrictMode: boolean): Fiber {
     mode |= ProfileMode;
   }
 
-  return createFiber(HostRoot, null, null, mode);
+  const fiber = createFiber(HostRoot, null, null, mode, NoLanes, null, null);
+  fiber.mode &= ~RenderIdMask;
+  return fiber;
 }
 
 // TODO: Get rid of this helper. Only createFiberFromElement should exist.
@@ -432,6 +517,9 @@ export function createFiberFromTypeAndProps(
       fiberTag = isHostSingletonType(type) ? HostSingleton : HostComponent;
     } else {
       fiberTag = HostComponent;
+    }
+    if (fiberTag === HostComponent) {
+      mode &= ~InsideViewTransitionMode;
     }
   } else {
     getTag: switch (resolvedType) {
@@ -541,15 +629,20 @@ export function createFiberFromTypeAndProps(
             'components) or a class/function (for composite components) ' +
             `but got: ${typeString}.${info}`,
         );
-        resolvedType = null;
+        resolvedType = type;
       }
     }
   }
 
-  const fiber = createFiber(fiberTag, pendingProps, key, mode);
-  fiber.elementType = type;
-  fiber.type = resolvedType;
-  fiber.lanes = getLanesForFiber(lanes);
+  const fiber = createFiber(
+    fiberTag,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    type,
+    resolvedType,
+  );
 
   if (__DEV__) {
     fiber._debugOwner = owner;
@@ -592,9 +685,7 @@ export function createFiberFromFragment(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  const fiber = createFiber(Fragment, elements, key, mode);
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(Fragment, elements, key, mode, lanes, null, null);
 }
 
 /** @noinline */
@@ -613,9 +704,15 @@ function createFiberFromProfiler(
     }
   }
 
-  const fiber = createFiber(Profiler, pendingProps, key, mode | ProfileMode);
-  fiber.elementType = REACT_PROFILER_TYPE;
-  fiber.lanes = getLanesForFiber(lanes);
+  const fiber = createFiber(
+    Profiler,
+    pendingProps,
+    key,
+    mode | ProfileMode,
+    lanes,
+    REACT_PROFILER_TYPE,
+    REACT_PROFILER_TYPE,
+  );
 
   if (enableProfilerTimer) {
     fiber.stateNode = {
@@ -633,10 +730,15 @@ export function createFiberFromSuspense(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  const fiber = createFiber(SuspenseComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_SUSPENSE_TYPE;
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(
+    SuspenseComponent,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    REACT_SUSPENSE_TYPE,
+    REACT_SUSPENSE_TYPE,
+  );
 }
 
 /** @noinline */
@@ -646,10 +748,15 @@ export function createFiberFromSuspenseList(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  const fiber = createFiber(SuspenseListComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_SUSPENSE_LIST_TYPE;
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(
+    SuspenseListComponent,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    REACT_SUSPENSE_LIST_TYPE,
+    REACT_SUSPENSE_LIST_TYPE,
+  );
 }
 
 export function createFiberFromOffscreen(
@@ -658,10 +765,17 @@ export function createFiberFromOffscreen(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  const fiber = createFiber(OffscreenComponent, pendingProps, key, mode);
+  const fiber = createFiber(
+    OffscreenComponent,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    null,
+    null,
+  );
   // It has to know if everything around it is hidden, also without effects in it.
   fiber.flags = LayoutStatic | PassiveStatic;
-  fiber.lanes = getLanesForFiber(lanes);
   return fiber;
 }
 /** @noinline */
@@ -671,10 +785,15 @@ export function createFiberFromActivity(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  const fiber = createFiber(ActivityComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_ACTIVITY_TYPE;
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(
+    ActivityComponent,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    REACT_ACTIVITY_TYPE,
+    REACT_ACTIVITY_TYPE,
+  );
 }
 
 /** @noinline */
@@ -685,11 +804,16 @@ export function createFiberFromViewTransition(
   key: ReactKey,
 ): Fiber {
   // Commits wait for the images in a ViewTransition.
-  mode |= SuspenseyImagesMode;
-  const fiber = createFiber(ViewTransitionComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_VIEW_TRANSITION_TYPE;
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  mode |= SuspenseyImagesMode | InsideViewTransitionMode;
+  return createFiber(
+    ViewTransitionComponent,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    REACT_VIEW_TRANSITION_TYPE,
+    REACT_VIEW_TRANSITION_TYPE,
+  );
 }
 
 export function createFiberFromText(
@@ -697,15 +821,21 @@ export function createFiberFromText(
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber {
-  const fiber = createFiber(HostText, content, null, mode);
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(HostText, content, null, mode, lanes, null, null);
 }
 
 export function createFiberFromDehydratedFragment(
   dehydratedNode: SuspenseInstance | ActivityInstance,
 ): Fiber {
-  const fiber = createFiber(DehydratedFragment, null, null, NoMode);
+  const fiber = createFiber(
+    DehydratedFragment,
+    null,
+    null,
+    NoMode,
+    NoLanes,
+    null,
+    null,
+  );
   fiber.stateNode = dehydratedNode;
   return fiber;
 }
@@ -715,8 +845,15 @@ export function createFiberFromPortal(
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber {
-  const fiber = createFiber(HostPortal, portal.children, portal.key, mode);
-  fiber.lanes = getLanesForFiber(lanes);
+  const fiber = createFiber(
+    HostPortal,
+    portal.children,
+    portal.key,
+    mode,
+    lanes,
+    null,
+    null,
+  );
   fiber.stateNode = {
     containerInfo: portal.containerInfo,
     pendingChildren: null, // Used by persistent updates
@@ -730,7 +867,5 @@ export function createFiberFromThrow(
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber {
-  const fiber = createFiber(Throw, error, null, mode);
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(Throw, error, null, mode, lanes, null, null);
 }

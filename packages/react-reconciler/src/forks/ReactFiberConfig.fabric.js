@@ -9,3 +9,5 @@
 
 export * from 'react-native-renderer/src/ReactFiberConfigFabric';
 export * from 'react-client/src/ReactClientConsoleConfigPlain';
+
+export const supportsDirectTextChildren: boolean = false;

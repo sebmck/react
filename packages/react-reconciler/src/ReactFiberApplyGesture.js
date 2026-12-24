@@ -52,6 +52,7 @@ import {
   ViewTransitionNamedStatic,
   AffectedParentLayout,
 } from './ReactFiberFlags';
+import {getFiberDeletions} from './ReactFiberPermanentFiber';
 import {
   HasEffect as HookHasEffect,
   Insertion as HookInsertion,
@@ -418,8 +419,8 @@ function recursivelyInsertNewFiber(
               'startGestureTransition() caused something to render a new <%s>. ' +
                 'This is not possible in the current implementation. ' +
                 "Make sure that the swipe doesn't mount any new <%s> elements.",
-              finishedWork.type,
-              finishedWork.type,
+              finishedWork.elementType,
+              finishedWork.elementType,
             );
           }
         }
@@ -685,7 +686,7 @@ function recursivelyInsertClones(
   parentViewTransition: null | ViewTransitionState,
   visitPhase: VisitPhase,
 ) {
-  const deletions = parentFiber.deletions;
+  const deletions = getFiberDeletions(parentFiber);
   if (deletions !== null) {
     for (let i = 0; i < deletions.length; i++) {
       const childToDelete = deletions[i];
@@ -778,7 +779,7 @@ function insertDestinationClonesOfFiber(
             const newProps = finishedWork.memoizedProps;
             const oldProps = current.memoizedProps;
             const instance = finishedWork.stateNode;
-            const type = finishedWork.type;
+            const type = finishedWork.elementType;
             const prev = pushMutationContext();
 
             try {
@@ -793,8 +794,8 @@ function insertDestinationClonesOfFiber(
                     'This is not possible in the current implementation. ' +
                     "Make sure that the swipe doesn't update any state which " +
                     'causes <%s> to change.',
-                  finishedWork.type,
-                  finishedWork.type,
+                  finishedWork.elementType,
+                  finishedWork.elementType,
                 );
               }
               // Revert
@@ -828,7 +829,7 @@ function insertDestinationClonesOfFiber(
       if (flags & (Update | HostUpdate)) {
         const newProps = finishedWork.memoizedProps;
         const oldProps = current.memoizedProps;
-        const type = finishedWork.type;
+        const type = finishedWork.elementType;
         // Apply the delta to the clone.
         commitUpdate(clone, type, oldProps, newProps, finishedWork);
       }
@@ -1015,7 +1016,7 @@ function recursivelyRestoreNew(
 }
 
 function recursivelyApplyViewTransitions(parentFiber: Fiber) {
-  const deletions = parentFiber.deletions;
+  const deletions = getFiberDeletions(parentFiber);
   if (deletions !== null) {
     for (let i = 0; i < deletions.length; i++) {
       const childToDelete = deletions[i];
@@ -1177,7 +1178,7 @@ export function applyDepartureTransitions(
 }
 
 function recursivelyRestoreViewTransitions(parentFiber: Fiber) {
-  const deletions = parentFiber.deletions;
+  const deletions = getFiberDeletions(parentFiber);
   if (deletions !== null) {
     for (let i = 0; i < deletions.length; i++) {
       const childToDelete = deletions[i];

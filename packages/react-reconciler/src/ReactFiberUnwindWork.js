@@ -16,6 +16,7 @@ import type {
   SuspenseListRenderState,
   RetryQueue,
 } from './ReactFiberSuspenseComponent';
+import {getFiberType, getFiberUpdateQueue} from './ReactFiberPermanentFiber';
 import {
   HostRoot,
   HostComponent,
@@ -38,6 +39,7 @@ import {
   getSuspenseHandler,
 } from './ReactFiberSuspenseContext';
 import {getRetryQueueOfBoundary} from './ReactFiberThrow';
+import {keepDroppedRowPromises} from './ReactFiberPausedRender';
 import {popHiddenContext} from './ReactFiberHiddenContext';
 import {resetHydrationState} from './ReactFiberHydrationContext';
 import {popProvider} from './ReactFiberNewContext';
@@ -51,8 +53,10 @@ function transferRetryQueueToCapturingBoundary(unwoundBoundary: Fiber): void {
   // commit. If it caught wakeables in this render, nothing would listen for
   // them. Its content can be tried again as soon as one of them resolves, so
   // retry the boundary that is about to capture when they resolve, too.
-  const retryQueue: RetryQueue | null = unwoundBoundary.updateQueue as any;
-  if (retryQueue === null) {
+  const retryQueue: RetryQueue | null = getFiberUpdateQueue(
+    unwoundBoundary,
+  ) as any;
+  if (retryQueue === null && unwoundBoundary.tag !== SuspenseListComponent) {
     return;
   }
   // The handler of this boundary has already been popped. If something
@@ -63,14 +67,42 @@ function transferRetryQueueToCapturingBoundary(unwoundBoundary: Fiber): void {
   const capturingBoundary = getSuspenseHandler();
   if (
     capturingBoundary === null ||
-    (capturingBoundary.flags & ShouldCapture) === NoFlags
+    (capturingBoundary.flags & ShouldCapture) === NoFlags ||
+    // A list can drop another list before it attaches retry listeners.
+    // Let an enclosing Suspense boundary keep waiting for its own data.
+    (unwoundBoundary.tag === SuspenseListComponent &&
+      capturingBoundary.tag !== SuspenseListComponent)
   ) {
     return;
   }
   const targetRetryQueue = getRetryQueueOfBoundary(capturingBoundary);
-  retryQueue.forEach(wakeable => {
-    targetRetryQueue.add(wakeable);
-  });
+  if (unwoundBoundary.tag === SuspenseListComponent) {
+    // If the outer list commits, it only listens for its own blockers.
+    if (retryQueue !== null) {
+      targetRetryQueue.addDroppedRow(retryQueue);
+    } else if (
+      unwoundBoundary.alternate === null &&
+      unwoundBoundary.memoizedProps.revealOrder === 'together'
+    ) {
+      // A later row suspended before the list could collect the queues
+      // of its completed rows. Only visit that completed prefix.
+      let row = unwoundBoundary.child;
+      while (row !== null) {
+        if (
+          row.tag === SuspenseComponent &&
+          row.memoizedState !== null &&
+          getFiberUpdateQueue(row) !== null
+        ) {
+          targetRetryQueue.addDroppedRow(getFiberUpdateQueue(row) as any);
+        }
+        row = row.sibling;
+      }
+    }
+  } else if (retryQueue !== null) {
+    retryQueue.forEach(wakeable => {
+      targetRetryQueue.add(wakeable);
+    });
+  }
 }
 
 function unwindWork(
@@ -101,7 +133,7 @@ function unwindWork(
     // The root already failed to render without an error. So this one is fatal.
     (tag === HostRoot && (flags & DidCapture) !== NoFlags)
   ) {
-    if (tag === SuspenseComponent) {
+    if (tag === SuspenseComponent || tag === SuspenseListComponent) {
       transferRetryQueueToCapturingBoundary(workInProgress);
     }
     return null;
@@ -119,6 +151,13 @@ function unwindWork(
       // Cut off any remaining tail work and don't commit the rendering one.
       // This assumes that we have already confirmed that none of these are
       // already mounted.
+      const row = renderState.rendering;
+      const queue: RetryQueue | null = getFiberUpdateQueue(
+        workInProgress,
+      ) as any;
+      if (row !== null && row.child !== null && queue !== null) {
+        keepDroppedRowPromises(workInProgress, row, queue);
+      }
       renderState.rendering = null;
       renderState.tail = null;
     }
@@ -173,7 +212,7 @@ function unwindInterruptedWork(
       popSuspenseHandler(interruptedWork);
       break;
     case ContextProvider:
-      const context: ReactContext<any> = interruptedWork.type;
+      const context: ReactContext<any> = getFiberType(interruptedWork);
       popProvider(context, interruptedWork);
       break;
     case OffscreenComponent:

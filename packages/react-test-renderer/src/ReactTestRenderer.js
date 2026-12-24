@@ -15,6 +15,7 @@ import type {
   TextInstance,
 } from './ReactFiberConfigTestHost';
 
+import {getFiberType} from 'react-reconciler/src/ReactFiberPermanentFiber';
 import * as React from 'react';
 import * as Scheduler from 'scheduler/unstable_mock';
 import {
@@ -203,7 +204,7 @@ function toTree(node: null | Fiber): $FlowFixMe {
     case ClassComponent:
       return {
         nodeType: 'component',
-        type: node.type,
+        type: getFiberType(node),
         props: {...node.memoizedProps},
         instance: node.stateNode,
         rendered: childrenToTree(getCurrentFirstChild(node)),
@@ -212,7 +213,7 @@ function toTree(node: null | Fiber): $FlowFixMe {
     case SimpleMemoComponent:
       return {
         nodeType: 'component',
-        type: node.type,
+        type: getFiberType(node),
         props: {...node.memoizedProps},
         instance: null,
         rendered: childrenToTree(getCurrentFirstChild(node)),
@@ -222,7 +223,7 @@ function toTree(node: null | Fiber): $FlowFixMe {
     case HostComponent: {
       return {
         nodeType: 'host',
-        type: node.type,
+        type: node.elementType,
         props: {...node.memoizedProps},
         instance: null, // TODO: use createNodeMock here somehow?
         rendered: flatten(
@@ -334,7 +335,7 @@ class ReactTestInstance {
   }
 
   get type(): any {
-    return this._fiber.type;
+    return getFiberType(this._fiber);
   }
 
   get props(): Object {

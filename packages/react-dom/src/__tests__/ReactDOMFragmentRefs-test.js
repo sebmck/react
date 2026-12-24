@@ -1009,6 +1009,40 @@ describe('FragmentRefs', () => {
         expect(hasClicked).toBe(true);
       });
 
+      it('moves a listener when a descendant replaces its host child', async () => {
+        const fragmentRef = React.createRef();
+        const root = ReactDOMClient.createRoot(container);
+        let setTag;
+        function Child() {
+          const [Tag, updateTag] = React.useState('div');
+          setTag = updateTag;
+          return (
+            <Tag>
+              <span />
+            </Tag>
+          );
+        }
+
+        await act(() =>
+          root.render(
+            <Fragment ref={fragmentRef}>
+              <Child />
+            </Fragment>,
+          ),
+        );
+        const onClick = jest.fn();
+        fragmentRef.current.addEventListener('click', onClick);
+        const oldChild = container.firstChild;
+        oldChild.click();
+        expect(onClick).toHaveBeenCalledTimes(1);
+
+        await act(() => setTag('section'));
+        oldChild.click();
+        expect(onClick).toHaveBeenCalledTimes(1);
+        container.firstChild.click();
+        expect(onClick).toHaveBeenCalledTimes(2);
+      });
+
       it('fires a once listener only once across existing children', async () => {
         const fragmentRef = React.createRef();
         const childARef = React.createRef();
@@ -1646,6 +1680,43 @@ describe('FragmentRefs', () => {
           expect(logs).toEqual(['Child 1', 'Child 2', 'Child 3']);
         });
 
+        it('tracks hidden items when a Fragment first gets a ref after mount', async () => {
+          const fragmentRef = React.createRef();
+          const root = ReactDOMClient.createRoot(container);
+          const items = (
+            <Wrapper>
+              <button>Item</button>
+            </Wrapper>
+          );
+          function render(mode, ref) {
+            return act(() => {
+              root.render(
+                <Fragment key="menu" ref={ref}>
+                  <Activity mode={mode}>{items}</Activity>
+                </Fragment>,
+              );
+            });
+          }
+
+          await render('visible', null);
+          const item = container.firstChild;
+          await render('hidden', null);
+          await render('visible', fragmentRef);
+          const onClick = jest.fn();
+          fragmentRef.current.addEventListener('click', onClick);
+          item.click();
+          expect(onClick).toHaveBeenCalledTimes(1);
+
+          await render('hidden', fragmentRef);
+          item.click();
+          expect(onClick).toHaveBeenCalledTimes(1);
+
+          await render('visible', fragmentRef);
+          expect(container.firstChild).toBe(item);
+          item.click();
+          expect(onClick).toHaveBeenCalledTimes(2);
+        });
+
         it('handles Activity modes switching', async () => {
           const fragmentRef = React.createRef();
           const fragmentRef2 = React.createRef();
@@ -1893,6 +1964,92 @@ describe('FragmentRefs', () => {
       container = document.createElement('div');
       document.body.innerHTML = '';
       document.body.appendChild(container);
+    });
+
+    it('observes only new children when a keyed row moves and changes its contents', async () => {
+      const outer = React.createRef();
+      const inner = React.createRef();
+      const root = ReactDOMClient.createRoot(container);
+      let move;
+      function Row({expanded}) {
+        return (
+          <>
+            <button id="row">{expanded ? <i>Row</i> : 'Row'}</button>
+            {expanded && <button id="extra" />}
+          </>
+        );
+      }
+      function List() {
+        const [expanded, setExpanded] = React.useState(false);
+        move = () => setExpanded(true);
+        const row = <Row key="row" expanded={expanded} />;
+        const other = <button key="other" id="other" />;
+        return expanded ? [other, row] : [row, other];
+      }
+      await act(() => {
+        root.render(
+          <Fragment ref={outer}>
+            <Fragment ref={inner}>
+              <List />
+            </Fragment>
+          </Fragment>,
+        );
+      });
+      const row = container.firstChild;
+      const observe = [outer, inner].map(ref => {
+        const observer = new IntersectionObserver(() => {});
+        ref.current.observeUsing(observer);
+        return jest.spyOn(observer, 'observe');
+      });
+
+      await act(() => ReactDOM.flushSync(move));
+      expect(container.children[1]).toBe(row);
+      expect(row.innerHTML).toBe('<i>Row</i>');
+      const extra = container.lastChild;
+      expect(extra.id).toBe('extra');
+      observe.forEach(spy => {
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy).toHaveBeenCalledWith(extra);
+      });
+    });
+
+    it('observes each retained child once when a Fragment first gets a ref on reveal', async () => {
+      const root = ReactDOMClient.createRoot(container);
+      const portal = document.createElement('div');
+      const observer = new IntersectionObserver(() => {});
+      const observe = jest.spyOn(observer, 'observe');
+      function attach(fragment) {
+        fragment.observeUsing(observer);
+        return () => fragment.unobserveUsing(observer);
+      }
+      const items = (
+        <Wrapper>
+          <button id="item" />
+          {createPortal(<button id="portal" />, portal)}
+        </Wrapper>
+      );
+      function render(mode, ref) {
+        return act(() => {
+          root.render(
+            <Fragment key="menu" ref={ref}>
+              <Activity mode={mode}>{items}</Activity>
+            </Fragment>,
+          );
+        });
+      }
+
+      await render('visible', null);
+      await render('hidden', null);
+      await render('visible', attach);
+      expect(observedIds()).toEqual(['item', 'portal']);
+      expect(observe).toHaveBeenCalledTimes(2);
+
+      await render('hidden', attach);
+      flushPostPaintCallbacks();
+      expect(observedIds()).toEqual([]);
+      await render('visible', attach);
+      expect(observedIds()).toEqual(['item', 'portal']);
+      expect(observe).toHaveBeenCalledTimes(4);
     });
 
     it('attaches intersection observers to children', async () => {
@@ -3604,6 +3761,100 @@ describe('FragmentRefs', () => {
         fragmentRef.current.scrollIntoView(false);
         expect(beforeRef.current.scrollIntoView).toHaveBeenCalledTimes(1);
         expect(afterRef.current.scrollIntoView).toHaveBeenCalledTimes(0);
+      });
+
+      it('finds visible neighbors around a hidden activity and its empty fragment', async () => {
+        const root = ReactDOMClient.createRoot(container);
+        const ref = React.createRef();
+        const app = mode => (
+          <section>
+            <i>outside before</i>
+            <Activity mode={mode}>
+              <b>inside before</b>
+              <Activity mode="hidden">
+                <s>hidden before</s>
+              </Activity>
+              <Wrapper>
+                <Fragment ref={ref} />
+              </Wrapper>
+              <Activity mode="hidden">
+                <s>hidden after</s>
+              </Activity>
+              <b>inside after</b>
+            </Activity>
+            <i>outside after</i>
+          </section>
+        );
+        await act(() => root.render(app('visible')));
+        const handle = ref.current;
+        const log = [];
+        const children = container.firstChild.children;
+        for (let i = 0; i < children.length; i++) {
+          const child = children[i];
+          child.scrollIntoView = () => log.push(child.textContent);
+        }
+        handle.scrollIntoView(false);
+        handle.scrollIntoView();
+        await act(() => root.render(app('hidden')));
+        handle.scrollIntoView(false);
+        handle.scrollIntoView();
+        await act(() => root.render(app('visible')));
+        ref.current.scrollIntoView(false);
+        ref.current.scrollIntoView();
+        expect(log).toEqual([
+          'inside before',
+          'inside after',
+          'outside before',
+          'outside after',
+          'inside before',
+          'inside after',
+        ]);
+      });
+
+      it('finds neighbors without retracing the fragment path for every sibling', async () => {
+        const root = ReactDOMClient.createRoot(container);
+        const ref = React.createRef();
+        const items = Array.from({length: 128}, (_, i) => (
+          <span key={i}>{i}</span>
+        ));
+        await act(() =>
+          root.render(
+            <div>
+              {items}
+              <Wrapper>
+                <Fragment ref={ref} />
+              </Wrapper>
+              <i />
+            </div>,
+          ),
+        );
+        const fragment = ref.current._fragmentFiber;
+        let parent = fragment.return;
+        let reads = 0;
+        Object.defineProperty(fragment, 'return', {
+          configurable: true,
+          get() {
+            reads++;
+            return parent;
+          },
+          set(next) {
+            parent = next;
+          },
+        });
+        const [first, last] = [
+          container.firstChild.firstChild,
+          container.firstChild.lastChild,
+        ];
+        expect(ref.current.compareDocumentPosition(first)).toBe(
+          Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC |
+            Node.DOCUMENT_POSITION_PRECEDING,
+        );
+        expect(ref.current.compareDocumentPosition(last)).toBe(
+          Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC |
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+        expect(reads).toBeGreaterThan(0);
+        expect(reads).toBeLessThan(20);
       });
 
       it('calls scrollIntoView on the prev sibling if alignToTop is false', async () => {

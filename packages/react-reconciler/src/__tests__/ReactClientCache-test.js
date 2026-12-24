@@ -337,6 +337,40 @@ describe('ReactClientCache', () => {
   });
 
   // @gate !disableClientCache
+  it('shares the first cache write made on a retry with a sibling that retries later', async () => {
+    const first = createGate();
+    const second = createGate();
+    function Read({promise}) {
+      use(promise);
+      return <Value id="X" />;
+    }
+    const root = ReactNoop.createRoot();
+    await act(() => {
+      root.render(
+        <>
+          <Suspense fallback="a">
+            <Read promise={first.promise} />
+          </Suspense>
+          <Suspense fallback="b">
+            <Read promise={second.promise} />
+          </Suspense>
+        </>,
+      );
+    });
+    // The lane has finished without a single call to cache().
+    expect(takeComputes()).toEqual([]);
+    expect(root).toMatchRenderedOutput('ab');
+
+    await act(() => second.open());
+    expect(takeComputes()).toEqual(['Compute X1']);
+    expect(root).toMatchRenderedOutput('aX1');
+
+    await act(() => first.open());
+    expect(takeComputes()).toEqual([]);
+    expect(root).toMatchRenderedOutput('X1X1');
+  });
+
+  // @gate !disableClientCache
   it("keeps a Suspense boundary's held cache across commits while still suspended", async () => {
     const gate = createGate();
     function App({label}) {

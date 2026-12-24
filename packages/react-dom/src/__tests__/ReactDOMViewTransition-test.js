@@ -762,6 +762,32 @@ describe('ReactDOMViewTransition', () => {
       expect(refs[4].name).toBe('b');
     });
 
+    it('preserves first occurrence order for many nested transition types', async () => {
+      const calls = [];
+      const start = document.startViewTransition;
+      document.startViewTransition = function (options) {
+        calls.push(options.types);
+        return start.call(this, options);
+      };
+      const root = ReactDOMClient.createRoot(container);
+      const types = Array.from({length: 64}, (_, i) => 'type' + i);
+      await act(() =>
+        startTransition(() => {
+          types.slice(0, 32).forEach(React.addTransitionType);
+          startTransition(() => {
+            types.forEach(React.addTransitionType);
+            root.render(
+              <ViewTransition>
+                <p>new</p>
+              </ViewTransition>,
+            );
+          });
+          types.slice().reverse().forEach(React.addTransitionType);
+        }),
+      );
+      expect(calls).toEqual([types]);
+    });
+
     it('uses the classes of all types of a transition', async () => {
       const classNames = [];
       const measure = Element.prototype.getBoundingClientRect;
@@ -1239,6 +1265,69 @@ describe('ReactDOMViewTransition', () => {
         document.body.removeChild(portalContainer);
       }
     });
+
+    it.each(['100px', '80px'])(
+      'omits redundant keyframe properties when the underlying width is %s',
+      async width => {
+        const pseudoElement = '::view-transition-group(card)';
+        const size = {width: '100px', height: '20px'};
+        const writes = [];
+        Element.prototype.getAnimations = () => [
+          {
+            cancel() {},
+            effect: {
+              target: document.documentElement,
+              pseudoElement,
+              getKeyframes: () => [
+                {...size, offset: 0, transform: 'none'},
+                {...size, offset: 0.5, transform: 'scale(2)'},
+                {...size, offset: 1, opacity: '1'},
+              ],
+              setKeyframes(frames) {
+                // Capture each write before React can restore the dimensions.
+                writes.push(frames.map(frame => ({...frame})));
+              },
+            },
+          },
+        ];
+        const originalGetComputedStyle = window.getComputedStyle;
+        window.getComputedStyle = (node, pseudo) =>
+          pseudo === pseudoElement
+            ? {width, height: size.height}
+            : originalGetComputedStyle(node, pseudo);
+        try {
+          const root = ReactDOMClient.createRoot(container);
+          await act(() => {
+            startTransition(() => {
+              root.render(
+                <ViewTransition name="card">
+                  <p>Card</p>
+                </ViewTransition>,
+              );
+            });
+          });
+        } finally {
+          window.getComputedStyle = originalGetComputedStyle;
+        }
+
+        // An absent property and one set to undefined animate differently.
+        expect(writes[0]).toStrictEqual([
+          {offset: 0},
+          {offset: 0.5, transform: 'scale(2)'},
+          {offset: 1, opacity: '1'},
+        ]);
+        if (width === size.width) {
+          expect(writes).toHaveLength(1);
+        } else {
+          expect(writes).toHaveLength(2);
+          expect(writes[1]).toStrictEqual([
+            {...size, offset: 0},
+            {offset: 0.5, transform: 'scale(2)'},
+            {...size, offset: 1, opacity: '1'},
+          ]);
+        }
+      },
+    );
 
     it('keeps the overlay of a transition in the top left corner of the page', async () => {
       const keyframesOf = {};
@@ -2806,6 +2895,14 @@ describe('ReactDOMViewTransition', () => {
                 </body>
               </ViewTransition>
             </html>
+          ) : where === 'nested' ? (
+            <ViewTransition name="outer">
+              <section>
+                <ViewTransition name="card">
+                  <Card />
+                </ViewTransition>
+              </section>
+            </ViewTransition>
           ) : (
             <ViewTransition name="card">
               {where === 'portal' ? (
@@ -2835,6 +2932,10 @@ describe('ReactDOMViewTransition', () => {
 
     it('gives each element of a component in a portal its own name', async () => {
       await expectNameForEachElement('portal');
+    });
+
+    it('gives each element in a nested ViewTransition its own name', async () => {
+      await expectNameForEachElement('nested');
     });
 
     it('gives each element of a component in the body its own name', async () => {

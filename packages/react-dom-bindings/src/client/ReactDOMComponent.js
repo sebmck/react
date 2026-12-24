@@ -65,6 +65,7 @@ import {validateProperties as validateInputProperties} from '../shared/ReactDOMN
 import {validateProperties as validateUnknownProperties} from '../shared/ReactDOMUnknownPropertyHook';
 import sanitizeURL from '../shared/sanitizeURL';
 
+import hasOwnProperty from 'shared/hasOwnProperty';
 import noop from 'shared/noop';
 
 import {trackHostMutation} from 'react-reconciler/src/ReactFiberMutationTracking';
@@ -459,6 +460,42 @@ const propKinds: Map<string, number> = new Map();
   names.split(' ').forEach(name => propKinds.set(name, kind)),
 );
 
+// Text updates don't need the attribute and event handling in setProp.
+function setChildren(
+  domElement: Element,
+  tag: string,
+  value: mixed,
+  isCustom: boolean,
+): void {
+  if (value != null) {
+    validateNoContent(tag);
+  }
+  if (tag === 'textarea') {
+    // Only the initial children are used, by initTextarea.
+    return;
+  }
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint'
+  ) {
+    // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
+    const text = '' + value;
+    if (__DEV__) {
+      if (!isCustom) {
+        validateTextNesting(text, tag, false);
+      }
+    }
+    if (tag === 'script') {
+      setScriptText(domElement, text);
+    } else if (tag !== 'body') {
+      rememberFocusOfEditor();
+      setTextContent(domElement, text);
+    }
+    trackHostMutation();
+  }
+}
+
 // Sets a prop that has the same meaning on built-in and on custom elements.
 function setProp(
   domElement: Element,
@@ -469,43 +506,32 @@ function setProp(
   prevValue: mixed,
   isCustom: boolean,
 ): void {
-  if (key === 'className' && !isCustom) {
-    // Most elements have it.
-    setValueForKnownAttribute(domElement, 'class', value);
-    trackHostMutation();
-    return;
-  }
   switch (key) {
-    case 'children': {
-      if (value != null) {
-        validateNoContent(tag);
-      }
-      if (tag === 'textarea') {
-        // Only the initial children are used, by initTextarea.
+    case 'children':
+      setChildren(domElement, tag, value, isCustom);
+      return;
+    case 'className':
+    case 'id':
+    case 'title':
+    case 'role':
+    case 'alt':
+    case 'lang':
+    case 'dir':
+    case 'placeholder':
+    case 'width':
+    case 'height':
+    case 'viewBox':
+    case 'd':
+      if (isCustom) {
+        setValueForPropertyOnCustomComponent(domElement, key, value);
         return;
       }
-      if (
-        typeof value === 'string' ||
-        typeof value === 'number' ||
-        typeof value === 'bigint'
-      ) {
-        // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
-        const text = '' + value;
-        if (__DEV__) {
-          if (!isCustom) {
-            validateTextNesting(text, tag, false);
-          }
-        }
-        if (tag === 'script') {
-          setScriptText(domElement, text);
-        } else if (tag !== 'body') {
-          rememberFocusOfEditor();
-          setTextContent(domElement, text);
-        }
-        break;
-      }
-      return;
-    }
+      setValueForKnownAttribute(
+        domElement,
+        key === 'className' ? 'class' : key,
+        value,
+      );
+      break;
     case 'dangerouslySetInnerHTML': {
       if (value != null) {
         validateNoContent(tag);
@@ -636,15 +662,9 @@ function setBuiltInProp(
     // The functions for each kind of form control set these together, after all
     // other props.
     case ControlProp:
-      if (
-        tag === 'input' ||
-        ((tag === 'select' || tag === 'textarea') &&
-          (key === 'value' || key === 'defaultValue'))
-      ) {
-        // If one was removed, the control keeps what it has.
-        if (props.hasOwnProperty(key)) {
-          trackHostMutation();
-        }
+      if (isControlValue(tag, key)) {
+        // setChangedProps skips removed control values.
+        trackHostMutation();
         return;
       }
       if (key === 'defaultValue' || key === 'defaultChecked') {
@@ -978,20 +998,37 @@ function validateNoContent(tag: string): void {
   }
 }
 
+// The functions for each kind of form control set these together, after all
+// other props.
+function isControlValue(tag: string, key: string): boolean {
+  return key === 'value' || key === 'defaultValue'
+    ? tag === 'input' || tag === 'textarea' || tag === 'select'
+    : tag === 'input' && (key === 'checked' || key === 'defaultChecked');
+}
+
 // Sets everything that's different from the last props.
 function setChangedProps(
   domElement: Element,
   tag: string,
   lastProps: Object,
   nextProps: Object,
+  isCustom: boolean,
 ): void {
-  const isCustom = isCustomElement(tag, nextProps);
   for (const propKey in lastProps) {
+    // Most props are still there. Read their values only in the loop below.
+    if (
+      // Reconciliation and ContentReset handle the removal of children.
+      propKey === 'children' ||
+      hasOwnProperty.call(nextProps, propKey) ||
+      // If a value was removed, the control keeps what it has.
+      isControlValue(tag, propKey)
+    ) {
+      continue;
+    }
     const lastProp = lastProps[propKey];
     if (
       (isCustom ? lastProp !== undefined : lastProp != null) &&
-      lastProps.hasOwnProperty(propKey) &&
-      !nextProps.hasOwnProperty(propKey)
+      hasOwnProperty.call(lastProps, propKey)
     ) {
       setProp(
         domElement,
@@ -1011,8 +1048,20 @@ function setChangedProps(
     if (
       nextProp !== lastProp &&
       (isCustom || nextProp != null || lastProp != null) &&
-      nextProps.hasOwnProperty(propKey)
+      hasOwnProperty.call(nextProps, propKey)
     ) {
+      if (propKey === 'children') {
+        setChildren(domElement, tag, nextProp, isCustom);
+        continue;
+      }
+      // Existing React listeners read the latest handler from the props.
+      if (
+        typeof nextProp === 'function' &&
+        lastProp != null &&
+        registrationNames[propKey] === true
+      ) {
+        continue;
+      }
       setProp(
         domElement,
         tag,
@@ -1084,7 +1133,7 @@ export function setInitialProperties(
     const prop = props[propKey];
     if (
       (isCustom ? prop !== undefined : prop != null) &&
-      props.hasOwnProperty(propKey) &&
+      hasOwnProperty.call(props, propKey) &&
       // setInitialImageSource sets these last.
       (tag !== 'img' || (propKey !== 'src' && propKey !== 'srcSet'))
     ) {
@@ -1135,7 +1184,7 @@ export function clearSingletonProperties(
 ): void {
   // Host singletons are limited to html, head, and body, so none of them needs
   // what updateProperties does after this.
-  setChangedProps(domElement, tag, props, emptyProps);
+  setChangedProps(domElement, tag, props, emptyProps, false);
 }
 
 function isControlled(props: Object): boolean {
@@ -1190,12 +1239,13 @@ export function updateProperties(
   tag: string,
   lastProps: Object,
   nextProps: Object,
+  isCustom: boolean,
 ): void {
   if (__DEV__) {
     validatePropertiesInDevelopment(tag, nextProps);
   }
 
-  setChangedProps(domElement, tag, lastProps, nextProps);
+  setChangedProps(domElement, tag, lastProps, nextProps, isCustom);
   validateControlledChangeInDevelopment(tag, lastProps, nextProps);
 
   switch (tag) {

@@ -10,6 +10,7 @@
 import type {ReactContext, ReactConsumerType} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 
+import {getFiberType} from './ReactFiberPermanentFiber';
 import {
   FunctionComponent,
   ClassComponent,
@@ -72,7 +73,8 @@ export function getComponentNameFromOwner(
 }
 
 export default function getComponentNameFromFiber(fiber: Fiber): string | null {
-  const {tag, type} = fiber;
+  const {tag} = fiber;
+  const type = getFiberType(fiber);
   switch (tag) {
     case ActivityComponent:
       return 'Activity';

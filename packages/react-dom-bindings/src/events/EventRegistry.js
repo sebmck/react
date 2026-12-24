@@ -21,9 +21,9 @@ export const allNativeEvents: Set<DOMEventName> = new Set([
 
 /**
  * The name of every prop that is a listener. It's an object, because then checking a
- * name is a single lookup. The value is `true`, or a native event that isn't in
- * allNativeEvents until an element has this prop. `mouseoutside` stays, because each
- * document needs that one.
+ * name is a single lookup. A native event name means that no element has used
+ * this prop yet. The first one sets it to `true` and adds native listeners if
+ * needed. `mouseoutside` stays, because each document needs that one.
  */
 export const registrationNames: {
   [registrationName: string]: true | DOMEventName,

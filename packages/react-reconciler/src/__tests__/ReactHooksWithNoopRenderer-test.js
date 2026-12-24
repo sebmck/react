@@ -343,6 +343,47 @@ describe('ReactHooksWithNoopRenderer', () => {
       expect(firstUpdater).toBe(secondUpdater);
     });
 
+    it('keeps updates from layout and deleted sibling cleanup in order', async () => {
+      let update;
+      function Removed() {
+        const [, setRemoved] = useState(0);
+        useEffect(() => {
+          return () => {
+            setRemoved(1);
+            update(value => value + 'P');
+          };
+        }, []);
+        return 'removed';
+      }
+      function Counter({step}) {
+        const [value, setValue] = useState('');
+        update = setValue;
+        useLayoutEffect(() => {
+          if (step !== 0) {
+            setValue(prev => prev + step);
+          }
+        }, [step]);
+        return value;
+      }
+      function Tree({depth, step}) {
+        return depth > 0 ? (
+          <Tree depth={depth - 1} step={step} />
+        ) : (
+          <>
+            <Counter step={step} />
+            {step === 0 && <Removed />}
+          </>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<Tree depth={20} step={0} />));
+      expect(root).toMatchRenderedOutput('removed');
+      await act(() => root.render(<Tree depth={20} step={1} />));
+      expect(root).toMatchRenderedOutput('1P');
+      await act(() => root.render(<Tree depth={20} step={2} />));
+      expect(root).toMatchRenderedOutput('1P2');
+    });
+
     it('does not warn on set after unmount', async () => {
       let _updateCount;
       function Counter(props, ref) {
@@ -2778,6 +2819,31 @@ describe('ReactHooksWithNoopRenderer', () => {
   });
 
   describe('useInsertionEffect', () => {
+    it('keeps insertion cleanup across layout-only updates', async () => {
+      function App({style, size}) {
+        useInsertionEffect(() => {
+          Scheduler.log('Insert ' + style);
+          return () => Scheduler.log('Remove ' + style);
+        }, [style]);
+        useLayoutEffect(() => {
+          Scheduler.log('Layout ' + size);
+          return () => Scheduler.log('Clear ' + size);
+        }, [size]);
+        return null;
+      }
+
+      await act(() => ReactNoop.render(<App style="a" size={1} />));
+      assertLog(['Insert a', 'Layout 1']);
+      await act(() => ReactNoop.render(<App style="a" size={2} />));
+      assertLog(['Clear 1', 'Layout 2']);
+      await act(() => ReactNoop.render(<App style="b" size={2} />));
+      assertLog(['Remove a', 'Insert b']);
+      await act(() => ReactNoop.render(<App style="b" size={3} />));
+      assertLog(['Clear 2', 'Layout 3']);
+      await act(() => ReactNoop.render(null));
+      assertLog(['Remove b', 'Clear 3']);
+    });
+
     it('fires insertion effects after snapshots on update', async () => {
       function CounterA(props) {
         useInsertionEffect(() => {

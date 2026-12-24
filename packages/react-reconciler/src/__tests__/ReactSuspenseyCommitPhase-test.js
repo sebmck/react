@@ -58,6 +58,63 @@ describe('ReactSuspenseyCommitPhase', () => {
   }
 
   // @gate !persistent
+  it('commits host updates while another root is revealing an Activity', async () => {
+    const {waitFor} = require('internal-test-utils');
+    const root = ReactNoop.createRoot();
+    const otherRoot = ReactNoop.createRoot();
+    await act(() => {
+      root.render(
+        <div>
+          <span prop="old" />
+        </div>,
+      );
+      otherRoot.render(<Activity mode="hidden" />);
+    });
+
+    await act(() => {
+      startTransition(() => {
+        root.render(
+          <>
+            <div>
+              <span prop="new" />
+            </div>
+            <SuspenseyImage src="A" />
+          </>,
+        );
+      });
+    });
+    assertLog(['Image requested [A]']);
+    expect(root).toMatchRenderedOutput(
+      <div>
+        <span prop="old" />
+      </div>,
+    );
+
+    await act(async () => {
+      startTransition(() => {
+        otherRoot.render(
+          <Activity mode="visible">
+            <Text text="Revealing" />
+            <Text text="Done" />
+          </Activity>,
+        );
+      });
+      await waitFor(['Revealing']);
+      // The first root commits before the second finishes rendering.
+      resolveSuspenseyThing('A');
+      expect(root).toMatchRenderedOutput(
+        <>
+          <div>
+            <span prop="new" />
+          </div>
+          <suspensey-thing src="A" />
+        </>,
+      );
+    });
+    assertLog(['Done']);
+  });
+
+  // @gate !persistent
   it('suspend commit during initial mount', async () => {
     const root = ReactNoop.createRoot();
     await act(async () => {

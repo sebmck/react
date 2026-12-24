@@ -2,8 +2,8 @@
 
 /* eslint-disable no-for-of-loops/no-for-of-loops */
 
-// These rewrite the ES modules for apps so that gzip and Brotli make them smaller.
-// They don't change what the code does or how fast it is.
+// Group similar code in the ES modules for gzip and Brotli. Keep the
+// initializers that run on startup cheap to compile and execute.
 
 const path = require('path');
 const {parse} = require('@babel/parser');
@@ -16,23 +16,46 @@ const traverse = require('@babel/traverse').default;
 // other. A file that's missing here only makes the result a little larger.
 const RECONCILER_ORDER = [
   'ReactFiberHooks',
+  'ReactFiberHiddenContext',
+  'ReactFiberConcurrentUpdates',
   'ReactFiberRootScheduler',
+  'ReactFiberAsyncAction',
   'ReactFiberLane',
   'ReactFiberWorkLoop',
+  'ReactFiberNewContext',
   'ReactFiberPausedRender',
+  'ReactFiberSuspenseComponent',
   'ReactFiberThrow',
   'ReactFiberPermanentTree',
   'ReactChildFiber',
   'ReactFiberHostUpdate',
   'ReactFiberBeginWork',
+  'ReactFiberStoreSnapshot',
+  'ReactFiber',
   'ReactFiberUnwindWork',
   'ReactFiberCompleteWork',
+  'ReactFiberHostParents',
+  'ReactFiberFragmentInstance',
+  'ReactFiberClassComponent',
   'ReactFiberCommitHostEffects',
   'ReactFiberCommitEffects',
+  'ReactFiberHydrationContext',
   'ReactFiberCommitViewTransitions',
   'ReactFiberCommitWork',
+  'ReactFiberHostContext',
 ];
-const DOM_ORDER = ['ReactFiberConfigDOM', 'ReactDOMComponent'];
+const DOM_ORDER = [
+  'ReactFiberConfigDOM',
+  'CSSPropertyOperations',
+  'ReactDOMSrcObject',
+  'ReactDOMChangedOutside',
+  'ReactDOMLateCustomElements',
+  'DOMPropertyOperations',
+  'ReactDOMComponentTree',
+  'isCustomElement',
+  'joinTitleChildren',
+  'ReactDOMComponent',
+];
 
 function getPlace(file) {
   const name = path.basename(file, '.js');
@@ -161,24 +184,116 @@ function moveDeclarations(functionPath, code, edits) {
   if (variables.size > 0) {
     // Minifiers give out names in this order, so the variable that's used the most
     // has the same name in most functions.
-    const names = [...variables].sort((a, b) => uses.get(b) - uses.get(a));
+    const names = Array.from(variables).sort(
+      (a, b) => uses.get(b) - uses.get(a)
+    );
     const start = node.body.start + 1;
     edits.push({start, end: start, text: `var ${names.join(', ')};`});
   }
 }
 
-// Declares all variables of a function once, at its start. Otherwise there's a `var`
-// in many places, each in the middle of code that's often the same as elsewhere.
-function declareVariablesOnce() {
+// The DOM client repeats these values thousands of times. Bundlers shorten
+// the bindings, but with const they tend to substitute the literals back.
+function shareLiterals(ast, edits) {
+  const names = new Set();
+  const nulls = [];
+  const undefineds = [];
+  const falseValues = [];
+  const trueValues = [];
+  const strings = new Map();
+  traverse(ast, {
+    Identifier({node}) {
+      names.add(node.name);
+    },
+    NullLiteral({node, parent}) {
+      // Deleting a bare identifier is a syntax error in a module.
+      if (parent.operator !== 'delete') {
+        nulls.push(node);
+      }
+    },
+    UnaryExpression({node, parent}) {
+      if (
+        parent.operator === 'delete' ||
+        node.argument.type !== 'NumericLiteral'
+      ) {
+        return;
+      }
+      const value = node.argument.value;
+      if (node.operator === 'void' && value === 0) {
+        undefineds.push(node);
+      } else if (node.operator === '!' && value === 0) {
+        trueValues.push(node);
+      } else if (node.operator === '!' && value === 1) {
+        falseValues.push(node);
+      }
+    },
+    StringLiteral({node, parent}) {
+      // Only replace operands of comparisons. Keys, module specifiers
+      // and switch labels should stay literal.
+      const value = node.value;
+      if (
+        value.length < 4 ||
+        parent.type !== 'BinaryExpression' ||
+        !['===', '!==', '==', '!='].includes(parent.operator)
+      ) {
+        return;
+      }
+      let uses = strings.get(value);
+      if (uses === undefined) {
+        uses = [];
+        strings.set(value, uses);
+      }
+      uses.push(node);
+    },
+  });
+  function share(nodes, name, value) {
+    if (nodes.length === 0 || names.has(name)) {
+      return;
+    }
+    edits.push({start: 0, end: 0, text: `var ${name} = ${value};\n`});
+    // Quotes and ! can touch the preceding keyword, and void(0)
+    // can touch the following one.
+    const prefix = value === 'null' || value === 'void 0' ? '' : ' ';
+    const text = prefix + name + ' ';
+    for (const {start, end} of nodes) {
+      edits.push({start, end, text});
+    }
+  }
+  share(nulls, 'nil', 'null');
+  share(undefineds, 'undef', 'void 0');
+  share(falseValues, 'no', '!1');
+  share(trueValues, 'yes', '!0');
+  // Rare strings cost more to declare than they save after compression.
+  let index = 0;
+  for (const [value, uses] of strings) {
+    if (uses.length >= 20) {
+      share(uses, 's$' + index++, JSON.stringify(value));
+    }
+  }
+}
+
+function compressVariables(isDOMClient, splitDOMClient) {
+  // A shared binding in the client would keep otherwise independent
+  // functions from moving to the helpers module.
+  if (isDOMClient && splitDOMClient) {
+    return null;
+  }
   return {
-    name: 'declare-variables-once',
+    name: 'compress-variables',
     renderChunk(code) {
+      const ast = parse(code, {sourceType: 'module'});
       const edits = [];
-      traverse(parse(code, {sourceType: 'module'}), {
-        Function(functionPath) {
-          moveDeclarations(functionPath, code, edits);
-        },
-      });
+      if (isDOMClient) {
+        // Keep local initializers in place. Hoisting their declarations
+        // makes the parser read many names twice on startup.
+        shareLiterals(ast, edits);
+      } else {
+        traverse(ast, {
+          Function(functionPath) {
+            moveDeclarations(functionPath, code, edits);
+          },
+        });
+      }
       edits.sort((a, b) => a.start - b.start || a.end - b.end);
       let result = '';
       let position = 0;
@@ -191,4 +306,4 @@ function declareVariablesOnce() {
   };
 }
 
-module.exports = {groupFunctions, simplify, declareVariablesOnce};
+module.exports = {groupFunctions, simplify, compressVariables};

@@ -82,6 +82,42 @@ function createUpdatesBelow(depth, count, repeat) {
   };
 }
 
+// Siblings share the path to their host parent and the insertion point
+// just before the item outside the list.
+function toggleList(depth) {
+  let setVisible;
+  const items = range(1000, i => <b key={i}>{i}</b>);
+  function Items() {
+    const [visible, set] = useState(false);
+    setVisible = set;
+    return visible ? items : null;
+  }
+  return {
+    create: () => (
+      <section>
+        <Levels depth={depth}>
+          <Items />
+        </Levels>
+        <i>last</i>
+      </section>
+    ),
+    update: value => setVisible(value % 2 === 1),
+    isShown(value) {
+      const parent = container.querySelector('section');
+      const count = value % 2 === 1 ? items.length : 0;
+      return (
+        parent.childNodes.length === count + 1 &&
+        parent.lastChild.textContent === 'last' &&
+        Array.from(parent.querySelectorAll('b')).every(
+          (node, i) => node.textContent === String(i)
+        )
+      );
+    },
+    repeat: 3,
+    runs: 12,
+  };
+}
+
 function createChains(depth) {
   return {
     create: value =>
@@ -170,6 +206,44 @@ const HiddenRows = memo(function HiddenRows({hasEffects}) {
   );
 });
 
+// An inactive tab comes back with an update to just one of its counters.
+// The list stays the same between visits, but a different counter changes.
+const Counters = memo(function Counters({count}) {
+  return (
+    <section>
+      {range(count, i => (
+        <Counter key={i} index={i} />
+      ))}
+    </section>
+  );
+});
+
+function activityWithOneUpdate(count, repeat) {
+  const index = value => ((value / 2) * 137) % count;
+  return {
+    create: value => (
+      <Activity mode={value % 2 === 1 ? 'hidden' : 'visible'}>
+        <Counters count={count} />
+      </Activity>
+    ),
+    update(value) {
+      setValue(value);
+      if (value % 2 === 0) {
+        setters[index(value)](value);
+      }
+    },
+    isShown(value) {
+      const list = container.querySelector('section');
+      return value % 2 === 1
+        ? list.style.display === 'none'
+        : list.style.display !== 'none' &&
+            list.children[index(value)].title === String(value);
+    },
+    // Odd so the check above sees both hidden and visible results.
+    repeat,
+  };
+}
+
 const Field = memo(function Field() {
   const [text, setText] = useState('');
   return <input value={text} onChange={event => setText(event.target.value)} />;
@@ -209,8 +283,56 @@ function BoundariesWithData({promise}) {
   ));
 }
 
+// The readers finish before their sibling suspends. When the next update
+// can show them, the cost should grow with the number of components, not
+// with the distance from every reader back to its provider.
+function revealReaders(depth) {
+  const items = (
+    <ValueContext value={42}>
+      <Levels depth={depth}>
+        {range(1000, i => (
+          <Reader key={i} />
+        ))}
+      </Levels>
+    </ValueContext>
+  );
+  const page = sibling => (
+    <Suspense fallback="Loading">
+      {items}
+      {sibling}
+    </Suspense>
+  );
+  return {
+    before() {
+      show(null);
+      show(page(<Data promise={new Promise(() => {})} />));
+      if (container.textContent !== 'Loading') {
+        throw new Error('The fallback was not shown.');
+      }
+    },
+    create: value => (value === 0 ? null : page(<i>{value}</i>)),
+    isShown(value) {
+      const rows = container.querySelectorAll('b');
+      return (
+        rows.length === 1000 &&
+        Array.from(rows).every(row => row.title === '42') &&
+        container.querySelector('i').textContent === String(value)
+      );
+    },
+  };
+}
+
 const nestedContexts = range(200, () => createContext(0));
 const readers = <Readers />;
+
+// The list stays visible while its items are hidden. Each item is a separate
+// host node under the same providers, with no wrapping element in between.
+const MenuItems = memo(function MenuItems() {
+  return nestedContexts.slice(0, 20).reduceRight(
+    (items, Context, i) => <Context value={i}>{items}</Context>,
+    range(1000, i => <li key={i}>{i}</li>)
+  );
+});
 
 let lastClick;
 function ClickTarget({depth}) {
@@ -360,6 +482,8 @@ const CASES = {
   '3 components below 80 levels update': createUpdatesBelow(80, 3, 100),
   '1 component below 5 levels updates': createUpdatesBelow(5, 1, 100),
   '1 component below 80 levels updates': createUpdatesBelow(80, 1, 100),
+  'add and remove 1,000 items under 50 components': toggleList(50),
+  'add and remove 1,000 items under 800 components': toggleList(800),
   '1 of 2,000 rows reads a context': {
     create: value => (
       <ValueContext value={value}>
@@ -490,6 +614,30 @@ const CASES = {
     isShown: isActivityToggled,
     repeat: 100,
   },
+  'hide and show 1,000 list items under 20 providers with Activity': {
+    create: value => (
+      <ul>
+        <Activity mode={value % 2 === 1 ? 'hidden' : 'visible'}>
+          <MenuItems />
+        </Activity>
+      </ul>
+    ),
+    isShown(value) {
+      const items = container.querySelectorAll('li');
+      const display = value % 2 === 1 ? 'none' : '';
+      return (
+        items.length === 1000 &&
+        Array.from(items).every(item => item.style.display === display)
+      );
+    },
+    repeat: 11,
+  },
+  'hide and show 1,000 counters, changing one on reveal': activityWithOneUpdate(
+    1000,
+    101
+  ),
+  'hide and show 10,000 counters, changing one on reveal':
+    activityWithOneUpdate(10000, 25),
   'hide and show 1,000 effects with Activity': {
     create: value => (
       <Activity mode={value % 2 === 1 ? 'hidden' : 'visible'}>
@@ -499,6 +647,12 @@ const CASES = {
     isShown: isActivityToggled,
     repeat: 100,
   },
+  'reveal 1,000 context readers under 50 components with Suspense':
+    revealReaders(50),
+  'reveal 1,000 context readers under 200 components with Suspense':
+    revealReaders(200),
+  'reveal 1,000 context readers under 800 components with Suspense':
+    revealReaders(800),
   'show the data of 1,000 Suspense boundaries': {
     before: async () => {
       show(null);

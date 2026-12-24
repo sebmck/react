@@ -32,6 +32,20 @@ FAST=1 yarn build-react /tmp/after
 
 `yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one. `yarn pack-devtools /tmp/packages` makes the React DevTools extension for them, for Chrome and Firefox.
 
+### Parallel compilation of the DOM client
+
+For a production browser build, try separating independent functions from the renderer. With module preloads the browser can compile the app, renderer and helpers at the same time. This trades extra requests and some additional JavaScript for a shorter wait on machines with spare cores. The default build still bundles the client in one file.
+
+```sh
+CHANNEL=stable yarn build-react /tmp/before
+CHANNEL=stable SPLIT_DOM_CLIENT=1 yarn build-react /tmp/after
+BROWSER=firefox SPLIT_DOM_CLIENT=1 ROUNDS=12 yarn scenarios /tmp/before /tmp/after --only open
+```
+
+At build time `SPLIT_DOM_CLIENT=1` generates a separate helper module for the production ES module entry. CommonJS and development entries stay the same. When running `scenarios`, the flag tells Rolldown to put the renderer in its own chunk in **every** build and to keep the helpers separate when present. This requires external scripts. The fixture warms the HTTP cache first and starts the timer before attaching any module preload links. Omit the flag from `scenarios` to measure a single application bundle.
+
+In a Rolldown app, use the two `output.codeSplitting.groups` rules in [bundle-app.js](bundle-app.js). Serve the emitted chunks alongside the entry and add `<link rel="modulepreload">` links for the entry's static dependencies, largest first. Use the generated URLs from the build manifest. Without those rules a bundler can merge the modules again. Check the timing on the devices and networks you support.
+
 ## Scripts
 
 Each takes the folders of the builds. The first is what the others are compared to.
@@ -66,6 +80,7 @@ Each takes the folders of the builds. The first is what the others are compared 
 | `yarn check-shapes /tmp/before /tmp/after` | Checks in Chromium that V8 doesn't have to give React's objects another shape, one by one. That happens if a field gets a number that isn't a small integer in Chrome. No other script shows it, because there aren't more calls or operations. It exits with 1 if that happens in the last build. |
 | `yarn first-mount /tmp/before /tmp/after` | How many instructions the first mount in a page takes: a small page, and one with fields, on the client and from a server. Most of that is compiling, because browsers compile a function when it's called first. So a function that only finds out that there's nothing to do costs more than all of its calls after that. `FUNCTIONS=1` lists the functions that only one of the builds calls, with their size in characters, which is where to look. `MAX_MORE=3` makes it exit with 1 if a page takes over 3% more than in the first build. Pages from a server need builds with `SERVER=1`. Other work on the machine doesn't change it, and it needs the same as `yarn instructions`. |
 | `yarn hydration /tmp/before /tmp/after` | How long it takes to hydrate 10,000 rows, the first time in a page and after it ran before. |
+| `yarn replay-inputs /tmp/before /tmp/after` | Hydrate an order form where the browser filled every field before React loaded. Checks the event count, committed state and DOM values. Defaults to 250, 500 and 1,000 fields over five rounds. Use `SIZES=64,128 ROUNDS=3` for a shorter run. Both builds must replay changes made before hydration. |
 | `yarn development /tmp/before /tmp/after` | How long development builds take to mount, update and hydrate an ordinary app, also next to production builds. `DEVTOOLS=1` attaches a debugger like an open DevTools does, which makes each error that React creates much slower. |
 | `yarn devtools-updates /tmp/before,backend.js /tmp/after,backend.js` | How many instructions mounting and updating take with React DevTools in the page. Only works on a Mac. The `backend.js` is `packages/react-devtools-core/dist/backend.js` of the DevTools that belong to each build. |
 | `yarn start-functions` | Finds the functions of React that run when a page opens and in small updates, and writes their names to [startFunctions.json](../../scripts/rollup/startFunctions.json). It makes the builds that it needs. The build of React puts the functions in `joined` into those that call them, so that small updates have fewer functions to compile and call, and Chrome can compile those in `start` while React loads. Run it after large changes. With `--check` it only says whether the list is outdated. |

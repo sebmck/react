@@ -8,7 +8,7 @@
  */
 
 import type {ReactComponentInfo, ReactDebugInfo} from 'shared/ReactTypes';
-import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
+import type {Fiber} from './DevToolsFiberTypes';
 import type {WorkTagMap} from '../../types';
 import type {Rect} from '../../types';
 
