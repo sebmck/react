@@ -1009,7 +1009,7 @@ const bundles = [
 
   /******* React Scheduler (experimental) *******/
   {
-    bundleTypes: [NODE_DEV, NODE_PROD],
+    bundleTypes: [NODE_DEV, NODE_PROD, ESM_PROD],
     moduleType: ISOMORPHIC,
     entry: 'scheduler',
     global: 'Scheduler',

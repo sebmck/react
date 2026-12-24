@@ -151,11 +151,9 @@ import {
   getHoistableRoot,
   acquireResource,
   releaseResource,
-  hydrateHoistable,
   createHoistableInstance,
   mountHoistable,
   unmountHoistable,
-  prepareToCommitHoistables,
   maySuspendCommitInSyncRender,
   suspendInstance,
   suspendResource,
@@ -1586,7 +1584,7 @@ function commitMutationEffectsOnHoistable(
       // mounted by the reappear path when the Activity becomes visible.
       finishedWork.stateNode = offscreenSubtreeIsHidden
         ? createHoistableInstance(type, props, root.containerInfo, finishedWork)
-        : hydrateHoistable(hoistableRoot, type, props, finishedWork);
+        : hydration.hydrateHoistable(hoistableRoot, type, props, finishedWork);
     }
   }
 }
@@ -2099,7 +2097,9 @@ function commitMutationEffectsOnFiber(
 
       pushRootMutationContext();
       if (supportsResources) {
-        prepareToCommitHoistables();
+        if ((hydration as any) !== null) {
+          hydration.prepareToCommitHoistables();
+        }
 
         const previousContainer = currentHoistableContainer;
         currentHoistableContainer = root.containerInfo;

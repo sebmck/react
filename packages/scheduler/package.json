@@ -22,6 +22,28 @@
     "index.native.js",
     "unstable_mock.js",
     "unstable_post_task.js",
-    "cjs/"
-  ]
+    "cjs/",
+    "esm/"
+  ],
+  "main": "index.js",
+  "exports": {
+    ".": {
+      "node": "./index.js",
+      "module": {
+        "development": "./index.js",
+        "require": {
+          "production": "./cjs/scheduler.bundler.production.js",
+          "default": "./cjs/scheduler.bundler.js"
+        },
+        "production": "./esm/scheduler.production.js",
+        "default": "./esm/scheduler.js"
+      },
+      "default": "./index.js"
+    },
+    "./unstable_mock": "./unstable_mock.js",
+    "./unstable_post_task": "./unstable_post_task.js",
+    "./index.native": "./index.native.js",
+    "./package.json": "./package.json",
+    "./src/*": "./src/*"
+  }
 }

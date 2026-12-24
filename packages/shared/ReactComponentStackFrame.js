@@ -172,22 +172,6 @@ export function describeNativeComponentFrame(
     // $FlowFixMe[prop-missing]
     RunInRootFrame.DetermineComponentFrameRoot.displayName =
       'DetermineComponentFrameRoot';
-    const namePropDescriptor = Object.getOwnPropertyDescriptor(
-      RunInRootFrame.DetermineComponentFrameRoot,
-      'name',
-    );
-    // Before ES6, the `name` property was not configurable.
-    if (namePropDescriptor && namePropDescriptor.configurable) {
-      // V8 utilizes a function's `name` property when generating a stack trace.
-      Object.defineProperty(
-        RunInRootFrame.DetermineComponentFrameRoot,
-        // Configurable properties can be updated even if its writable descriptor
-        // is set to `false`.
-        // $FlowFixMe[cannot-write]
-        'name',
-        {value: 'DetermineComponentFrameRoot'},
-      );
-    }
 
     const [sampleStack, controlStack] =
       RunInRootFrame.DetermineComponentFrameRoot();
