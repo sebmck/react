@@ -1593,11 +1593,28 @@ function recursivelyTraverseMutationEffects(
   if (parentFiber.subtreeFlags & MutationMask) {
     let child = parentFiber.child;
     while (child !== null) {
-      commitMutationEffectsOnFiber(
-        skipToEffect(child, MutationMask),
-        root,
-        lanes,
-      );
+      const effect = skipToEffect(child, MutationMask);
+      if (
+        supportsMutation &&
+        !__DEV__ &&
+        !enableProfilerTimer &&
+        effect.tag === HostComponent &&
+        (effect.flags & MutationMask) === HostUpdate &&
+        (effect.subtreeFlags & MutationMask) === NoFlags &&
+        effect.deletions === null &&
+        effect.stateNode != null &&
+        effect.alternate !== null
+      ) {
+        // Only this element's props changed. There are no child mutations
+        // that require a new offscreen context or any other work on it.
+        commitHostUpdate(
+          effect,
+          effect.memoizedProps,
+          effect.alternate.memoizedProps,
+        );
+      } else {
+        commitMutationEffectsOnFiber(effect, root, lanes);
+      }
       child = child.sibling;
     }
   }
