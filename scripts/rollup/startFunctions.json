@@ -818,8 +818,7 @@
       "completeFiber",
       "createInstancesOfAdded",
       "getHostContext",
-      "getRootHostContainer",
-      "setCreatesInstancesLater"
+      "getRootHostContainer"
     ],
     "renderEarly": [
       "createUnconnectedWork",
@@ -1084,6 +1083,7 @@
     "releaseComparedFibers",
     "releaseLanes",
     "resetHydrationState",
+    "resolveUpdatePriority",
     "setEarlyRender",
     "shouldPauseComparing",
     "shouldPauseRender",
