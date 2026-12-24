@@ -1276,7 +1276,6 @@ describe('ReactLazyContextPropagation', () => {
     );
   });
 
-  // Persistent mode doesn't go straight to what reads a context.
   it('does not render what is below another provider with the same value', async () => {
     const root = ReactNoop.createRoot();
     const Context = React.createContext(0);
@@ -1447,6 +1446,50 @@ describe('ReactLazyContextPropagation', () => {
       Scheduler.unstable_clearLog();
       await act(() => render(2));
       assertLog(['outside 2']);
+    });
+
+    it('finds readers next to it if it rendered first', async () => {
+      const Content = React.memo(() => <Reader name="after" />);
+      const render = value =>
+        root.render(
+          <Outer.Provider value={value}>
+            <Outer.Provider value="inner">
+              <i>{value}</i>
+            </Outer.Provider>
+            <Content />
+          </Outer.Provider>,
+        );
+      await act(() => render(1));
+      Scheduler.unstable_clearLog();
+      await act(() => render(2));
+      assertLog(['after 2']);
+      expect(root).toMatchRenderedOutput(
+        <>
+          <i>2</i>
+          <b>2</b>
+        </>,
+      );
+    });
+
+    it('finds readers of another context below what does not render', async () => {
+      const Content = React.memo(() => (
+        <Outer.Provider value="inner">
+          <OtherReader name="other" />
+        </Outer.Provider>
+      ));
+      const render = value =>
+        root.render(
+          <Outer.Provider value={value}>
+            <Other.Provider value={value}>
+              <Content />
+            </Other.Provider>
+          </Outer.Provider>,
+        );
+      await act(() => render(1));
+      Scheduler.unstable_clearLog();
+      await act(() => render(2));
+      assertLog(['other 2']);
+      expect(root).toMatchRenderedOutput(<i>2</i>);
     });
 
     it('does not render its readers if something in it has an update', async () => {
