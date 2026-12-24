@@ -640,8 +640,13 @@ function createPage(version, options) {
     async checkEverything() {
       const finish = async description => {
         await page.settle();
-        // What arrives can be what asks for more.
-        for (let i = 0; i < 3; i++) {
+        // What arrives can be what asks for more, but not forever. Stylesheets don't count as
+        // missing data, so it's never less than three times.
+        for (let i = 0; i < 3 || page.isDataMissing(); i++) {
+          if (i === MAX_ROUNDS) {
+            page.fail('it asks for more data again and again');
+            break;
+          }
           page.resolve();
           await page.settle();
         }
