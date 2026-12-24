@@ -706,7 +706,7 @@ describe('ReactPartialChildren', () => {
 
   describe('in a long list', () => {
     let setTheme;
-    async function renderList() {
+    async function renderList(Row = State) {
       const Context = React.createContext(0);
       const Themed = React.memo(function Themed({name}) {
         return <span prop={name + ':' + React.useContext(Context)} />;
@@ -715,7 +715,7 @@ describe('ReactPartialChildren', () => {
         index % 20 === 5 ? (
           <Themed key={index} name={'themed' + index} />
         ) : (
-          <State key={index} name={'row' + index + ':'} />
+          <Row key={index} name={'row' + index + ':'} />
         ),
       );
       function App() {
@@ -795,6 +795,85 @@ describe('ReactPartialChildren', () => {
       });
       expect(getChanged(root)).toEqual([
         'themed5:1',
+        'themed25:1',
+        'row40:1',
+        'themed45:1',
+      ]);
+    });
+
+    it('finds a reader below a row that stops reading the context', async () => {
+      const Theme = React.createContext(0);
+      function Reader() {
+        return <span prop={'reader:' + React.useContext(Theme)} />;
+      }
+      const Inner = React.memo(function Inner() {
+        return [
+          <Reader key="reader" />,
+          ...Array.from({length: 40}, (_, i) => (
+            <State key={i} name={'row' + i + ':'} />
+          )),
+        ];
+      });
+      function Gate() {
+        const [enabled, update] = useState(true);
+        set.enabled = update;
+        if (enabled) {
+          React.use(Theme);
+        }
+        return <Inner />;
+      }
+      const children = (
+        <div>
+          {[
+            <Gate key="gate" />,
+            ...Array.from({length: 40}, (_, i) => (
+              <span key={i} prop="same:0" />
+            )),
+          ]}
+        </div>
+      );
+      function App() {
+        const [theme, update] = useState(0);
+        set.theme = update;
+        return <Theme value={theme}>{children}</Theme>;
+      }
+      const root = await render(<App />);
+      await act(() => {
+        set.theme(1);
+        set.enabled(false);
+        set['row35:'](1);
+      });
+      expect(getChanged(root)).toEqual(['reader:1', 'row35:1']);
+    });
+
+    it('keeps a paused row when a context and another row update together', async () => {
+      const {waitFor} = require('internal-test-utils');
+      function Row({name}) {
+        const [value, update] = useState(0);
+        set[name] = update;
+        if (name === 'row10:' && value === 1) {
+          Scheduler.log('paused row');
+        }
+        return <span prop={name + value} />;
+      }
+      const root = await renderList(Row);
+      React.startTransition(() => set['row10:'](1));
+      await waitFor(['paused row']);
+      ReactNoop.flushSync(() => {
+        setTheme(1);
+        set['row40:'](1);
+      });
+      expect(getChanged(root)).toEqual([
+        'themed5:1',
+        'themed25:1',
+        'row40:1',
+        'themed45:1',
+      ]);
+      await act(() => {});
+      Scheduler.unstable_clearLog();
+      expect(getChanged(root)).toEqual([
+        'themed5:1',
+        'row10:1',
         'themed25:1',
         'row40:1',
         'themed45:1',

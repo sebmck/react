@@ -1430,11 +1430,12 @@ function cloneChildrenWithWork(
   renderLanes: Lanes,
   // Children that also have to be worked on.
   outdatedChildren: OutdatedChildren | null,
+  canUseTrackedChildren: boolean,
 ): void {
   const isShared = workInProgress.child === current.child;
   const mayHaveContextChange = hasChangedProvider();
   const rows =
-    isShared && outdatedChildren === null && !mayHaveContextChange
+    isShared && outdatedChildren === null && canUseTrackedChildren
       ? getChildrenWithWork(current)
       : null;
   let index = 0;
@@ -1496,6 +1497,8 @@ export function addChildrenWithWork(
       workInProgress,
       renderLanes,
       outdatedChildren,
+      // A resumed render may not have propagated a changed context yet.
+      !hasChangedProvider(),
     );
   }
 }
@@ -1510,11 +1513,13 @@ export function continueWithUpdatedChildren(
   if (
     canRenderPartialChildren(current, renderLanes) &&
     !needsToRemountChild(workInProgress) &&
-    // If a context changed, comparing the children finds what reads it.
-    !hasChangedProvider()
+    // With a changed provider, start from the permanent list so we can
+    // include every possible reader, even across a paused render.
+    (!hasChangedProvider() || workInProgress.child === current.child)
   ) {
-    cloneChildrenWithWork(current, workInProgress, renderLanes, null);
-    return true;
+    // The bailout has already included any context updates in a tracked list.
+    cloneChildrenWithWork(current, workInProgress, renderLanes, null, true);
+    return workInProgress.child !== current.child;
   }
   return false;
 }

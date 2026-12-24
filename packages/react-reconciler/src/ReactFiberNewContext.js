@@ -32,6 +32,7 @@ import {
 import {
   PermanentFiberId,
   forgetChildrenWithWork,
+  markChildWithWork,
   getParentOfChildren,
   getPermanentFiber,
 } from './ReactFiberPermanentFiber';
@@ -269,18 +270,28 @@ export function scheduleContextWorkOnParentPath(
   parent: Fiber | null,
   renderLanes: Lanes,
   propagationRoot: Fiber,
+  child: Fiber | null = null,
 ) {
   // Update the child lanes of all the ancestors, including the alternates.
   let node = parent;
   while (node !== null) {
-    // It may already have these lanes because of another child.
-    forgetChildrenWithWork(getPermanentFiber(node));
+    // Track the path only when we know which permanent child got work.
+    if (
+      child !== null &&
+      child.renderId === PermanentFiberId &&
+      node.renderId === PermanentFiberId
+    ) {
+      markChildWithWork(node, child);
+    } else {
+      forgetChildrenWithWork(getPermanentFiber(node));
+    }
     // Even if this node already has them, its parents may not. childLanes can be
     // inconsistent with the surroundings inside of offscreen or fallback trees.
     addChildLanesToNode(node, renderLanes);
     if (node === propagationRoot) {
       break;
     }
+    child = node;
     node = node.return;
   }
   if (__DEV__) {
@@ -300,7 +311,12 @@ export function scheduleContextWorkOnFiber(
   propagationRoot: Fiber,
 ): void {
   addLanesToNode(fiber, renderLanes);
-  scheduleContextWorkOnParentPath(fiber.return, renderLanes, propagationRoot);
+  scheduleContextWorkOnParentPath(
+    fiber.return,
+    renderLanes,
+    propagationRoot,
+    fiber,
+  );
 }
 
 // Whether work on a node read these contexts after they changed. That's so if a transition
@@ -382,6 +398,7 @@ function propagateContextChanges(
               consumer.return,
               renderLanes,
               parent,
+              consumer,
             );
           } else {
             scheduleContextWorkOnFiber(consumer, renderLanes, parent);
@@ -480,7 +497,18 @@ function propagateContextChanges(
           nextFiber = null;
           break;
         }
-        const sibling = nextFiber.sibling;
+        let sibling = nextFiber.sibling;
+        if (isPermanent) {
+          // The permanent tree already has its return pointers. Skip whole
+          // subtrees with no readers, just as when descending above.
+          while (
+            sibling !== null &&
+            !mayReadContext(sibling) &&
+            sibling.tag !== DehydratedFragment
+          ) {
+            sibling = sibling.sibling;
+          }
+        }
         if (sibling !== null) {
           // Set the return pointer of the sibling to the work-in-progress fiber.
           sibling.return = nextFiber.return;
@@ -542,6 +570,12 @@ function propagateParentContextChanges(
     while (parent !== null && (parent.flags & NeedsPropagation) === NoFlags) {
       if ((parent.flags & DidPropagateContext) !== NoFlags) {
         return false;
+      }
+      // Lazy propagation stopped at the previous consumer. If it stopped
+      // reading context this render, it didn't set NeedsPropagation again.
+      const current = parent.alternate;
+      if (current !== null && current.dependencies !== null) {
+        break;
       }
       if (
         didProviderChange(parent) ||

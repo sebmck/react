@@ -148,7 +148,12 @@ import {
   getLaneInstancesOfRunningActions,
   lanesOfRunningActions,
 } from './ReactFiberLane';
-import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
+import {
+  NoMode,
+  PartialChildrenMode,
+  StrictLegacyMode,
+  TrackedChildrenMode,
+} from './ReactTypeOfMode';
 import {
   shouldSetTextContent,
   isSuspenseInstancePending,
@@ -3289,36 +3294,32 @@ function bailoutOnAlreadyFinishedWork(
 
   markSkippedUpdateLanes(workInProgress.lanes);
 
+  // Check for context changes before skipping all children or using a
+  // short list of pending updates. Another row may read a changed value.
   if (
-    current !== null &&
-    (hasChangedProvider() ||
-      includesSomeLane(renderLanes, workInProgress.childLanes)) &&
-    continueWithUpdatedChildren(current, workInProgress, renderLanes)
+    !includesSomeLane(renderLanes, workInProgress.childLanes) ||
+    (current !== null &&
+      (current.mode & TrackedChildrenMode) !== NoMode &&
+      workInProgress.child === current.child &&
+      hasChangedProvider())
   ) {
-    return workInProgress.child;
-  }
-
-  // Check if the children have any pending work.
-  if (!includesSomeLane(renderLanes, workInProgress.childLanes)) {
-    // The children don't have any work either. We can skip them.
-    // TODO: Once we add back resuming, we should check if the children are
-    // a work-in-progress set. If so, we need to transfer their effects.
-
-    if (current !== null) {
-      // Before bailing out, check if there are any context changes in
-      // the children.
-      lazilyPropagateParentContextChanges(current, workInProgress, renderLanes);
-      if (!includesSomeLane(renderLanes, workInProgress.childLanes)) {
-        return null;
-      }
-    } else {
+    if (current === null) {
+      return null;
+    }
+    lazilyPropagateParentContextChanges(current, workInProgress, renderLanes);
+    if (!includesSomeLane(renderLanes, workInProgress.childLanes)) {
       return null;
     }
   }
 
-  // This fiber doesn't have work, but its subtree does. Clone the child
-  // fibers and continue.
-  cloneChildFibers(workInProgress);
+  // After propagation, we can skip siblings that have no work and
+  // don't read context.
+  if (
+    current === null ||
+    !continueWithUpdatedChildren(current, workInProgress, renderLanes)
+  ) {
+    cloneChildFibers(workInProgress);
+  }
   return workInProgress.child;
 }
 
