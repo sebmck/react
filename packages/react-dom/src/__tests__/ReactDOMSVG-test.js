@@ -30,6 +30,37 @@ describe('ReactDOMSVG', () => {
     expect(markup).toContain('xlink:href="http://i.imgur.com/w7GCRPb.png"');
   });
 
+  it('preserves SVG attribute names and removes omitted attributes', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(
+        <svg width={0} height="24" viewBox="0 0 24 24">
+          <path d="M0 0L1 1" strokeWidth={2} />
+        </svg>,
+      );
+    });
+    const svg = container.firstChild;
+    const path = svg.firstChild;
+    expect(svg.getAttribute('width')).toBe('0');
+    expect(svg.getAttribute('height')).toBe('24');
+    expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
+    expect(path.getAttribute('d')).toBe('M0 0L1 1');
+    expect(path.getAttribute('stroke-width')).toBe('2');
+
+    await act(() => {
+      root.render(
+        <svg width={12}>
+          <path />
+        </svg>,
+      );
+    });
+    expect(svg.getAttribute('width')).toBe('12');
+    expect(svg.hasAttribute('height')).toBe(false);
+    expect(svg.hasAttribute('viewBox')).toBe(false);
+    expect(path.hasAttribute('d')).toBe(false);
+  });
+
   it('creates elements with SVG namespace inside SVG tag during mount', async () => {
     const node = document.createElement('div');
     let div,

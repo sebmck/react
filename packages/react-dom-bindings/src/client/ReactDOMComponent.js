@@ -509,6 +509,10 @@ function setProp(
     case 'lang':
     case 'dir':
     case 'placeholder':
+    case 'width':
+    case 'height':
+    case 'viewBox':
+    case 'd':
       if (isCustom) {
         setValueForPropertyOnCustomComponent(domElement, key, value);
         return;
