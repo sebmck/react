@@ -1,0 +1,16 @@
+diff --git a/packages/react-reconciler/src/ReactFiberHooks.js b/packages/react-reconciler/src/ReactFiberHooks.js
+index bd5089e176..d7a4a177f8 100644
+--- a/packages/react-reconciler/src/ReactFiberHooks.js
++++ b/packages/react-reconciler/src/ReactFiberHooks.js
+@@ -1437,9 +1437,9 @@ function processUpdatesOfHook<S, A>(
+     markWorkInProgressReceivedUpdate();
+     suspendIfUpdateReadFromEntangledAsyncAction();
+   }
+-  hook.memoizedState = newState;
++  hook.memoizedState = Array.isArray(prevState) ? prevState : newState;
+ 
+-  return [newState, queue.dispatch as any];
++  return [hook.memoizedState, queue.dispatch as any];
+ }
+ 
+ function useSyncExternalStore<T>(

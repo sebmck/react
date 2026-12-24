@@ -274,7 +274,11 @@ module.exports = {
     function FunctionOwner({owner, rows}) {
       const {id, storage, array} = owner;
       page.rendered(id);
-      const [state, setState] = React.useState(array);
+      const [state, _setState] = React.useState(array);
+      const setState = value => {
+        owner.lastSet = value;
+        _setState(value);
+      };
       const [, force] = React.useReducer(count => count + 1, 0);
       const [, startTransition] = React.useTransition();
       const ref = React.useRef(array);
@@ -534,6 +538,14 @@ module.exports = {
         page.update('urgent', () => updates.get('tick')[0]());
         await page.settle();
         page.step('everything renders again');
+        // An app can put its old array back: an update from before sets that one again after a
+        // transition has set a copy. So the new root starts with what each state was set to last.
+        const newest = owners.map(owner => owner.array);
+        owners.forEach(owner => {
+          if (owner.storage === 'state' && owner.lastSet !== undefined) {
+            owner.array = owner.lastSet;
+          }
+        });
         const container2 = document.createElement('div');
         const savedUpdates = new Map(updates);
         const fresh = page.createRoot(container2);
@@ -547,6 +559,7 @@ module.exports = {
           nodes
             .map(node => node?.innerHTML.replaceAll('<!-- -->', ''))
             .join(' | ');
+        owners.forEach((owner, j) => (owner.array = newest[j]));
         if (read(found) !== read(expected)) {
           page.fail(`${read(found)} instead of ${read(expected)}`);
         }
