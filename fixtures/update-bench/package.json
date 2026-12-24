@@ -32,6 +32,7 @@
     "check-forms": "node check-forms.js",
     "check-fallbacks": "node check-fallbacks.js",
     "check-small-cases": "node check-small-cases.js",
+    "check-resting-pages": "node check-resting-pages.js",
     "find-slow": "node find-slow.js",
     "scenarios": "node scenarios.js",
     "compare-apps": "node compare-apps.js",
