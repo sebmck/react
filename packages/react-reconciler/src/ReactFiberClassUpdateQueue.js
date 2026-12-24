@@ -375,12 +375,15 @@ export function deferHiddenCallbacks(updateQueue: ClassUpdateQueue<any>): void {
   // callback on the shared queue object so it can be fired later.
   const newHiddenCallbacks = updateQueue.callbacks;
   if (newHiddenCallbacks !== null) {
-    const existingHiddenCallbacks = updateQueue.queue.hiddenCallbacks;
-    if (existingHiddenCallbacks === null) {
-      updateQueue.queue.hiddenCallbacks = newHiddenCallbacks;
+    // Keep the shared queue separate from this render's callbacks.
+    // Append only the new ones, even if the tree stays hidden for many commits.
+    const callbacks = updateQueue.queue.hiddenCallbacks;
+    if (callbacks === null) {
+      updateQueue.queue.hiddenCallbacks = newHiddenCallbacks.slice();
     } else {
-      updateQueue.queue.hiddenCallbacks =
-        existingHiddenCallbacks.concat(newHiddenCallbacks);
+      for (let i = 0; i < newHiddenCallbacks.length; i++) {
+        callbacks.push(newHiddenCallbacks[i]);
+      }
     }
   }
 }

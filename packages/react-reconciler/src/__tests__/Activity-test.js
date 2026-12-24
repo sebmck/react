@@ -601,9 +601,18 @@ describe('Activity', () => {
     assertLog(['B']);
     expect(root).toMatchRenderedOutput(<span hidden={true} prop="B" />);
 
+    // Several hidden commits may each queue multiple callbacks.
+    for (let i = 0; i < 3; i++) {
+      await act(() => {
+        child.setState({text: 'B' + i}, () => Scheduler.log('first ' + i));
+        child.setState({text: 'B' + i}, () => Scheduler.log('second ' + i));
+      });
+      assertLog(['B' + i]);
+    }
+
     // Now reveal the hidden component. Simultaneously, schedule another
     // update with a callback to the same component. When the component is
-    // revealed, both the B callback and C callback should fire, in that order.
+    // revealed, all the callbacks should fire in order.
     await act(() => {
       root.render(
         <Activity mode="visible">
@@ -614,7 +623,17 @@ describe('Activity', () => {
         Scheduler.log('C update finished');
       });
     });
-    assertLog(['C', 'B update finished', 'C update finished']);
+    assertLog([
+      'C',
+      'B update finished',
+      'first 0',
+      'second 0',
+      'first 1',
+      'second 1',
+      'first 2',
+      'second 2',
+      'C update finished',
+    ]);
     expect(root).toMatchRenderedOutput(<span prop="C" />);
   });
 
