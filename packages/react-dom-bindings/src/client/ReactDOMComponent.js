@@ -431,7 +431,6 @@ const NumberProp = 14;
 const XlinkHrefProp = 15;
 const XlinkProp = 16;
 const XmlProp = 17;
-const KnownAttributeProp = 18;
 
 const propKinds: Map<string, number> = new Map();
 // In the order of the numbers above.
@@ -457,7 +456,6 @@ const propKinds: Map<string, number> = new Map();
   'xlinkHref',
   'xlinkActuate xlinkArcrole xlinkRole xlinkShow xlinkTitle xlinkType',
   'xmlBase xmlLang xmlSpace',
-  'id title role alt lang dir placeholder',
 ].forEach((names, kind) =>
   names.split(' ').forEach(name => propKinds.set(name, kind)),
 );
@@ -472,11 +470,25 @@ function setProp(
   prevValue: mixed,
   isCustom: boolean,
 ): void {
-  if (key === 'className' && !isCustom) {
-    // Most elements have it.
-    setValueForKnownAttribute(domElement, 'class', value);
-    trackHostMutation();
-    return;
+  if (!isCustom) {
+    // Common attributes that don't need any other processing.
+    switch (key) {
+      case 'className':
+      case 'id':
+      case 'title':
+      case 'role':
+      case 'alt':
+      case 'lang':
+      case 'dir':
+      case 'placeholder':
+        setValueForKnownAttribute(
+          domElement,
+          key === 'className' ? 'class' : key,
+          value,
+        );
+        trackHostMutation();
+        return;
+    }
   }
   switch (key) {
     case 'children': {
@@ -634,11 +646,6 @@ function setBuiltInProp(
     case TabIndexProp:
       // This has to be case sensitive in SVG.
       setValueForKnownAttribute(domElement, 'tabindex', value);
-      trackHostMutation();
-      return;
-    case KnownAttributeProp:
-      // These names are already valid attributes and have no aliases.
-      setValueForKnownAttribute(domElement, key, value);
       trackHostMutation();
       return;
     // The functions for each kind of form control set these together, after all
@@ -994,11 +1001,13 @@ function setChangedProps(
   tag: string,
   lastProps: Object,
   nextProps: Object,
+  isCustom: boolean,
 ): void {
-  const isCustom = isCustomElement(tag, nextProps);
   for (const propKey in lastProps) {
     // Most props are still there. Read their values only in the loop below.
     if (
+      // Reconciliation and ContentReset handle the removal of children.
+      propKey === 'children' ||
       hasOwnProperty.call(nextProps, propKey) ||
       // If a value was removed, the control keeps what it has.
       isControlValue(tag, propKey)
@@ -1160,7 +1169,7 @@ export function clearSingletonProperties(
 ): void {
   // Host singletons are limited to html, head, and body, so none of them needs
   // what updateProperties does after this.
-  setChangedProps(domElement, tag, props, emptyProps);
+  setChangedProps(domElement, tag, props, emptyProps, false);
 }
 
 function isControlled(props: Object): boolean {
@@ -1215,12 +1224,13 @@ export function updateProperties(
   tag: string,
   lastProps: Object,
   nextProps: Object,
+  isCustom: boolean,
 ): void {
   if (__DEV__) {
     validatePropertiesInDevelopment(tag, nextProps);
   }
 
-  setChangedProps(domElement, tag, lastProps, nextProps);
+  setChangedProps(domElement, tag, lastProps, nextProps, isCustom);
   validateControlledChangeInDevelopment(tag, lastProps, nextProps);
 
   switch (tag) {

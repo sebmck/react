@@ -773,12 +773,14 @@ export function finalizeHydratedChildren(
 }
 
 export function shouldSetTextContent(type: string, props: Props): boolean {
+  if (type === 'textarea' || type === 'noscript') {
+    return true;
+  }
+  const children = props.children;
   return (
-    type === 'textarea' ||
-    type === 'noscript' ||
-    typeof props.children === 'string' ||
-    typeof props.children === 'number' ||
-    typeof props.children === 'bigint' ||
+    typeof children === 'string' ||
+    typeof children === 'number' ||
+    typeof children === 'bigint' ||
     (typeof props.dangerouslySetInnerHTML === 'object' &&
       props.dangerouslySetInnerHTML !== null &&
       props.dangerouslySetInnerHTML.__html != null)
@@ -1072,11 +1074,12 @@ export function commitUpdate(
   newProps: Props,
   internalInstanceHandle: Object,
 ): void {
+  const isCustom = isCustomElement(type, newProps);
   if (
     newProps.is != null ||
     newProps.dangerouslySetInnerHTML != null ||
     oldProps.dangerouslySetInnerHTML != null ||
-    isCustomElement(type, newProps)
+    isCustom
   ) {
     // A custom element can run its own code when it changes.
     rememberFocus();
@@ -1101,7 +1104,7 @@ export function commitUpdate(
     newProps = getTitlePropsForUpdate(newProps);
   }
   // Diff and update the properties.
-  updateProperties(domElement, type, oldProps, newProps);
+  updateProperties(domElement, type, oldProps, newProps, isCustom);
 
   // Update the props handle so that we know which props are the ones with
   // with current event handlers.
