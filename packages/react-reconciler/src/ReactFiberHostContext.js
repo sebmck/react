@@ -62,6 +62,9 @@ export function getHostTransitionProvider(): Fiber | null {
   return hostTransitionProviderCursor.current;
 }
 
+// Only roots and portals need this. Keep the renderer's root context
+// initialization out of each begin-work path that reaches it.
+/** @noinline */
 function pushHostContainer(fiber: Fiber, nextRootInstance: Container): void {
   // Push current root instance onto the stack;
   // This allows us to reset root when portals are popped.
