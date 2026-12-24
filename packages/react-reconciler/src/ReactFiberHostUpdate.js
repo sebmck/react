@@ -35,16 +35,18 @@ export function hasSameAttributes(prevProps: any, nextProps: any): boolean {
   return count === 0;
 }
 
-// If only the elements inside changed, there's nothing to do for the one around
-// them.
+// If nothing changed, or only the elements inside did, there's nothing to do for the one
+// around them. A text is a prop of that one.
 export function needsHostUpdate(
   type: any,
   prevProps: any,
   nextProps: any,
 ): boolean {
+  const prevChildren = prevProps.children;
+  const nextChildren = nextProps.children;
   return (
-    typeof prevProps.children !== 'object' ||
-    typeof nextProps.children !== 'object' ||
+    (prevChildren !== nextChildren &&
+      (typeof prevChildren !== 'object' || typeof nextChildren !== 'object')) ||
     !canSkipUpdate(type) ||
     !hasSameAttributes(prevProps, nextProps)
   );
