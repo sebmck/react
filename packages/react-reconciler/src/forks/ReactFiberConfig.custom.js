@@ -300,3 +300,5 @@ export const acquireSingletonInstance = $$$config.acquireSingletonInstance;
 export const releaseSingletonInstance = $$$config.releaseSingletonInstance;
 export const isHostSingletonType = $$$config.isHostSingletonType;
 export const isSingletonScope = $$$config.isSingletonScope;
+
+export const supportsDirectTextChildren: boolean = false;

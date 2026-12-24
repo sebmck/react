@@ -104,6 +104,7 @@ import {
   preloadInstance,
   preloadResource,
   supportsHydration,
+  supportsDirectTextChildren,
   setCurrentUpdatePriority,
   getCurrentUpdatePriority,
   resolveUpdatePriority,
@@ -125,6 +126,7 @@ import {
 import {
   NoMode,
   ProfileMode,
+  SuspenseyImagesMode,
   StrictLegacyMode,
   StrictEffectsMode,
 } from './ReactTypeOfMode';
@@ -147,6 +149,7 @@ import {
   Incomplete,
   StoreConsistency,
   HostEffectMask,
+  HostUpdate,
   StaticMask,
   ForceClientRender,
   BeforeMutationMask,
@@ -3262,8 +3265,62 @@ function continueResumedWork(unitOfWork: Fiber): boolean {
   return false;
 }
 
+// A text-only update has no child context to push or pop, or any child
+// effects to bubble. Keep the props comparison and DOM writes in commit.
+// A mount never needs to compile this path.
+/** @noinline */
+function tryUpdateTextLeaf(current: Fiber, unitOfWork: Fiber): boolean {
+  if (
+    current.child !== null ||
+    current.subtreeFlags !== NoFlags ||
+    current.childLanes !== NoLanes ||
+    current.ref !== null ||
+    unitOfWork.ref !== null ||
+    unitOfWork.memoizedState !== null ||
+    unitOfWork.stateNode === null ||
+    unitOfWork.pendingProps === current.memoizedProps ||
+    (unitOfWork.flags & ~StaticMask) !== NoFlags ||
+    resumedRender !== null ||
+    getIsHydrating() ||
+    (unitOfWork.mode & SuspenseyImagesMode) !== NoMode
+  ) {
+    return false;
+  }
+  const children = unitOfWork.pendingProps.children;
+  if (
+    typeof children !== 'string' &&
+    typeof children !== 'number' &&
+    typeof children !== 'bigint'
+  ) {
+    return false;
+  }
+  unitOfWork.lanes = NoLanes;
+  unitOfWork.flags = (unitOfWork.flags & ~MaySuspendCommit) | HostUpdate;
+  unitOfWork.memoizedProps = unitOfWork.pendingProps;
+  const sibling = unitOfWork.sibling;
+  if (sibling !== null) {
+    workInProgress = sibling;
+  } else {
+    const parent: Fiber = unitOfWork.return as any;
+    workInProgress = parent;
+    completeUnitOfWork(parent);
+  }
+  return true;
+}
+
 function performUnitOfWork(unitOfWork: Fiber): void {
   if (resumedRender !== null && continueResumedWork(unitOfWork)) {
+    return;
+  }
+  if (
+    supportsDirectTextChildren &&
+    !enableProfilerTimer &&
+    !__DEV__ &&
+    unitOfWork.tag === HostComponent &&
+    unitOfWork.alternate !== null &&
+    unitOfWork.child === null &&
+    tryUpdateTextLeaf(unitOfWork.alternate, unitOfWork)
+  ) {
     return;
   }
   continueWith(unitOfWork, beginUnitOfWork(unitOfWork));

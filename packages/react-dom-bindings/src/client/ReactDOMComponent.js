@@ -460,6 +460,42 @@ const propKinds: Map<string, number> = new Map();
   names.split(' ').forEach(name => propKinds.set(name, kind)),
 );
 
+// Text updates don't need the attribute and event handling in setProp.
+function setChildren(
+  domElement: Element,
+  tag: string,
+  value: mixed,
+  isCustom: boolean,
+): void {
+  if (value != null) {
+    validateNoContent(tag);
+  }
+  if (tag === 'textarea') {
+    // Only the initial children are used, by initTextarea.
+    return;
+  }
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint'
+  ) {
+    // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
+    const text = '' + value;
+    if (__DEV__) {
+      if (!isCustom) {
+        validateTextNesting(text, tag, false);
+      }
+    }
+    if (tag === 'script') {
+      setScriptText(domElement, text);
+    } else if (tag !== 'body') {
+      rememberFocusOfEditor();
+      setTextContent(domElement, text);
+    }
+    trackHostMutation();
+  }
+}
+
 // Sets a prop that has the same meaning on built-in and on custom elements.
 function setProp(
   domElement: Element,
@@ -471,36 +507,9 @@ function setProp(
   isCustom: boolean,
 ): void {
   switch (key) {
-    case 'children': {
-      if (value != null) {
-        validateNoContent(tag);
-      }
-      if (tag === 'textarea') {
-        // Only the initial children are used, by initTextarea.
-        return;
-      }
-      if (
-        typeof value === 'string' ||
-        typeof value === 'number' ||
-        typeof value === 'bigint'
-      ) {
-        // $FlowFixMe[unsafe-addition] Flow doesn't want us to use `+` operator with string and bigint
-        const text = '' + value;
-        if (__DEV__) {
-          if (!isCustom) {
-            validateTextNesting(text, tag, false);
-          }
-        }
-        if (tag === 'script') {
-          setScriptText(domElement, text);
-        } else if (tag !== 'body') {
-          rememberFocusOfEditor();
-          setTextContent(domElement, text);
-        }
-        break;
-      }
+    case 'children':
+      setChildren(domElement, tag, value, isCustom);
       return;
-    }
     case 'className':
     case 'id':
     case 'title':
@@ -1041,6 +1050,10 @@ function setChangedProps(
       (isCustom || nextProp != null || lastProp != null) &&
       hasOwnProperty.call(nextProps, propKey)
     ) {
+      if (propKey === 'children') {
+        setChildren(domElement, tag, nextProp, isCustom);
+        continue;
+      }
       // Existing React listeners read the latest handler from the props.
       if (
         typeof nextProp === 'function' &&

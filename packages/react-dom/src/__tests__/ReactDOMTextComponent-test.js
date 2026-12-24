@@ -61,6 +61,35 @@ describe('ReactDOMTextComponent', () => {
     expect(bar.data).toBe('qux');
   });
 
+  it('updates a single text child in place and replaces split text', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    await act(() => {
+      root.render(<span>{123}</span>);
+    });
+    const span = container.firstChild;
+    const text = span.firstChild;
+    await act(() => {
+      root.render(<span title="new">updated</span>);
+    });
+    expect(span.firstChild).toBe(text);
+    expect(text.data).toBe('updated');
+    expect(span.title).toBe('new');
+
+    text.splitText(2);
+    await act(() => {
+      root.render(<span>{0}</span>);
+    });
+    expect(span.textContent).toBe('0');
+    expect(span.childNodes.length).toBe(1);
+    expect(span.hasAttribute('title')).toBe(false);
+
+    await act(() => {
+      root.render(<span>{''}</span>);
+    });
+    expect(span.firstChild).toBe(null);
+  });
+
   it('can be toggled in and out of the markup', async () => {
     const container = document.createElement('div');
     const root = ReactDOMClient.createRoot(container);

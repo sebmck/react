@@ -12,5 +12,7 @@
 export * from 'react-dom-bindings/src/client/ReactFiberConfigDOM';
 export * from 'react-client/src/ReactClientConsoleConfigBrowser';
 
+export const supportsDirectTextChildren: boolean = false;
+
 // eslint-disable-next-line react-internal/prod-error-codes
 throw new Error('Fiber is not used in react-markup');

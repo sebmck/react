@@ -15,6 +15,7 @@ export * from './ReactFiberConfigNoopSingletons';
 export * from './ReactFiberConfigNoopNoMutation';
 export * from './ReactFiberConfigNoopNoPersistence';
 
+export const supportsDirectTextChildren: boolean = false;
 export const canReuseHostParent = null;
 export const replaceInitialChildren = null;
 
