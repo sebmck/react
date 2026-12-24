@@ -806,7 +806,8 @@
       "pushEffectOfHook"
     ],
     "pushProvider": [
-      "didProviderChange"
+      "didProviderChange",
+      "withoutContext"
     ],
     "pushSimpleEffect": [
       "getComponentUpdateQueue"
