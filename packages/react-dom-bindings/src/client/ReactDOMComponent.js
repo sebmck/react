@@ -470,26 +470,6 @@ function setProp(
   prevValue: mixed,
   isCustom: boolean,
 ): void {
-  if (!isCustom) {
-    // Common attributes that don't need any other processing.
-    switch (key) {
-      case 'className':
-      case 'id':
-      case 'title':
-      case 'role':
-      case 'alt':
-      case 'lang':
-      case 'dir':
-      case 'placeholder':
-        setValueForKnownAttribute(
-          domElement,
-          key === 'className' ? 'class' : key,
-          value,
-        );
-        trackHostMutation();
-        return;
-    }
-  }
   switch (key) {
     case 'children': {
       if (value != null) {
@@ -521,6 +501,24 @@ function setProp(
       }
       return;
     }
+    case 'className':
+    case 'id':
+    case 'title':
+    case 'role':
+    case 'alt':
+    case 'lang':
+    case 'dir':
+    case 'placeholder':
+      if (isCustom) {
+        setValueForPropertyOnCustomComponent(domElement, key, value);
+        return;
+      }
+      setValueForKnownAttribute(
+        domElement,
+        key === 'className' ? 'class' : key,
+        value,
+      );
+      break;
     case 'dangerouslySetInnerHTML': {
       if (value != null) {
         validateNoContent(tag);
@@ -1118,7 +1116,7 @@ export function setInitialProperties(
     const prop = props[propKey];
     if (
       (isCustom ? prop !== undefined : prop != null) &&
-      props.hasOwnProperty(propKey) &&
+      hasOwnProperty.call(props, propKey) &&
       // setInitialImageSource sets these last.
       (tag !== 'img' || (propKey !== 'src' && propKey !== 'srcSet'))
     ) {
