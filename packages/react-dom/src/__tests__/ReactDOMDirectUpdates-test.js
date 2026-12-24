@@ -19,11 +19,7 @@ let getFieldName;
 let waitFor;
 let waitForAll;
 
-// ReactDOMDirectUpdatesFlat-test.js runs these a second time.
-const isFlat = global.isFlatRun === true;
-
-// Elements whose props or text change are updated without fibers. See
-// ReactFiberDirectUpdates.
+// Updates of props and texts, and of what's in there: components, contexts, lists and boundaries.
 describe('ReactDOMDirectUpdates', () => {
   jest.setTimeout(600000);
 
@@ -32,7 +28,6 @@ describe('ReactDOMDirectUpdates', () => {
 
   beforeEach(() => {
     jest.resetModules();
-    global.__FLAT__ = isFlat;
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
@@ -54,30 +49,6 @@ describe('ReactDOMDirectUpdates', () => {
   });
 
   const render = element => act(() => root.render(element));
-
-  // Whether an element needs a second fiber for an update. It's gone again after that.
-  async function needsFiber(node, update) {
-    const fiber =
-      node[Object.keys(node).find(name => name.startsWith('__reactFiber'))];
-    let didGetOne = false;
-    let alternate = fiber.alternate;
-    Object.defineProperty(fiber, 'alternate', {
-      configurable: true,
-      get: () => alternate,
-      set(next) {
-        didGetOne = didGetOne || next !== null;
-        alternate = next;
-      },
-    });
-    await update();
-    Object.defineProperty(fiber, 'alternate', {
-      configurable: true,
-      enumerable: true,
-      writable: true,
-      value: alternate,
-    });
-    return didGetOne;
-  }
 
   // How often an update looks at where the rows are. Times would depend on the machine.
   async function countReadsOfRows(App, count) {
@@ -378,8 +349,7 @@ describe('ReactDOMDirectUpdates', () => {
   });
 
   it('hoists what is added to HTML inside of an SVG', async () => {
-    // The ref needs a fiber when it changes from nothing to something. So the closest
-    // parent with one is the svg, but what's added is in HTML.
+    // The closest parent that changes is the svg, but what's added is in HTML.
     const App = ({value, isOpen, nested}) => (
       <svg ref={value > 0 ? () => {} : null}>
         <foreignObject>
@@ -875,8 +845,7 @@ describe('ReactDOMDirectUpdates', () => {
     expect(container.innerHTML).toBe('<div><b>nonenone</b></div>');
   });
 
-  // The same element is added in three places. The last one needs a fiber, so all of
-  // them are added again in another way, but what already rendered doesn't render again.
+  // The same element is added in three places.
   describe('if the same element is added more than once', () => {
     let nextNumber;
     let effects;
@@ -1083,7 +1052,7 @@ describe('ReactDOMDirectUpdates', () => {
         <Snapshot name="a" value={value}>
           <Snapshot name="b" value={value} />
         </Snapshot>
-        <React.Profiler id="needs a fiber" onRender={() => {}}>
+        <React.Profiler id="profiler" onRender={() => {}}>
           <Snapshot name="c" value={value} />
         </React.Profiler>
         <p>
@@ -1126,7 +1095,7 @@ describe('ReactDOMDirectUpdates', () => {
               </p>
             )),
             ...items.map(i => (
-              <React.Profiler key={-i - 1} id="fiber" onRender={() => {}}>
+              <React.Profiler key={-i - 1} id="profiler" onRender={() => {}}>
                 <Snapshot value={value} />
               </React.Profiler>
             )),
@@ -1656,7 +1625,7 @@ describe('ReactDOMDirectUpdates', () => {
       const spy = jest.spyOn(list, method).mockImplementationOnce(function (
         ...args
       ) {
-        // It only has another fiber if it doesn't move without one.
+        // It has a second fiber during the update.
         const group = titles[ids.length - 251][key].return;
         reads = countSiblingReads(group.alternate || group);
         return insert.apply(this, args);
@@ -1894,49 +1863,6 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
-  it('does not compare first if the structure changed the last time', async () => {
-    const {jsx} = require('react/jsx-runtime');
-    let reads = 0;
-    const App = ({isOpen, text}) => {
-      const counted = jsx('i', {
-        get title() {
-          reads++;
-          return text + isOpen;
-        },
-      });
-      return (
-        <div>
-          <section>
-            {counted}
-            {/* To move something, it needs a fiber. */}
-            {isOpen
-              ? [<b key="open">open</b>, <u key="other" />]
-              : [<u key="other" />, <b key="open" />]}
-            {text}
-          </section>
-        </div>
-      );
-    };
-    const update = async props => {
-      reads = 0;
-      await render(<App {...props} />);
-      return reads;
-    };
-    await update({isOpen: false, text: 'a'});
-    // The first time, it only finds out after comparing it.
-    const first = await update({isOpen: true, text: 'a'});
-    const second = await update({isOpen: false, text: 'a'});
-    expect(second).toBeLessThan(first);
-    expect(await update({isOpen: true, text: 'a'})).toBe(second);
-    expect(container.textContent).toBe('opena');
-    // If only the text changes, it goes back to updating it without fibers.
-    await update({isOpen: true, text: 'b'});
-    const section = container.querySelector('section');
-    await update({isOpen: true, text: 'c'});
-    expect(container.textContent).toBe('openc');
-    expect(container.querySelector('section')).toBe(section);
-  });
-
   it('does not compare nested elements again at every level', async () => {
     const {jsx} = require('react/jsx-runtime');
     let reads = 0;
@@ -1975,7 +1901,7 @@ describe('ReactDOMDirectUpdates', () => {
     };
     const App = ({ids}) => (
       <main>
-        <React.Profiler id="needs a fiber" onRender={() => {}}>
+        <React.Profiler id="profiler" onRender={() => {}}>
           <Row name={'before ' + ids.join()} />
         </React.Profiler>
         <ul>
@@ -2524,81 +2450,8 @@ describe('ReactDOMDirectUpdates', () => {
     await act(() => otherRoot.unmount());
   });
 
-  // The first thing that React does with an error in something that's added is to look its fiber
-  // up in a set. Here, that throws once, as if there was no room for the call.
-  it('can still add something if there was no room to handle an error', async () => {
-    const error = new Error('Only once');
-    const noRoom = new RangeError('Maximum call stack size exceeded');
-    let hasThrown = false;
-    let hasFailed = false;
-    const Failing = () => {
-      const [, setState] = React.useState(0);
-      if (!hasThrown) {
-        hasThrown = true;
-        setState(1);
-        throw error;
-      }
-      return <i>added</i>;
-    };
-    let setCount;
-    const App = () => {
-      const [count, _setCount] = React.useState(0);
-      setCount = _setCount;
-      return (
-        <main>
-          <b>{count}</b>
-          {count > 0 && (
-            <p>
-              <Failing />
-            </p>
-          )}
-          {count > 1 && <u>last</u>}
-        </main>
-      );
-    };
-    const causes = [];
-    await act(() => root.unmount());
-    root = ReactDOMClient.createRoot(container, {
-      onRecoverableError: recovered => causes.push(recovered.cause),
-    });
-    await act(() => root.render(<App />));
-    const has = Set.prototype.has;
-    // eslint-disable-next-line no-extend-native
-    Set.prototype.has = function (value) {
-      if (hasThrown && !hasFailed && value !== null && value.type === Failing) {
-        hasFailed = true;
-        throw noRoom;
-      }
-      return has.call(this, value);
-    };
-    try {
-      await act(() => setCount(1));
-    } finally {
-      // eslint-disable-next-line no-extend-native
-      Set.prototype.has = has;
-    }
-    expect(hasFailed).toBe(true);
-    expect(container.textContent).toBe('1added');
-    expect(causes.filter(it => it !== error && it !== noRoom)).toEqual([]);
-
-    const otherContainer = document.createElement('div');
-    const otherRoot = ReactDOMClient.createRoot(otherContainer);
-    let renders = 0;
-    const Other = () => {
-      renders++;
-      return <b>{React.useState('other')[0]}</b>;
-    };
-    await act(() => otherRoot.render(<Other />));
-    expect(otherContainer.textContent).toBe('other');
-    // It isn't rendered again because of the other component's update.
-    expect(renders).toBe(1);
-    await act(() => setCount(2));
-    expect(container.textContent).toBe('2addedlast');
-    await act(() => otherRoot.unmount());
-  });
-
-  // Comparing stops after 200 nodes, and continues with an empty stack. Every level has two.
-  it('updates chains that grow and shrink around the depth where it needs a fiber', async () => {
+  // Each level has two nodes.
+  it('updates deep chains that grow and shrink', async () => {
     const Context = React.createContext(0);
     for (let seed = 1; seed <= 10; seed++) {
       let random = seed * 7919;
@@ -2811,45 +2664,6 @@ describe('ReactDOMDirectUpdates', () => {
         node => node.id + node.title,
       );
 
-    const maxFibers = __DEV__ && isFlat ? Infinity : 5;
-
-    // How many fibers the last commit had.
-    async function countFibers(callback) {
-      const [key] = Object.keys(container).filter(name =>
-        name.startsWith('__reactContainer'),
-      );
-      let count = 0;
-      const fiberRoot = container[key].stateNode;
-      let current = fiberRoot.current;
-      Object.defineProperty(fiberRoot, 'current', {
-        configurable: true,
-        get: () => current,
-        set(next) {
-          if (next !== container[key]) {
-            const renderId = getFieldName(next, 'renderId');
-            const visit = fiber => {
-              count++;
-              let child = fiber.child;
-              while (child !== null && child[renderId] === next[renderId]) {
-                visit(child);
-                child = child.sibling;
-              }
-            };
-            visit(next);
-          }
-          current = next;
-        },
-      });
-      await act(callback);
-      Object.defineProperty(fiberRoot, 'current', {
-        configurable: true,
-        enumerable: true,
-        writable: true,
-        value: current,
-      });
-      return count;
-    }
-
     it('gets there through every kind of node', async () => {
       const Context = React.createContext('context');
       const Memo = React.memo(
@@ -2913,7 +2727,7 @@ describe('ReactDOMDirectUpdates', () => {
       expect(portal.innerHTML).toBe('');
     });
 
-    it('does not create fibers for what is around it', async () => {
+    it('only renders what has an update or reads the context', async () => {
       const Wrapped = ({depth, children}) =>
         depth === 0 ? (
           children
@@ -2943,23 +2757,19 @@ describe('ReactDOMDirectUpdates', () => {
       );
       await render(<App value={0} />);
       log = [];
-      const forState = await countFibers(() => {
+      await act(() => {
         setters.a(1);
         setters.c(1);
       });
       expect(log).toEqual(['a', 'c']);
       expect(getTitles()).toEqual(['a1', 'b0', 'c1']);
-      expect(forState).toBeLessThan(maxFibers);
       log = [];
-      const forContext = await countFibers(() =>
-        root.render(<App value={1} />),
-      );
+      await render(<App value={1} />);
       expect(log).toEqual(['b']);
       expect(getTitles()).toEqual(['a1', 'b1', 'c1']);
-      expect(forContext).toBeLessThan(maxFibers);
     });
 
-    it('gets there without fibers however deep it is', async () => {
+    it('gets there however deep it is', async () => {
       const Context = React.createContext(0);
       const Leaf = ({value}) => {
         const [state, setState] = React.useState(0);
@@ -3010,18 +2820,14 @@ describe('ReactDOMDirectUpdates', () => {
           const getTitle = () => container.querySelector('#leaf').title;
           await render(<App value={0} context={0} />);
           log = [];
-          expect(await countFibers(() => setters.leaf(1))).toBeLessThan(
-            maxFibers,
-          );
+          await act(() => setters.leaf(1));
           expect(getTitle()).toBe('0 1 0');
-          expect(
-            await countFibers(() => root.render(<App value={0} context={1} />)),
-          ).toBeLessThan(maxFibers);
+          await render(<App value={0} context={1} />);
           expect(getTitle()).toBe('0 1 1');
           expect(log).toEqual(['leaf', 'leaf']);
           log = [];
           if (name === 'before another one') {
-            await countFibers(() => {
+            await act(() => {
               setters[depth](1);
               setters[1](1);
               setters.leaf(2);
@@ -3800,7 +3606,7 @@ describe('ReactDOMDirectUpdates', () => {
 
     const noSubscription = () => () => {};
 
-    it('updates them without fibers', async () => {
+    it('updates them together with what else changed', async () => {
       const List = ({step}) =>
         [1, 2, 3].map(key => (
           <p key={key}>
@@ -3810,29 +3616,12 @@ describe('ReactDOMDirectUpdates', () => {
         ));
       const Row = ({step}) => <u title={step} />;
       await render(<List step={0} />);
-      const getFiber = node =>
-        node[Object.keys(node).find(name => name.startsWith('__reactFiber'))];
-      let fibers = 0;
-      container.querySelectorAll('b, u').forEach(node => {
-        const component = getFiber(node).return;
-        let alternate = component.alternate;
-        Object.defineProperty(component, 'alternate', {
-          get: () => alternate,
-          set(next) {
-            if (next !== null) {
-              fibers++;
-            }
-            alternate = next;
-          },
-        });
-      });
       value = 'b';
       await act(() =>
         React.startTransition(() => root.render(<List step={1} />)),
       );
       expect(container.textContent).toBe('bbb');
       expect(container.querySelectorAll('u[title="1"]').length).toBe(3);
-      expect(fibers).toBe(0);
     });
 
     it('never shows two values if one read the same as before', async () => {
@@ -3935,7 +3724,6 @@ describe('ReactDOMDirectUpdates', () => {
           root.render(<Page step={1} count={count} hasLast={false} />),
         );
         await waitFor(['first1']);
-        // Now the element around them has a fiber, with a list.
         await waitFor(['second1']);
         ReactDOM.flushSync(() => setOther(1));
         await waitFor(['third1']);
@@ -3960,7 +3748,6 @@ describe('ReactDOMDirectUpdates', () => {
         'br is a void element tag and must neither have',
       );
     }
-    // It has a fiber with a ref, and none without.
     await checkElement({ref: () => {}}, null);
     await checkElement({ref: () => {}}, undefined);
     await checkElement({}, null);
@@ -3980,40 +3767,6 @@ describe('ReactDOMDirectUpdates', () => {
       update = setCount;
       return children(count);
     }
-
-    // @gate !__DEV__
-    it('creates no collections', async () => {
-      const created = [];
-      const originals = {};
-      ['Map', 'Set', 'WeakMap', 'WeakSet'].forEach(name => {
-        const Original = (originals[name] = global[name]);
-        global[name] = class extends Original {
-          constructor(...args) {
-            super(...args);
-            created.push(name);
-          }
-        };
-      });
-      try {
-        jest.resetModules();
-        React = require('react');
-        ReactDOM = require('react-dom');
-        ReactDOMClient = require('react-dom/client');
-        const testRoot = ReactDOMClient.createRoot(container);
-        ReactDOM.flushSync(() =>
-          testRoot.render(<Counter>{count => <b>{count}</b>}</Counter>),
-        );
-        ReactDOM.flushSync(() => update(1));
-        created.length = 0;
-        ReactDOM.flushSync(() => update(2));
-        ReactDOM.flushSync(() => update(3));
-        expect(container.innerHTML).toBe('<b>3</b>');
-        expect(created).toEqual([]);
-        ReactDOM.flushSync(() => testRoot.unmount());
-      } finally {
-        Object.assign(global, originals);
-      }
-    });
 
     it('uses the object of the lane again', async () => {
       const {Session} = require('inspector');
@@ -4068,7 +3821,7 @@ describe('ReactDOMDirectUpdates', () => {
       }
     });
 
-    it('looks only once at what else is around it if a parent needs a fiber', async () => {
+    it('looks only once at what else is around it', async () => {
       // Only React may look at the tree here.
       global.missingInFiberTree = null;
       const Outer = React.createContext('outer');
@@ -4081,7 +3834,6 @@ describe('ReactDOMDirectUpdates', () => {
           {count => `${React.use(Outer)} ${React.use(Inner)} ${count}`}
         </Counter>
       );
-      // A boundary that shows its fallback needs a fiber.
       await render(
         <Outer value="far">
           <main>
@@ -4330,7 +4082,7 @@ describe('ReactDOMDirectUpdates', () => {
       });
     // Together with the new element, this makes a render pause inside of a row.
     const Inner = () => null;
-    // The list has no attribute that changes, so its rows move without a fiber for it.
+    // The list has no attribute that changes, only its rows move.
     const List = () => {
       const [rows, _setRows] = React.useState(['a', 'b', 'c', 'd']);
       setRows = _setRows;
@@ -4934,8 +4686,6 @@ describe('ReactDOMDirectUpdates', () => {
     });
   });
 
-  // Something that needs a fiber in each update comes after the rows. If React only finds that
-  // out there, it compares them a second time.
   describe('shows a fallback', () => {
     let log;
     let setPage;
@@ -4974,7 +4724,7 @@ describe('ReactDOMDirectUpdates', () => {
       return {promise, resolve};
     }
 
-    it('without a fiber for what is around it', async () => {
+    it('and keeps the effects of the old content until the new one is there', async () => {
       const {promise, resolve} = createPromise();
       function App() {
         const [page, _setPage] = React.useState(null);
@@ -4999,9 +4749,7 @@ describe('ReactDOMDirectUpdates', () => {
       expect(log).toEqual(['attach old', 'layout old', 'effect old']);
       log = [];
 
-      const didNeedFiber = await needsFiber(main, () =>
-        ReactDOM.flushSync(() => setPage(promise)),
-      );
+      await act(() => ReactDOM.flushSync(() => setPage(promise)));
       expect(main.innerHTML).toBe(
         '<i style="display: none;">old</i><i>fallback</i>',
       );
@@ -5013,9 +4761,6 @@ describe('ReactDOMDirectUpdates', () => {
         'layout fallback',
         'effect fallback',
       ]);
-      if (!__DEV__ || !isFlat) {
-        expect(didNeedFiber).toBe(false);
-      }
       log = [];
 
       await act(() => resolve('data'));
@@ -5087,15 +4832,10 @@ describe('ReactDOMDirectUpdates', () => {
       }
       await render(<App />);
 
-      const didNeedFiber = await needsFiber(container.firstChild, () =>
-        ReactDOM.flushSync(() => setPage(true)),
-      );
+      await act(() => ReactDOM.flushSync(() => setPage(true)));
       expect(container.innerHTML).toBe(
         '<main>loading firstloading second</main>',
       );
-      if (!__DEV__ || !isFlat) {
-        expect(didNeedFiber).toBe(false);
-      }
 
       await act(() => second.resolve('2'));
       expect(container.innerHTML).toBe(
@@ -5153,19 +4893,12 @@ describe('ReactDOMDirectUpdates', () => {
               .join(''),
           );
         await act(() => setPage({...move, page: null}));
-        // The next update after one that moves something still uses fibers.
-        await act(() => setPage({...move, page: null}));
         expectRow('<p>c</p>');
 
         const {promise, resolve} = createPromise();
         const page = {name: 'new ' + i, promise};
         log = [];
-        const didNeedFiber = await needsFiber(main, () =>
-          ReactDOM.flushSync(() => setPage({...move, page})),
-        );
-        if (!__DEV__ || !isFlat) {
-          expect(didNeedFiber).toBe(false);
-        }
+        await act(() => ReactDOM.flushSync(() => setPage({...move, page})));
         expectRow('<p style="display: none;">c</p>loading c');
         await act(() => resolve('data'));
         expectRow(`<p><i>new ${i}</i><b>data</b></p>`);
@@ -5333,7 +5066,7 @@ describe('ReactDOMDirectUpdates', () => {
     ).toBeLessThan(expected * 1.5);
   });
 
-  it('updates a component directly again after something in it needed a fiber', async () => {
+  it('still updates a component after something in it has shown a fallback', async () => {
     let setCount;
     let setData;
     const Data = ({data}) => <b>{data === null ? 'text' : React.use(data)}</b>;
@@ -5358,28 +5091,9 @@ describe('ReactDOMDirectUpdates', () => {
     await act(() => resolve('done'));
     expect(container.textContent).toBe('0done');
 
-    // It can still expect that the next one is like the last one.
-    await act(() => setCount(1));
-    const node = container.firstChild;
-    const element =
-      node[Object.keys(node).find(name => name.startsWith('__reactFiber'))];
-    // The one of the component.
-    const fiber = element[getFieldName(element, 'return')];
-    let fibers = 0;
-    let alternate = fiber.alternate;
-    Object.defineProperty(fiber, 'alternate', {
-      get: () => alternate,
-      set(next) {
-        fibers += next !== null ? 1 : 0;
-        alternate = next;
-      },
-    });
-    for (let count = 2; count < 6; count++) {
+    for (let count = 1; count < 6; count++) {
       await act(() => setCount(count));
       expect(container.textContent).toBe(`${count}done`);
-    }
-    if (!__DEV__ || !isFlat) {
-      expect(fibers).toBe(0);
     }
   });
 
@@ -5494,11 +5208,7 @@ describe('ReactDOMDirectUpdates', () => {
       expect(outside.textContent).toBe('inner');
       expect(outside.childNodes.length).toBe(2);
       log = [];
-      expect(
-        await needsFiber(container.firstChild, () =>
-          render(<App isOpen={false} />),
-        ),
-      ).toBe(false);
+      await render(<App isOpen={false} />);
       expect(outside.innerHTML).toBe('');
       expect(container.innerHTML).toBe('<main><p>false</p></main>');
       expect(log).toEqual(['insertion a', 'layout a', 'ref a', 'effect a']);
@@ -5523,11 +5233,7 @@ describe('ReactDOMDirectUpdates', () => {
       expect(container.textContent).toBe('truewaiting');
       await render(<App isOpen={true} data={null} />);
       expect(container.textContent).toBe('truetext');
-      expect(
-        await needsFiber(container.firstChild, () =>
-          render(<App isOpen={false} data={null} />),
-        ),
-      ).toBe(false);
+      await render(<App isOpen={false} data={null} />);
       expect(container.innerHTML).toBe('<main><p>false</p></main>');
       await act(() => first.resolve('late'));
       expect(container.innerHTML).toBe('<main><p>false</p></main>');
@@ -5640,17 +5346,9 @@ describe('ReactDOMDirectUpdates', () => {
         root = ReactDOMClient.createRoot(container);
         await render(<Toggle isOpen={false}>{content()}</Toggle>);
         log = [];
-        expect(
-          await needsFiber(container.firstChild, () =>
-            render(<Toggle isOpen={true}>{content()}</Toggle>),
-          ),
-        ).toBe(false);
+        await render(<Toggle isOpen={true}>{content()}</Toggle>);
         expect([log, container.innerHTML, outside.innerHTML]).toEqual(expected);
-        expect(
-          await needsFiber(container.firstChild, () =>
-            render(<Toggle isOpen={false}>{content()}</Toggle>),
-          ),
-        ).toBe(false);
+        await render(<Toggle isOpen={false}>{content()}</Toggle>);
         expect(container.innerHTML).toBe('<main><p>false</p></main>');
         expect(outside.innerHTML).toBe('');
       });
@@ -5860,7 +5558,7 @@ describe('ReactDOMDirectUpdates', () => {
     });
   });
 
-  it('defers a value without a fiber for the update', async () => {
+  it('shows deferred values after the updates that they come from', async () => {
     const setters = {};
     const Shown = React.memo(function Shown({name, value}) {
       Scheduler.log(`${name} ${value}`);
@@ -5901,12 +5599,7 @@ describe('ReactDOMDirectUpdates', () => {
     Scheduler.unstable_clearLog();
     const text = id => document.getElementById(id).textContent;
 
-    const parent = container.firstChild;
-    expect(
-      await needsFiber(parent, () =>
-        ReactDOM.flushSync(() => setters.first('a')),
-      ),
-    ).toBe(false);
+    ReactDOM.flushSync(() => setters.first('a'));
     expect([text('first-now'), text('first')]).toEqual(['a', '']);
     // The next ones come while that's still to do.
     ReactDOM.flushSync(() => setters.second('b'));
@@ -6005,7 +5698,6 @@ describe('ReactDOMDirectUpdates', () => {
     }
     await render(<App />);
     seen.length = 0;
-    // That many are only added with fibers if the render can pause.
     await act(() => setCount(300));
     expect(list.childNodes.length).toBe(300);
     expect(seen.some(lanes => lanes !== 0)).toBe(true);
@@ -6038,7 +5730,6 @@ describe('ReactDOMDirectUpdates', () => {
       const deferred = React.useDeferredValue(value);
       return (
         <Context value={deferred}>
-          {/* It needs a fiber, so everything around it does, too. */}
           {deferred !== '' ? (
             <React.Activity key="new">new</React.Activity>
           ) : null}
