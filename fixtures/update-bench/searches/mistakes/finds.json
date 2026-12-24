@@ -1,6 +1,6 @@
 {
   "actions/forgets-work-next-to-it": {
-    "found": 111,
+    "found": 107,
     "of": 700
   },
   "added-while-paused/goes-by-the-place": {
@@ -17,6 +17,10 @@
   },
   "anything/shows-what-something-else-hides": {
     "found": 43,
+    "of": 1500
+  },
+  "changed-in-place/an-old-array-comes-back": {
+    "found": 125,
     "of": 1500
   },
   "changed-in-place/same-array-is-skipped": {
@@ -41,16 +45,16 @@
     "alsoFoundBy": "ReactResumingContextFuzz: shows the same as a new root"
   },
   "deferred-values/does-not-render-behind-a-fallback": {
-    "found": 15,
+    "found": 7,
     "of": 3000,
     "alsoFoundBy": "ReactDOMResumingHydration: retries a boundary like every other one if its HTML never came"
   },
   "deferred-values/loses-the-second-render": {
-    "found": 453,
+    "found": 445,
     "of": 3000
   },
   "deferred-values/tears-one-state": {
-    "found": 330,
+    "found": 303,
     "of": 3000
   },
   "effects/cleanup-after-the-next-effect": {
@@ -62,19 +66,23 @@
     "of": 700
   },
   "effects/one-commit-too-late": {
-    "found": 623,
+    "found": 624,
     "of": 700
   },
   "effects/siblings-in-the-other-order": {
     "found": 94,
     "of": 700
   },
+  "failed-commits/tries-a-failed-update-forever": {
+    "found": 449,
+    "of": 3000
+  },
   "first-fallbacks/forgets-a-deferred-value-behind-two-fallbacks": {
     "found": 40,
     "of": 600
   },
   "first-fallbacks/forgets-context-of-hidden-content": {
-    "found": 218,
+    "found": 217,
     "of": 600
   },
   "first-fallbacks/keeps-refs-of-hidden-content": {
@@ -135,7 +143,7 @@
     "of": 1500
   },
   "late-requests/does-not-prewarm": {
-    "found": 1179,
+    "found": 1178,
     "of": 1500
   },
   "late-requests/never-comes-to-rest": {
@@ -143,7 +151,7 @@
     "of": 1500
   },
   "late-requests/stops-listening": {
-    "found": 44,
+    "found": 519,
     "of": 1500
   },
   "moves-while-paused/index-from-before": {
@@ -174,13 +182,29 @@
     "found": 234,
     "of": 600
   },
+  "pairs-hydrated/boundary-never-tries-again": {
+    "found": 545,
+    "of": 19369
+  },
+  "pairs-hydrated/click-does-not-hydrate-boundary": {
+    "found": 1689,
+    "of": 19369
+  },
+  "pairs-hydrated/context-stops-at-boundary": {
+    "found": 1106,
+    "of": 19369
+  },
+  "pairs-hydrated/event-for-boundary-is-lost": {
+    "found": 730,
+    "of": 19369
+  },
   "pairs-hydrated/handlers-run-twice": {
     "found": 1,
     "of": 19369,
     "alsoFoundBy": "ReactDOMFormFields: calls the handlers of a checkbox once"
   },
   "pairs-hydrated/looks-at-hidden-content-before-it-rendered": {
-    "found": 219,
+    "found": 213,
     "of": 19369,
     "alsoFoundBy": "ReactDOMActivity: updates a page from a server before what is hidden in it has rendered"
   },
@@ -195,11 +219,11 @@
     "alsoFoundBy": "the search changes-next-to-data"
   },
   "pairs/reads-for-the-last-component": {
-    "found": 233,
+    "found": 234,
     "of": 12937
   },
   "paused-renders/ignores-new-changes": {
-    "found": 367,
+    "found": 365,
     "of": 700
   },
   "portals-changed-outside/not-repaired-in-portals": {
@@ -230,12 +254,24 @@
     "found": 323,
     "of": 600
   },
+  "updates-before-hydration/boundary-stays-hidden": {
+    "found": 100,
+    "of": 7128
+  },
+  "updates-before-hydration/elements-stay-after-boundary-is-removed": {
+    "found": 2596,
+    "of": 7128
+  },
   "updates-before-hydration/forgets-to-wait-for-hydration": {
-    "found": 78,
-    "of": 2592
+    "found": 64,
+    "of": 7128
+  },
+  "updates-before-hydration/text-stays-after-boundary-is-removed": {
+    "found": 696,
+    "of": 7128
   },
   "updates-from-anywhere/other-roots-wait": {
-    "found": 7,
+    "found": 8,
     "of": 500
   },
   "updates-from-anywhere/settles-during-effects": {
@@ -261,11 +297,11 @@
     "alsoFoundBy": "ReactResumingFallback: shows a deferred value that waited behind two fallbacks"
   },
   "waiting/leaves-an-action-pending": {
-    "found": 59,
+    "found": 63,
     "of": 4000
   },
   "waiting/looks-at-hidden-content-before-it-rendered": {
-    "found": 7,
+    "found": 6,
     "of": 4000,
     "alsoFoundBy": "ReactDOMActivity: updates a page from a server before what is hidden in it has rendered"
   }
