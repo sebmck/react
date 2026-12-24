@@ -580,9 +580,7 @@ function createPage(version, options) {
     async settle() {
       for (let i = 0; i < 4; i++) {
         await page.tasks();
-        if (clock.hasTimers()) {
-          page.letTimePass(1000);
-        }
+        page.letTimePass(1000);
       }
       // `renderUntil` would never end if a task that's too late is left.
       await page.tasks();
