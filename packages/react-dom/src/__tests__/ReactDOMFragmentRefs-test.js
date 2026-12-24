@@ -3763,6 +3763,100 @@ describe('FragmentRefs', () => {
         expect(afterRef.current.scrollIntoView).toHaveBeenCalledTimes(0);
       });
 
+      it('finds visible neighbors around a hidden activity and its empty fragment', async () => {
+        const root = ReactDOMClient.createRoot(container);
+        const ref = React.createRef();
+        const app = mode => (
+          <section>
+            <i>outside before</i>
+            <Activity mode={mode}>
+              <b>inside before</b>
+              <Activity mode="hidden">
+                <s>hidden before</s>
+              </Activity>
+              <Wrapper>
+                <Fragment ref={ref} />
+              </Wrapper>
+              <Activity mode="hidden">
+                <s>hidden after</s>
+              </Activity>
+              <b>inside after</b>
+            </Activity>
+            <i>outside after</i>
+          </section>
+        );
+        await act(() => root.render(app('visible')));
+        const handle = ref.current;
+        const log = [];
+        const children = container.firstChild.children;
+        for (let i = 0; i < children.length; i++) {
+          const child = children[i];
+          child.scrollIntoView = () => log.push(child.textContent);
+        }
+        handle.scrollIntoView(false);
+        handle.scrollIntoView();
+        await act(() => root.render(app('hidden')));
+        handle.scrollIntoView(false);
+        handle.scrollIntoView();
+        await act(() => root.render(app('visible')));
+        ref.current.scrollIntoView(false);
+        ref.current.scrollIntoView();
+        expect(log).toEqual([
+          'inside before',
+          'inside after',
+          'outside before',
+          'outside after',
+          'inside before',
+          'inside after',
+        ]);
+      });
+
+      it('finds neighbors without retracing the fragment path for every sibling', async () => {
+        const root = ReactDOMClient.createRoot(container);
+        const ref = React.createRef();
+        const items = Array.from({length: 128}, (_, i) => (
+          <span key={i}>{i}</span>
+        ));
+        await act(() =>
+          root.render(
+            <div>
+              {items}
+              <Wrapper>
+                <Fragment ref={ref} />
+              </Wrapper>
+              <i />
+            </div>,
+          ),
+        );
+        const fragment = ref.current._fragmentFiber;
+        let parent = fragment.return;
+        let reads = 0;
+        Object.defineProperty(fragment, 'return', {
+          configurable: true,
+          get() {
+            reads++;
+            return parent;
+          },
+          set(next) {
+            parent = next;
+          },
+        });
+        const [first, last] = [
+          container.firstChild.firstChild,
+          container.firstChild.lastChild,
+        ];
+        expect(ref.current.compareDocumentPosition(first)).toBe(
+          Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC |
+            Node.DOCUMENT_POSITION_PRECEDING,
+        );
+        expect(ref.current.compareDocumentPosition(last)).toBe(
+          Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC |
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+        expect(reads).toBeGreaterThan(0);
+        expect(reads).toBeLessThan(20);
+      });
+
       it('calls scrollIntoView on the prev sibling if alignToTop is false', async () => {
         const fragmentRef = React.createRef();
         const siblingARef = React.createRef();

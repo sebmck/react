@@ -1662,6 +1662,77 @@ describe('ReactDOMDirectUpdates', () => {
     }
   });
 
+  it('shares the anchor and host parent when nested siblings appear', async () => {
+    function Level({depth, show}) {
+      return depth === 0 ? (
+        <u>center</u>
+      ) : (
+        <>
+          {show && <i>{depth}</i>}
+          <Level depth={depth - 1} show={show} />
+          {show && <b>{depth}</b>}
+        </>
+      );
+    }
+    const depth = 128;
+    const tree = show => (
+      <div>
+        <Level depth={depth} show={show} />
+        <em>end</em>
+      </div>
+    );
+    await render(tree(false));
+    const list = container.firstChild;
+    const [center, end] = list.children;
+    const key = Object.keys(list).find(name => name.startsWith('__reactFiber'));
+    let reads;
+    let parentReads = 0;
+    const insert = list.insertBefore;
+    const spy = jest
+      .spyOn(list, 'insertBefore')
+      .mockImplementationOnce(function (...args) {
+        // Track reads during the mutation pass, after the first insertion.
+        let middle = center[key].return;
+        for (let i = 0; i < depth / 2; i++) {
+          middle = middle.return;
+        }
+        middle = middle.alternate || middle;
+        reads = countSiblingReads(middle);
+        let parent = middle.return;
+        Object.defineProperty(middle, 'return', {
+          get() {
+            parentReads++;
+            return parent;
+          },
+          set(next) {
+            parent = next;
+          },
+          configurable: true,
+        });
+        return insert.apply(this, args);
+      });
+    try {
+      await render(tree(true));
+      expect(spy).toHaveBeenCalledTimes(depth * 2);
+      for (let i = 0; i < depth; i++) {
+        const first = list.childNodes[i];
+        expect(first.textContent).toBe(String(depth - i));
+        expect(spy.mock.calls[i][1]).toBe(center);
+        const last = list.childNodes[depth + i + 1];
+        expect(last.textContent).toBe(String(i + 1));
+        expect(spy.mock.calls[depth + i][1]).toBe(end);
+      }
+      expect(list.childNodes[depth]).toBe(center);
+      expect(list.lastChild).toBe(end);
+      expect(reads()).toBeGreaterThan(0);
+      expect(reads()).toBeLessThan(30);
+      expect(parentReads).toBeGreaterThan(0);
+      expect(parentReads).toBeLessThan(50);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('shares the insertion point across portals in another container', async () => {
     const layer = document.createElement('div');
     function App({open}) {

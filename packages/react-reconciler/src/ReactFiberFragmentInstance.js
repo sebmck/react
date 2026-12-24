@@ -65,10 +65,11 @@ export function commitFragmentInstanceDeletionEffects(
 // A single placement or the top of a tree whose visibility changed.
 export function getParentFragmentInstances(
   fiber: Fiber,
+  getParent?: Fiber => Fiber | null,
 ): FragmentParents | null {
   let first: FragmentParents | null = null;
   let last: FragmentParents | null = null;
-  let parent = fiber.return;
+  let parent = getParent === undefined ? fiber.return : getParent(fiber);
   while (parent !== null && !isFragmentInstanceHostBoundary(parent)) {
     if (isFragmentInstanceParent(parent)) {
       const item: FragmentParents = {instance: parent.stateNode, next: null};
@@ -79,7 +80,7 @@ export function getParentFragmentInstances(
       }
       last = item;
     }
-    parent = parent.return;
+    parent = getParent === undefined ? parent.return : getParent(parent);
   }
   return first;
 }
@@ -112,7 +113,7 @@ export function getChildFragmentInstances(
 // matches getFragmentParentInstanceOrContainerFiber. HostSingleton is a
 // fragment host boundary (and a collected child) even when it is not a
 // placement scope.
-function isFragmentInstanceHostBoundary(fiber: Fiber): boolean {
+export function isFragmentInstanceHostBoundary(fiber: Fiber): boolean {
   return (
     fiber.tag === HostComponent ||
     fiber.tag === HostRoot ||
@@ -120,6 +121,6 @@ function isFragmentInstanceHostBoundary(fiber: Fiber): boolean {
   );
 }
 
-function isFragmentInstanceParent(fiber: Fiber): boolean {
+export function isFragmentInstanceParent(fiber: Fiber): boolean {
   return fiber && fiber.tag === Fragment && fiber.stateNode !== null;
 }

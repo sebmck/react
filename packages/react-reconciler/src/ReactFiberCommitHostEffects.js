@@ -83,6 +83,8 @@ import {runWithFiberInDEV} from './ReactCurrentFiber';
 import {
   commitNewChildToFragmentInstances,
   getParentFragmentInstances,
+  isFragmentInstanceHostBoundary,
+  isFragmentInstanceParent,
 } from './ReactFiberFragmentInstance';
 
 export function commitHostMount(finishedWork: Fiber) {
@@ -340,16 +342,20 @@ export function isHostParent(fiber: Fiber): boolean {
   );
 }
 
-// When several empty components gain their first child, each insertion looks
-// past the remaining empty siblings. Mutations run from left to right, so
-// those searches share the same next host node until this commit finishes.
-let emptySiblingTargets: Map<Fiber, Instance | null> | null = null;
+// A search can cross several levels before reaching a stable host node.
+// A sibling entered from outside shares that target, even if we find it
+// inside the sibling. An ancestor we climb out of can have earlier host
+// children, so we only remember the placements we skip along the way.
+let siblingTargets: Map<Fiber, Instance | null> | null = null;
 
 function getHostSibling(fiber: Fiber): ?Instance {
-  // We're going to search forward into the tree until we find a sibling host
-  // node. If multiple insertions are done in a row, we have to search past them.
-  // getInsertionPoint makes sure that this only happens once for all of them.
-  let empty: Array<Fiber> | null = null;
+  if (siblingTargets !== null) {
+    const target = siblingTargets.get(fiber);
+    if (target !== undefined) {
+      return target;
+    }
+  }
+  let visited: Array<Fiber> | null = null;
   let before = null;
   let node: Fiber = fiber;
   let parent: Fiber | null = fiber.return;
@@ -368,60 +374,70 @@ function getHostSibling(fiber: Fiber): ?Instance {
         }
         node = parent;
         // A child is inserted before its parent moves. Once the search
-        // leaves that parent, it has the same target as the move. Leave
-        // the entry on the stack for the move itself.
-        if (
-          (node.flags & Placement) !== NoFlags &&
-          nextInsertions[nextInsertions.length - 2] === node
-        ) {
-          before = nextInsertions[nextInsertions.length - 1];
-          break siblings;
+        // leaves that parent, it has the same target as the move.
+        if ((node.flags & Placement) !== NoFlags) {
+          if (nextInsertions[nextInsertions.length - 2] === node) {
+            before = nextInsertions[nextInsertions.length - 1];
+            break siblings;
+          }
+          if (siblingTargets !== null) {
+            const target = siblingTargets.get(node);
+            if (target !== undefined) {
+              before = target;
+              break siblings;
+            }
+          }
         }
         if (parents !== null && parents.length > 0) {
-          // We entered this sibling from the outside and found no stable
-          // host node anywhere in it. It may contain several placements.
-          if (empty === null) {
-            empty = [];
-          }
-          empty.push(node);
           parent = parents.pop() as any;
         } else {
-          // We started inside this ancestor. Its earlier children weren't
-          // searched, so we don't know whether it's empty.
           parent = node.return;
         }
       }
     }
     node = sibling;
-    while (
-      node.tag !== HostComponent &&
-      node.tag !== HostText &&
-      node.tag !== DehydratedFragment
-    ) {
+    while (true) {
+      if ((node.flags & Placement) !== NoFlags) {
+        // getInsertionPoint already covers consecutive placements on
+        // the same level. Remember those we pass on the way up.
+        if (parent !== fiber.return) {
+          if (visited === null) {
+            visited = [];
+          }
+          visited.push(node);
+        }
+        continue siblings;
+      }
       if (
-        (supportsSingletons &&
-          node.tag === HostSingleton &&
-          isSingletonScope(node.type)) ||
-        node.flags & Placement
+        node.tag === HostComponent ||
+        node.tag === HostText ||
+        node.tag === DehydratedFragment
+      ) {
+        before = node.stateNode;
+        break siblings;
+      }
+      if (
+        supportsSingletons &&
+        node.tag === HostSingleton &&
+        isSingletonScope(node.type)
       ) {
         continue siblings;
       }
-      if (emptySiblingTargets !== null) {
-        const target = emptySiblingTargets.get(node);
+      if (siblingTargets !== null) {
+        const target = siblingTargets.get(node);
         if (target !== undefined) {
           before = target;
           break siblings;
         }
       }
-      // A portal has no host children in this parent. Cache its insertion
-      // point like an empty sibling, without descending into its container.
+      if (visited === null) {
+        visited = [];
+      }
+      visited.push(node);
+      // A portal has no host children in this parent.
       const child =
         node.tag === HostPortal ? null : getFirstChildInFinishedTree(node);
       if (child === null) {
-        if (empty === null) {
-          empty = [];
-        }
-        empty.push(node);
         continue siblings;
       }
       if (parents === null) {
@@ -432,17 +448,13 @@ function getHostSibling(fiber: Fiber): ?Instance {
       parent = node;
       node = child;
     }
-    if (!(node.flags & Placement)) {
-      before = node.stateNode;
-      break;
-    }
   }
-  if (empty !== null && empty.length > 1) {
+  if (visited !== null && visited.length > 1) {
     const targets: Map<Fiber, Instance | null> =
-      emptySiblingTargets === null ? new Map() : emptySiblingTargets;
-    emptySiblingTargets = targets;
-    for (let i = 0; i < empty.length; i++) {
-      targets.set(empty[i], before);
+      siblingTargets === null ? new Map() : siblingTargets;
+    siblingTargets = targets;
+    for (let i = 0; i < visited.length; i++) {
+      targets.set(visited[i], before);
     }
   }
   return before;
@@ -474,7 +486,8 @@ export function resetInsertionPoints(): void {
   if (nextInsertions.length !== 0) {
     nextInsertions.length = 0;
   }
-  emptySiblingTargets = null;
+  siblingTargets = null;
+  hostAncestors = fragmentAncestors = null;
   previousParent = previousHost = null;
   previousFragmentParent = previousFragments = null;
 }
@@ -487,22 +500,70 @@ let previousHost: Fiber | null = null;
 let previousFragmentParent: Fiber | null = null;
 let previousFragments: FragmentParents | null = null;
 
-export function getHostParent(fiber: Fiber | null): Fiber | null {
-  if (fiber !== previousParent) {
-    let parent = fiber;
-    while (parent !== null && !isHostParent(parent)) {
+// Siblings at different depths can have the same host parent or fragment
+// listeners. Remember long paths only for this mutation pass. The next
+// lookup can stop when it reaches a path we've already followed.
+let hostAncestors: Map<Fiber, Fiber | null> | null = null;
+let fragmentAncestors: Map<Fiber, Fiber | null> | null = null;
+
+function getMutationAncestor(
+  start: Fiber | null,
+  fragments: boolean,
+): Fiber | null {
+  let ancestors = fragments ? fragmentAncestors : hostAncestors;
+  let node = start;
+  let depth = 0;
+  while (
+    node !== null &&
+    !(fragments
+      ? isFragmentInstanceHostBoundary(node) || isFragmentInstanceParent(node)
+      : isHostParent(node))
+  ) {
+    if (ancestors !== null) {
+      const ancestor = ancestors.get(node);
+      if (ancestor !== undefined) {
+        node = ancestor;
+        break;
+      }
+    }
+    depth++;
+    node = node.return;
+  }
+  // Keep short paths and ordinary sibling lists allocation-free.
+  if (depth > 8) {
+    if (ancestors === null) {
+      ancestors = new Map();
+      if (fragments) {
+        fragmentAncestors = ancestors;
+      } else {
+        hostAncestors = ancestors;
+      }
+    }
+    let parent = start;
+    while (parent !== null && depth-- > 0) {
+      ancestors.set(parent, node);
       parent = parent.return;
     }
+  }
+  return node;
+}
+
+export function getHostParent(fiber: Fiber | null): Fiber | null {
+  if (fiber !== previousParent) {
+    previousHost = getMutationAncestor(fiber, false);
     previousParent = fiber;
-    previousHost = parent;
   }
   return previousHost;
+}
+
+function nextFragmentParent(fiber: Fiber): Fiber | null {
+  return getMutationAncestor(fiber.return, true);
 }
 
 export function getMutationFragments(fiber: Fiber): FragmentParents | null {
   if (fiber.return !== previousFragmentParent) {
     previousFragmentParent = fiber.return;
-    previousFragments = getParentFragmentInstances(fiber);
+    previousFragments = getParentFragmentInstances(fiber, nextFragmentParent);
   }
   return previousFragments;
 }
