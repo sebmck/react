@@ -523,11 +523,8 @@ function readChildrenOfIterator(
 // inserted, and nothing can be deleted.
 let shouldTrackSideEffects = false;
 
-function deleteChild(returnFiber: Fiber, childToDelete: Fiber): void {
-  if (!shouldTrackSideEffects) {
-    // Noop.
-    return;
-  }
+// Only updates have existing children to delete. Mounts always pass null.
+export function deleteChild(returnFiber: Fiber, childToDelete: Fiber): void {
   const deletions = returnFiber.deletions;
   if (deletions === null) {
     returnFiber.deletions = [childToDelete];
@@ -541,11 +538,6 @@ function deleteRemainingChildren(
   returnFiber: Fiber,
   currentFirstChild: Fiber | null,
 ): null {
-  if (!shouldTrackSideEffects) {
-    // Noop.
-    return null;
-  }
-
   // TODO: For the shouldClone case, this could be micro-optimized a bit by
   // assuming that after the first child we've already added everything.
   let childToDelete = currentFirstChild;
@@ -1242,17 +1234,10 @@ export function reconcileChildFibers(
 
 export function mountChildFibers(
   returnFiber: Fiber,
-  currentFirstChild: Fiber | null,
   newChild: any,
   lanes: Lanes,
 ): Fiber | null {
-  return createChildFibers(
-    returnFiber,
-    currentFirstChild,
-    newChild,
-    lanes,
-    false,
-  );
+  return createChildFibers(returnFiber, null, newChild, lanes, false);
 }
 
 export function resetChildReconcilerOnUnwind(): void {

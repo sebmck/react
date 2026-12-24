@@ -2578,6 +2578,7 @@ function disappearLayoutEffects(
   const prevEffectDuration = pushComponentEffectDuration();
   const prevEffectErrors = pushComponentEffectErrors();
   const prevEffectDidSpawnUpdate = pushComponentEffectDidSpawnUpdate();
+  let visitChildren = true;
   switch (finishedWork.tag) {
     case FunctionComponent:
     case ForwardRef:
@@ -2588,11 +2589,6 @@ function disappearLayoutEffects(
         finishedWork,
         finishedWork.return,
         HookLayout,
-      );
-      recursivelyTraverseDisappearLayoutEffects(
-        finishedWork,
-        layoutEffectTraversalFlags,
-        fragmentParents,
       );
       break;
     }
@@ -2609,12 +2605,6 @@ function disappearLayoutEffects(
           instance,
         );
       }
-
-      recursivelyTraverseDisappearLayoutEffects(
-        finishedWork,
-        layoutEffectTraversalFlags,
-        fragmentParents,
-      );
       break;
     }
     case HostSingleton: {
@@ -2636,15 +2626,10 @@ function disappearLayoutEffects(
       // HostHoistable must not be attributed to fragment instances. HostText has
       // its own case below.
       commitFragmentInstanceDeletionEffects(finishedWork, fragmentParents);
-
-      recursivelyTraverseDisappearLayoutEffects(
-        finishedWork,
-        layoutEffectTraversalFlags,
-        fragmentParents,
-      );
       break;
     }
     case HostText: {
+      visitChildren = false;
       commitFragmentInstanceDeletionEffects(finishedWork, fragmentParents);
       break;
     }
@@ -2666,26 +2651,11 @@ function disappearLayoutEffects(
           unmountHoistable(instance);
         }
       }
-
-      recursivelyTraverseDisappearLayoutEffects(
-        finishedWork,
-        layoutEffectTraversalFlags,
-        fragmentParents,
-      );
       break;
     }
     case OffscreenComponent: {
-      const isHidden = finishedWork.memoizedState !== null;
-      if (isHidden) {
-        // Nested Offscreen tree is already hidden. Don't disappear
-        // its effects.
-      } else {
-        recursivelyTraverseDisappearLayoutEffects(
-          finishedWork,
-          layoutEffectTraversalFlags,
-          fragmentParents,
-        );
-      }
+      // A nested tree that was already hidden has no effects to disconnect.
+      visitChildren = finishedWork.memoizedState === null;
       break;
     }
     case ViewTransitionComponent: {
@@ -2694,26 +2664,20 @@ function disappearLayoutEffects(
           untrackNamedViewTransition(finishedWork);
         }
       }
-      safelyDetachRef(finishedWork, finishedWork.return);
-      recursivelyTraverseDisappearLayoutEffects(
-        finishedWork,
-        layoutEffectTraversalFlags,
-        fragmentParents,
-      );
-      break;
+      // Fallthrough
     }
     case Fragment: {
       safelyDetachRef(finishedWork, finishedWork.return);
-      // Fallthrough
-    }
-    default: {
-      recursivelyTraverseDisappearLayoutEffects(
-        finishedWork,
-        layoutEffectTraversalFlags,
-        fragmentParents,
-      );
       break;
     }
+  }
+
+  if (visitChildren) {
+    recursivelyTraverseDisappearLayoutEffects(
+      finishedWork,
+      layoutEffectTraversalFlags,
+      fragmentParents,
+    );
   }
 
   if (
@@ -3342,17 +3306,10 @@ function commitPassiveMountOnRareFiber(
             committedLanes,
             endTime,
           );
-        } else {
-          // The effects are currently disconnected. Since the tree is hidden,
-          // don't connect them. This also applies to the initial render.
-          // "Atomic" effects are ones that need to fire on every commit,
-          // even during pre-rendering.
-          recursivelyTraverseAtomicPassiveEffects(
-            finishedRoot,
-            finishedWork,
-            committedLanes,
-            endTime,
-          );
+        } else if (enableProfilerTimer && enableComponentPerformanceTrack) {
+          // The tree is hidden and its effects are disconnected. Only the
+          // performance track needs to visit the prerendered children.
+          logHiddenTree(finishedWork, committedLanes, endTime);
         }
       } else {
         // Tree is visible
@@ -3807,17 +3764,10 @@ export function reconnectPassiveEffects(
             includeWorkInProgressEffects,
             endTime,
           );
-        } else {
-          // The effects are currently disconnected. Since the tree is hidden,
-          // don't connect them. This also applies to the initial render.
-          // "Atomic" effects are ones that need to fire on every commit,
-          // even during pre-rendering.
-          recursivelyTraverseAtomicPassiveEffects(
-            finishedRoot,
-            finishedWork,
-            committedLanes,
-            endTime,
-          );
+        } else if (enableProfilerTimer && enableComponentPerformanceTrack) {
+          // The tree is hidden and its effects are disconnected. Only the
+          // performance track needs to visit the prerendered children.
+          logHiddenTree(finishedWork, committedLanes, endTime);
         }
       } else {
         // Tree is visible
@@ -3877,85 +3827,42 @@ export function reconnectPassiveEffects(
   popDeepEquality(prevDeepEquality);
 }
 
-function recursivelyTraverseAtomicPassiveEffects(
-  finishedRoot: FiberRoot,
+// The passive effects of a hidden tree are disconnected. We still need to
+// record the render times of components that were prerendered.
+function logHiddenTree(
   parentFiber: Fiber,
   committedLanes: Lanes,
-  endTime: number, // Profiling-only. The start time of the next Fiber or root completion.
-) {
-  // "Atomic" effects are ones that need to fire on every commit, even during
-  // pre-rendering. We call this function when traversing a hidden tree whose
-  // regular effects are currently disconnected.
-  // TODO: Add special flag for atomic effects
+  endTime: number,
+): void {
   if (
     parentFiber.subtreeFlags & PassiveMask ||
-    (enableProfilerTimer &&
-      enableComponentPerformanceTrack &&
-      parentFiber.actualDuration !== 0 &&
+    (parentFiber.actualDuration !== 0 &&
       (parentFiber.alternate === null ||
         parentFiber.alternate.child !== parentFiber.child))
   ) {
     let child = parentFiber.child;
     while (child !== null) {
-      if (enableProfilerTimer && enableComponentPerformanceTrack) {
-        const nextSibling = child.sibling;
-        commitAtomicPassiveEffects(
-          finishedRoot,
+      const nextSibling = child.sibling;
+      const childEndTime = getEndTimeOfRender(child, endTime);
+      const prevDeepEquality = pushDeepEquality();
+      if (
+        (child.mode & ProfileMode) !== NoMode &&
+        (child.actualStartTime as any as number) > 0 &&
+        (child.flags & PerformedWork) !== NoFlags
+      ) {
+        logComponentRender(
           child,
+          child.actualStartTime as any as number,
+          childEndTime,
+          inHydratedSubtree,
           committedLanes,
-          getEndTimeOfRender(child, endTime),
         );
-        child = nextSibling;
-      } else {
-        commitAtomicPassiveEffects(
-          finishedRoot,
-          child,
-          committedLanes,
-          endTime,
-        );
-        child = child.sibling;
       }
+      logHiddenTree(child, committedLanes, childEndTime);
+      popDeepEquality(prevDeepEquality);
+      child = nextSibling;
     }
   }
-}
-
-function commitAtomicPassiveEffects(
-  finishedRoot: FiberRoot,
-  finishedWork: Fiber,
-  committedLanes: Lanes,
-  endTime: number, // Profiling-only. The start time of the next Fiber or root completion.
-) {
-  const prevDeepEquality = pushDeepEquality();
-
-  // If this component rendered in Profiling mode (DEV or in Profiler component) then log its
-  // render time. A render can happen even if the subtree is offscreen.
-  if (
-    enableProfilerTimer &&
-    enableComponentPerformanceTrack &&
-    (finishedWork.mode & ProfileMode) !== NoMode &&
-    (finishedWork.actualStartTime as any as number) > 0 &&
-    (finishedWork.flags & PerformedWork) !== NoFlags
-  ) {
-    logComponentRender(
-      finishedWork,
-      finishedWork.actualStartTime as any as number,
-      endTime,
-      inHydratedSubtree,
-      committedLanes,
-    );
-  }
-
-  // "Atomic" effects are ones that need to fire on every commit, even during
-  // pre-rendering. We call this function when traversing a hidden tree whose
-  // regular effects are currently disconnected.
-  recursivelyTraverseAtomicPassiveEffects(
-    finishedRoot,
-    finishedWork,
-    committedLanes,
-    endTime,
-  );
-
-  popDeepEquality(prevDeepEquality);
 }
 
 export function commitPassiveUnmountEffects(finishedWork: Fiber): void {
@@ -4121,40 +4028,43 @@ function accumulateSuspenseyCommitOnFiber(
   }
 }
 
-function recursivelyTraversePassiveUnmountEffects(parentFiber: Fiber): void {
-  // Deletions effects can be scheduled on any fiber type. They need to happen
-  // before the children effects have fired.
+function commitPassiveUnmountDeletions(parentFiber: Fiber): void {
+  // Deletion effects can be scheduled on any fiber type. They need to happen
+  // before the effects of the remaining children.
   const deletions = parentFiber.deletions;
-
-  if ((parentFiber.flags & ChildDeletion) !== NoFlags) {
-    if (deletions !== null) {
-      for (let i = 0; i < deletions.length; i++) {
-        const childToDelete = deletions[i];
-        const prevEffectStart = pushComponentEffectStart();
-        // TODO: Convert this to use recursion
-        nextEffect = childToDelete;
-        commitPassiveUnmountEffectsInsideOfDeletedTree_begin(
+  if (deletions !== null) {
+    for (let i = 0; i < deletions.length; i++) {
+      const childToDelete = deletions[i];
+      const prevEffectStart = pushComponentEffectStart();
+      // TODO: Convert this to use recursion
+      nextEffect = childToDelete;
+      commitPassiveUnmountEffectsInsideOfDeletedTree_begin(
+        childToDelete,
+        parentFiber,
+      );
+      if (
+        enableProfilerTimer &&
+        enableProfilerCommitHooks &&
+        enableComponentPerformanceTrack &&
+        (childToDelete.mode & ProfileMode) !== NoMode &&
+        componentEffectStartTime >= 0 &&
+        componentEffectEndTime >= 0 &&
+        componentEffectEndTime - componentEffectStartTime > 0.05
+      ) {
+        logComponentUnmount(
           childToDelete,
-          parentFiber,
+          componentEffectStartTime,
+          componentEffectEndTime,
         );
-        if (
-          enableProfilerTimer &&
-          enableProfilerCommitHooks &&
-          enableComponentPerformanceTrack &&
-          (childToDelete.mode & ProfileMode) !== NoMode &&
-          componentEffectStartTime >= 0 &&
-          componentEffectEndTime >= 0 &&
-          componentEffectEndTime - componentEffectStartTime > 0.05
-        ) {
-          logComponentUnmount(
-            childToDelete,
-            componentEffectStartTime,
-            componentEffectEndTime,
-          );
-        }
-        popComponentEffectStart(prevEffectStart);
       }
+      popComponentEffectStart(prevEffectStart);
     }
+  }
+}
+
+function recursivelyTraversePassiveUnmountEffects(parentFiber: Fiber): void {
+  if ((parentFiber.flags & ChildDeletion) !== NoFlags) {
+    commitPassiveUnmountDeletions(parentFiber);
   }
 
   // TODO: Split PassiveMask into separate masks for mount and unmount?
@@ -4299,47 +4209,11 @@ function recursivelyTraverseDisconnectPassiveEffects(
     includeWorkInProgressEffects &&
     (parentFiber.subtreeFlags & PassiveMask) !== NoFlags;
 
-  // Deletions effects can be scheduled on any fiber type. They need to happen
-  // before the children effects have fired.
-  const deletions = parentFiber.deletions;
-
   if (
     includeWorkInProgressEffects &&
     (parentFiber.flags & ChildDeletion) !== NoFlags
   ) {
-    if (deletions !== null) {
-      for (let i = 0; i < deletions.length; i++) {
-        const childToDelete = deletions[i];
-        const prevEffectStart = pushComponentEffectStart();
-
-        // TODO: Convert this to use recursion
-        nextEffect = childToDelete;
-        commitPassiveUnmountEffectsInsideOfDeletedTree_begin(
-          childToDelete,
-          parentFiber,
-        );
-
-        if (
-          enableProfilerTimer &&
-          enableProfilerCommitHooks &&
-          enableComponentPerformanceTrack &&
-          (childToDelete.mode & ProfileMode) !== NoMode &&
-          componentEffectStartTime >= 0 &&
-          componentEffectEndTime >= 0 &&
-          componentEffectEndTime - componentEffectStartTime > 0.05
-        ) {
-          // While this is inside the disconnect path. This is a deletion within the
-          // disconnected tree. We currently log this for deletions in the mutation
-          // phase since it's shared by the disappear path.
-          logComponentUnmount(
-            childToDelete,
-            componentEffectStartTime,
-            componentEffectEndTime,
-          );
-        }
-        popComponentEffectStart(prevEffectStart);
-      }
-    }
+    commitPassiveUnmountDeletions(parentFiber);
   }
 
   if (

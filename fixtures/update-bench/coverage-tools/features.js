@@ -23,7 +23,9 @@ module.exports = {
   'Class components': ['mountClassInstance'],
   'Error boundaries': ['initializeClassErrorUpdate'],
   '`memo`': ['updateMemoComponent', 'updateSimpleMemoComponent'],
-  '`forwardRef`': ['updateForwardRef'],
+  '`forwardRef`': [
+    {in: 'renderFunctionComponent', after: 'tag === ForwardRef) {'},
+  ],
   '`lazy`': ['mountLazyComponent'],
   '`Profiler`': ['updateProfiler'],
   '`StrictMode`': ['updateMode'],
@@ -34,7 +36,17 @@ module.exports = {
   '`useContext`': ['useContext'],
   '`Context.Consumer`': ['updateContextConsumer'],
   '`Suspense`': ['updateSuspenseComponent'],
-  'A fallback that shows': ['mountSuspenseFallbackChildren'],
+  'A fallback that shows': [
+    {
+      in: 'updateSuspenseComponent',
+      after: 'pushFallbackTreeSuspenseHandler(workInProgress);',
+    },
+    {
+      in: 'updateDehydratedBoundary',
+      after:
+        'updateSuspenseFallbackChildren(null, workInProgress, nextProps.children, nextProps.fallback, renderLanes);',
+    },
+  ],
   '`use` with a promise': ['useThenable'],
   '`SuspenseList`': ['updateSuspenseListComponent'],
   '`Activity`': ['updateActivityComponent'],
@@ -74,10 +86,7 @@ module.exports = {
   'Mouse enters or leaves': ['accumulateEnterLeaveListeners'],
   '`onSelect`': ['constructSelectEvent'],
   'Typing with an IME': ['startComposition'],
-  'Elements that are removed': [
-    'commitDeletionEffectsOnFiber',
-    'commitDirectDeletion',
-  ],
+  'Elements that are removed': ['commitDeletionEffectsOnFiber'],
   '`hydrateRoot`': ['createHydrationContainer'],
   'Suspense that hydrates': [
     'mountHydratingBoundary',

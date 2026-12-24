@@ -39,6 +39,7 @@ import {
 } from 'shared/ReactFeatureFlags';
 
 import {now} from './Scheduler';
+import {deleteChild} from './ReactChildFiber';
 
 import {
   FunctionComponent,
@@ -1537,13 +1538,7 @@ function completeRareWork(
           // and schedule passive effects even though nothing was removed.
           const fallback = current.child.sibling;
           if (fallback !== null) {
-            const deletions = workInProgress.deletions;
-            if (deletions === null) {
-              workInProgress.deletions = [fallback];
-              workInProgress.flags |= ChildDeletion;
-            } else {
-              deletions.push(fallback);
-            }
+            deleteChild(workInProgress, fallback);
           }
         }
       }

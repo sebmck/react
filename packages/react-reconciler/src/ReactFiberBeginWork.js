@@ -22,7 +22,6 @@ import type {
 } from 'shared/ReactTypes';
 import type {LazyComponent as LazyComponentType} from 'react/src/ReactLazy';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
-import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Lanes, Lane, LaneInstance} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {
@@ -116,6 +115,7 @@ import {REACT_RECOVERABLE_DIGEST} from 'shared/ReactRecoverable';
 import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
 
 import {
+  deleteChild,
   mountChildFibers,
   reconcileChildFibers,
   cloneChildFibers,
@@ -352,7 +352,6 @@ export function reconcileChildren(
     // we can optimize this reconciliation pass by not tracking side-effects.
     workInProgress.child = mountChildFibers(
       workInProgress,
-      null,
       nextChildren,
       renderLanes,
     );
@@ -404,90 +403,6 @@ function forceUnmountCurrentAndReconcile(
     nextChildren,
     renderLanes,
   );
-}
-
-export function renderForwardRef(
-  current: Fiber | null,
-  workInProgress: Fiber,
-  Component: any,
-  nextProps: any,
-  renderLanes: Lanes,
-): any {
-  // TODO: current can be non-null here even if the component
-  // hasn't yet mounted. This happens after the first render suspends.
-  // We'll need to figure out if this is fine or can cause issues.
-  let render = Component.render;
-  if (__DEV__) {
-    const resolvedRender = resolveTypeForHotReloading(render);
-    if (resolvedRender !== render) {
-      render = resolvedRender;
-      if (current !== null) {
-        didReceiveUpdate = true;
-      }
-    }
-  }
-  const ref = workInProgress.ref;
-
-  // `ref` is just a prop now, but `forwardRef` expects it to not appear in the props
-  // object. This used to happen in the JSX runtime, but now we do it here.
-  const propsWithoutRef =
-    'ref' in nextProps ? getPropsWithoutRef(current, nextProps) : nextProps;
-
-  // The rest is a fork of updateFunctionComponent
-  prepareHooksToReadContext(workInProgress);
-  if (enableSchedulingProfiler) {
-    markComponentRenderStarted(workInProgress);
-  }
-
-  const nextChildren = renderWithHooks(
-    current,
-    workInProgress,
-    render,
-    propsWithoutRef,
-    ref,
-    renderLanes,
-  );
-  if (enableSchedulingProfiler) {
-    markComponentRenderStopped();
-  }
-  if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress);
-    return DidBailOut;
-  }
-  if (propsWithoutRef !== nextProps) {
-    keepPropsWithoutRef(workInProgress, propsWithoutRef);
-  }
-  return nextChildren;
-}
-
-function updateForwardRef(
-  current: Fiber | null,
-  workInProgress: Fiber,
-  Component: any,
-  nextProps: any,
-  renderLanes: Lanes,
-) {
-  const nextChildren = renderForwardRef(
-    current,
-    workInProgress,
-    Component,
-    nextProps,
-    renderLanes,
-  );
-  const hasId = checkDidRenderIdHook();
-
-  if (nextChildren === DidBailOut) {
-    return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
-  }
-
-  if (getIsHydrating() && hasId) {
-    hydration.pushMaterializedTreeId(workInProgress);
-  }
-
-  // React DevTools reads this flag.
-  workInProgress.flags |= PerformedWork;
-  reconcileChildren(current, workInProgress, nextChildren, renderLanes);
-  return workInProgress.child;
 }
 
 function updateMemoComponent(
@@ -751,43 +666,14 @@ function updateOffscreenComponent(
     // Rendering a hidden tree.
 
     const didSuspend = (workInProgress.flags & DidCapture) !== NoFlags;
-    if (didSuspend) {
-      // Something suspended inside a hidden tree
-
-      // Include the base lanes from the last render
-      const nextBaseLanes =
-        prevState !== null
-          ? mergeLanes(prevState.baseLanes, renderLanes)
-          : renderLanes;
-
-      let remainingChildLanes;
-      if (current !== null) {
-        // Reset to the current children
-        workInProgress.child = current.child;
-
-        // The current render suspended, but there may be other lanes with
-        // pending work.
-        const lanesWeJustAttempted = nextBaseLanes;
-        remainingChildLanes = removeLanesExceptHiddenUpdates(
-          getPendingLanesOfHiddenChildren(current),
-          lanesWeJustAttempted,
-        );
-      } else {
+    if (didSuspend || !includesSomeLane(renderLanes, OffscreenLane as Lane)) {
+      // Defer either because something suspended or because we're waiting
+      // for the Offscreen pass. Only the latter needs a new render scheduled.
+      let remainingChildLanes: Lanes;
+      if (didSuspend) {
+        workInProgress.child = current !== null ? current.child : null;
         remainingChildLanes = NoLanes;
-        workInProgress.child = null;
-      }
-
-      return deferHiddenOffscreenComponent(
-        current,
-        workInProgress,
-        nextBaseLanes,
-        renderLanes,
-        remainingChildLanes,
-      );
-    }
-
-    if (!includesSomeLane(renderLanes, OffscreenLane as Lane)) {
-      if (
+      } else if (
         current !== null &&
         hasNothingToPrerender(current, prevState, nextChildren)
       ) {
@@ -799,40 +685,25 @@ function updateOffscreenComponent(
           renderLanes,
           NoLanes,
         );
+      } else {
+        workInProgress.lanes = remainingChildLanes = laneToLanes(OffscreenLane);
       }
-      // We're hidden, and we're not rendering at Offscreen. We will bail out
-      // and resume this tree later.
 
-      // Schedule this fiber to re-render at Offscreen priority
-      workInProgress.lanes = laneToLanes(OffscreenLane);
-
-      // Include the base lanes from the last render
       const nextBaseLanes =
         prevState !== null
           ? mergeLanes(prevState.baseLanes, renderLanes)
           : renderLanes;
-
-      let remainingChildLanes: Lanes = laneToLanes(OffscreenLane);
       if (current !== null) {
-        // The children may have pending work in lanes that we haven't
-        // attempted while hidden, like an update that was scheduled before the
-        // tree was hidden. Keep those lanes on this fiber. When one of them
-        // renders, it will visit this fiber and be added to the base lanes.
-        // Otherwise, the tree could be revealed without an update that has
-        // already committed in the rest of the UI.
-        //
-        // The base lanes are excluded because they are already deferred: they
-        // will render when this tree is prerendered or revealed.
-        const lanesAlreadyDeferred = nextBaseLanes;
+        // Keep pending work we haven't attempted or deferred. It must be
+        // included if this tree is revealed before the next Offscreen pass.
         remainingChildLanes = mergeLanes(
           remainingChildLanes,
           removeLanesExceptHiddenUpdates(
             getPendingLanesOfHiddenChildren(current),
-            lanesAlreadyDeferred,
+            nextBaseLanes,
           ),
         );
       }
-
       return deferHiddenOffscreenComponent(
         current,
         workInProgress,
@@ -1023,13 +894,30 @@ function deferHiddenOffscreenComponent(
   return null;
 }
 
-function mountActivityChildren(
+// An Activity and the primary content of a Suspense boundary each have
+// one Offscreen child. A dehydrated boundary mounts a new one too.
+function updateOffscreenChild(
+  current: Fiber | null,
+  workInProgress: Fiber,
+  props: OffscreenProps,
+): Fiber {
+  const child =
+    current === null
+      ? createFiberFromOffscreen(props, workInProgress.mode, NoLanes, null)
+      : createWorkInProgress(current.child as any, props);
+  child.return = workInProgress;
+  workInProgress.child = child;
+  return child;
+}
+
+function updateActivityChildren(
+  current: Fiber | null,
   workInProgress: Fiber,
   nextProps: ActivityProps,
   renderLanes: Lanes,
 ) {
   if (__DEV__) {
-    const hiddenProp = (nextProps as any).hidden;
+    const hiddenProp = current === null ? (nextProps as any).hidden : undefined;
     if (hiddenProp !== undefined) {
       console.error(
         '<Activity> doesn\'t accept a hidden prop. Use mode="hidden" instead.\n' +
@@ -1046,19 +934,24 @@ function mountActivityChildren(
   }
   const nextChildren = nextProps.children;
   const nextMode = nextProps.mode;
-  const mode = workInProgress.mode;
   const offscreenChildProps: OffscreenProps = {
     mode: nextMode,
     children: nextChildren,
   };
-  const primaryChildFragment = mountWorkInProgressOffscreenFiber(
+  if (
+    current !== null &&
+    includesSomeLane(renderLanes, OffscreenLane as Lane) &&
+    includesSomeLane(renderLanes, current.lanes)
+  ) {
+    // If the only work left was this boundary, use it as the cause of the render.
+    markRenderDerivedCause(workInProgress);
+  }
+  const primaryChildFragment = updateOffscreenChild(
+    current,
+    workInProgress,
     offscreenChildProps,
-    mode,
-    renderLanes,
   );
   primaryChildFragment.ref = workInProgress.ref;
-  workInProgress.child = primaryChildFragment;
-  primaryChildFragment.return = workInProgress;
   return primaryChildFragment;
 }
 
@@ -1074,10 +967,6 @@ function updateActivityComponent(
   workInProgress.flags &= ~DidCapture;
 
   if (current === null) {
-    // Initial mount
-
-    // Special path for hydration
-    // If we're currently hydrating, try to hydrate this boundary.
     // Hidden Activity boundaries are not emitted on the server.
     if (getIsHydrating()) {
       return hydration.mountHydratingBoundary(
@@ -1086,53 +975,21 @@ function updateActivityComponent(
         renderLanes,
       );
     }
-
-    return mountActivityChildren(workInProgress, nextProps, renderLanes);
-  } else {
-    // This is an update.
-
-    // Special path for hydration
-    const prevState: null | ActivityState = current.memoizedState;
-
-    if (prevState !== null) {
-      return hydration.updateDehydratedBoundary(
-        current,
-        workInProgress,
-        didSuspend,
-        false,
-        renderLanes,
-      );
-    }
-
-    const currentChild: Fiber = current.child as any;
-
-    const nextChildren = nextProps.children;
-    const nextMode = nextProps.mode;
-    const offscreenChildProps: OffscreenProps = {
-      mode: nextMode,
-      children: nextChildren,
-    };
-
-    if (
-      includesSomeLane(renderLanes, OffscreenLane as Lane) &&
-      includesSomeLane(renderLanes, current.lanes)
-    ) {
-      // If we're rendering Offscreen and we're entering the activity then it's possible
-      // that the only reason we rendered was because this boundary left work. Provide
-      // it as a cause if another one doesn't already exist.
-      markRenderDerivedCause(workInProgress);
-    }
-
-    const primaryChildFragment = updateWorkInProgressOffscreenFiber(
-      currentChild,
-      offscreenChildProps,
+  } else if (current.memoizedState !== null) {
+    return hydration.updateDehydratedBoundary(
+      current,
+      workInProgress,
+      didSuspend,
+      false,
+      renderLanes,
     );
-
-    primaryChildFragment.ref = workInProgress.ref;
-    workInProgress.child = primaryChildFragment;
-    primaryChildFragment.return = workInProgress;
-    return primaryChildFragment;
   }
+  return updateActivityChildren(
+    current,
+    workInProgress,
+    nextProps,
+    renderLanes,
+  );
 }
 
 function updateFragment(
@@ -1211,6 +1068,31 @@ export function renderFunctionComponent(
   nextProps: any,
   renderLanes: Lanes,
 ): any {
+  let props = nextProps;
+  let ref;
+  if (workInProgress.tag === ForwardRef) {
+    // TODO: current can be non-null here even if the component
+    // hasn't yet mounted. This happens after the first render suspends.
+    // We'll need to figure out if this is fine or can cause issues.
+    let render = Component.render;
+    if (__DEV__) {
+      const resolvedRender = resolveTypeForHotReloading(render);
+      if (resolvedRender !== render) {
+        render = resolvedRender;
+        if (current !== null) {
+          didReceiveUpdate = true;
+        }
+      }
+    }
+    Component = render;
+    ref = workInProgress.ref;
+
+    // `ref` is just a prop now, but `forwardRef` expects it to not appear in the props
+    // object. This used to happen in the JSX runtime, but now we do it here.
+    if ('ref' in nextProps) {
+      props = getPropsWithoutRef(current, nextProps);
+    }
+  }
   prepareHooksToReadContext(workInProgress);
   if (enableSchedulingProfiler) {
     markComponentRenderStarted(workInProgress);
@@ -1219,8 +1101,8 @@ export function renderFunctionComponent(
     current,
     workInProgress,
     Component,
-    nextProps,
-    undefined,
+    props,
+    ref,
     renderLanes,
   );
   if (enableSchedulingProfiler) {
@@ -1230,16 +1112,17 @@ export function renderFunctionComponent(
     bailoutHooks(current, workInProgress);
     return DidBailOut;
   }
+  if (props !== nextProps) {
+    keepPropsWithoutRef(workInProgress, props);
+  }
   return nextChildren;
 }
 
-function updateFunctionComponent(
-  current: null | Fiber,
+function checkFunctionComponentInDEV(
+  current: Fiber | null,
   workInProgress: Fiber,
   Component: any,
-  nextProps: any,
-  renderLanes: Lanes,
-) {
+): void {
   if (__DEV__) {
     if (
       Component.prototype &&
@@ -1282,7 +1165,18 @@ function updateFunctionComponent(
       }
     }
   }
+}
 
+function updateFunctionComponent(
+  current: null | Fiber,
+  workInProgress: Fiber,
+  Component: any,
+  nextProps: any,
+  renderLanes: Lanes,
+) {
+  if (__DEV__ && workInProgress.tag !== ForwardRef) {
+    checkFunctionComponentInDEV(current, workInProgress, Component);
+  }
   const nextChildren = renderFunctionComponent(
     current,
     workInProgress,
@@ -1623,12 +1517,7 @@ export function updateDehydratedHostRoot(
     // The outermost shell has not hydrated yet. Start hydrating.
     enterHydrationState(workInProgress);
 
-    const child = mountChildFibers(
-      workInProgress,
-      null,
-      nextChildren,
-      renderLanes,
-    );
+    const child = mountChildFibers(workInProgress, nextChildren, renderLanes);
     workInProgress.child = child;
 
     let node = child;
@@ -1855,7 +1744,7 @@ function mountLazyComponent(
     // $FlowFixMe[invalid-compare]
     if ($$typeof === REACT_FORWARD_REF_TYPE) {
       workInProgress.tag = ForwardRef;
-      return updateForwardRef(
+      return updateFunctionComponent(
         null,
         workInProgress,
         Component,
@@ -2072,6 +1961,7 @@ function updateSuspenseComponent(
   // and switch to a different tree. Like a try/catch block. So we have to track
   // which branch we're currently rendering. Ideally we would model this using
   // a stack.
+  let defer = false;
   if (current === null) {
     // Initial mount
 
@@ -2088,72 +1978,31 @@ function updateSuspenseComponent(
     const nextPrimaryChildren = nextProps.children;
     const nextFallbackChildren = nextProps.fallback;
 
-    if (showFallback) {
-      pushFallbackTreeSuspenseHandler(workInProgress);
-
-      mountSuspenseFallbackChildren(
-        workInProgress,
-        nextPrimaryChildren,
-        nextFallbackChildren,
-        renderLanes,
-      );
-      const primaryChildFragment: Fiber = workInProgress.child as any;
-      primaryChildFragment.memoizedState =
-        mountSuspenseOffscreenState(renderLanes);
-      primaryChildFragment.childLanes = getRemainingWorkInPrimaryTree(
-        current,
-        didPrimaryChildrenDefer,
-        renderLanes,
-      );
-      workInProgress.memoizedState = SUSPENDED_MARKER;
-
-      return bailoutOffscreenComponent(primaryChildFragment);
-    } else if (
+    defer =
       enableCPUSuspense &&
+      !showFallback &&
       nextProps.defer === true &&
       !(
         includesOnlyRetriesOrOffscreen(renderLanes) &&
         canBeLeftOut(workInProgress)
-      )
-    ) {
-      // This is a CPU-bound tree. Skip this tree and show a placeholder to
-      // unblock the surrounding content. Then immediately retry after the
-      // initial commit.
-      pushFallbackTreeSuspenseHandler(workInProgress);
-      mountSuspenseFallbackChildren(
-        workInProgress,
-        nextPrimaryChildren,
-        nextFallbackChildren,
-        renderLanes,
       );
-      const primaryChildFragment: Fiber = workInProgress.child as any;
-      primaryChildFragment.memoizedState =
-        mountSuspenseOffscreenState(renderLanes);
-      primaryChildFragment.childLanes = getRemainingWorkInPrimaryTree(
-        current,
-        didPrimaryChildrenDefer,
-        renderLanes,
-      );
-      workInProgress.memoizedState = SUSPENDED_MARKER;
-
-      // Since nothing actually suspended, there will nothing to ping this to
-      // get it started back up to attempt the next item. While in terms of
-      // priority this work has the same priority as this current render, it's
-      // not part of the same transition once the transition has committed. If
-      // it's sync, we still want to yield so that it can be painted.
-      // Conceptually, this is really the same as pinging. We can use any
-      // RetryLane even if it's the one currently rendering since we're leaving
-      // it behind on this node.
-      workInProgress.lanes = SomeRetryLane;
-      return bailoutOffscreenComponent(primaryChildFragment);
-    } else {
+    if (!showFallback && !defer) {
       pushPrimaryTreeSuspenseHandler(workInProgress);
-      return mountSuspensePrimaryChildren(
+      return updateSuspensePrimaryChildren(
+        null,
         workInProgress,
         nextPrimaryChildren,
-        renderLanes,
       );
     }
+
+    pushFallbackTreeSuspenseHandler(workInProgress);
+    updateSuspenseFallbackChildren(
+      null,
+      workInProgress,
+      nextPrimaryChildren,
+      nextFallbackChildren,
+      renderLanes,
+    );
   } else {
     // This is an update.
 
@@ -2202,30 +2051,6 @@ function updateSuspenseComponent(
         nextFallbackChildren,
         renderLanes,
       );
-      const primaryChildFragment: Fiber = workInProgress.child as any;
-      const currentPrimaryChildFragment: Fiber = current.child as any;
-      const prevOffscreenState: OffscreenState | null =
-        currentPrimaryChildFragment.memoizedState;
-      primaryChildFragment.memoizedState =
-        prevOffscreenState === null
-          ? mountSuspenseOffscreenState(renderLanes)
-          : updateSuspenseOffscreenState(prevOffscreenState, renderLanes);
-      if (primaryChildFragment.child !== null) {
-        // The hidden tree resumes later, when we won't know which contexts
-        // changed. A tree that hasn't mounted yet has no consumers to mark.
-        propagateParentContextChangesToDeferredTree(
-          currentPrimaryChildFragment,
-          primaryChildFragment,
-          renderLanes,
-        );
-      }
-      primaryChildFragment.childLanes = getRemainingWorkInPrimaryTree(
-        current,
-        didPrimaryChildrenDefer,
-        renderLanes,
-      );
-      workInProgress.memoizedState = SUSPENDED_MARKER;
-      return bailoutOffscreenComponent(primaryChildFragment);
     } else {
       if (
         prevState !== null &&
@@ -2250,124 +2075,78 @@ function updateSuspenseComponent(
       return primaryChildFragment;
     }
   }
-}
-
-function mountSuspensePrimaryChildren(
-  workInProgress: Fiber,
-  primaryChildren: $FlowFixMe,
-  renderLanes: Lanes,
-) {
-  const mode = workInProgress.mode;
-  const primaryChildProps: OffscreenProps = {
-    mode: 'visible',
-    children: primaryChildren,
-  };
-  const primaryChildFragment = mountWorkInProgressOffscreenFiber(
-    primaryChildProps,
-    mode,
+  // Both a new fallback and one that stays visible defer the primary tree.
+  const primaryChildFragment: Fiber = workInProgress.child as any;
+  const currentPrimaryChildFragment: Fiber | null =
+    current === null ? null : current.child;
+  const prevOffscreenState: OffscreenState | null =
+    currentPrimaryChildFragment === null
+      ? null
+      : currentPrimaryChildFragment.memoizedState;
+  primaryChildFragment.memoizedState =
+    prevOffscreenState === null
+      ? mountSuspenseOffscreenState(renderLanes)
+      : updateSuspenseOffscreenState(prevOffscreenState, renderLanes);
+  if (
+    currentPrimaryChildFragment !== null &&
+    primaryChildFragment.child !== null
+  ) {
+    // The hidden tree resumes later, when we won't know which contexts
+    // changed. A tree that hasn't mounted yet has no consumers to mark.
+    propagateParentContextChangesToDeferredTree(
+      currentPrimaryChildFragment,
+      primaryChildFragment,
+      renderLanes,
+    );
+  }
+  primaryChildFragment.childLanes = getRemainingWorkInPrimaryTree(
+    current,
+    didPrimaryChildrenDefer,
     renderLanes,
   );
-  primaryChildFragment.return = workInProgress;
-  workInProgress.child = primaryChildFragment;
-  return primaryChildFragment;
-}
-
-function mountSuspenseFallbackChildren(
-  workInProgress: Fiber,
-  primaryChildren: $FlowFixMe,
-  fallbackChildren: $FlowFixMe,
-  renderLanes: Lanes,
-) {
-  const mode = workInProgress.mode;
-
-  const primaryChildProps: OffscreenProps = {
-    mode: 'hidden',
-    children: primaryChildren,
-  };
-
-  const primaryChildFragment = mountWorkInProgressOffscreenFiber(
-    primaryChildProps,
-    mode,
-    NoLanes,
-  );
-  const fallbackChildFragment = createFiberFromFragment(
-    fallbackChildren,
-    mode,
-    renderLanes,
-    null,
-  );
-
-  primaryChildFragment.return = workInProgress;
-  fallbackChildFragment.return = workInProgress;
-  primaryChildFragment.sibling = fallbackChildFragment;
-  workInProgress.child = primaryChildFragment;
-  return fallbackChildFragment;
-}
-
-function mountWorkInProgressOffscreenFiber(
-  offscreenProps: OffscreenProps,
-  mode: TypeOfMode,
-  renderLanes: Lanes,
-) {
-  // The props argument to `createFiberFromOffscreen` is `any` typed, so we use
-  // this wrapper function to constrain it.
-  return createFiberFromOffscreen(offscreenProps, mode, NoLanes, null);
-}
-
-function updateWorkInProgressOffscreenFiber(
-  current: Fiber,
-  offscreenProps: OffscreenProps,
-) {
-  // The props argument to `createWorkInProgress` is `any` typed, so we use this
-  // wrapper function to constrain it.
-  return createWorkInProgress(current, offscreenProps);
+  workInProgress.memoizedState = SUSPENDED_MARKER;
+  if (defer) {
+    // A CPU-bound tree has nothing to ping it. Retry after the first paint.
+    workInProgress.lanes = SomeRetryLane;
+  }
+  return bailoutOffscreenComponent(primaryChildFragment);
 }
 
 function updateSuspensePrimaryChildren(
-  current: Fiber,
+  current: Fiber | null,
   workInProgress: Fiber,
   primaryChildren: $FlowFixMe,
 ) {
-  const currentPrimaryChildFragment: Fiber = current.child as any;
-
-  const primaryChildFragment = updateWorkInProgressOffscreenFiber(
-    currentPrimaryChildFragment,
-    {
-      mode: 'visible',
-      children: primaryChildren,
-    },
-  );
-  primaryChildFragment.return = workInProgress;
+  const primaryChildFragment = updateOffscreenChild(current, workInProgress, {
+    mode: 'visible',
+    children: primaryChildren,
+  });
   primaryChildFragment.sibling = null;
-
-  workInProgress.child = primaryChildFragment;
   return primaryChildFragment;
 }
 
 function updateSuspenseFallbackChildren(
-  current: Fiber,
+  current: Fiber | null,
   workInProgress: Fiber,
   primaryChildren: $FlowFixMe,
   fallbackChildren: $FlowFixMe,
   renderLanes: Lanes,
 ) {
-  const mode = workInProgress.mode;
-  const currentPrimaryChildFragment: Fiber = current.child as any;
-  const currentFallbackChildFragment: Fiber | null =
-    currentPrimaryChildFragment.sibling;
-
-  const primaryChildProps: OffscreenProps = {
+  const primaryChildFragment = updateOffscreenChild(current, workInProgress, {
     mode: 'hidden',
     children: primaryChildren,
-  };
+  });
+  let currentFallbackChildFragment: Fiber | null;
+  if (current === null) {
+    currentFallbackChildFragment = null;
+  } else {
+    const currentPrimaryChildFragment: Fiber = current.child as any;
+    currentFallbackChildFragment = currentPrimaryChildFragment.sibling;
+    // Since we're reusing a current tree, reuse the static flags too.
+    primaryChildFragment.subtreeFlags =
+      currentPrimaryChildFragment.subtreeFlags & StaticMask;
+  }
 
-  const primaryChildFragment = updateWorkInProgressOffscreenFiber(
-    currentPrimaryChildFragment,
-    primaryChildProps,
-  );
-  // Since we're reusing a current tree, we need to reuse the flags, too.
-  primaryChildFragment.subtreeFlags =
-    currentPrimaryChildFragment.subtreeFlags & StaticMask;
   let fallbackChildFragment;
   if (currentFallbackChildFragment !== null) {
     if (workInProgress.deletions === null) {
@@ -2382,19 +2161,19 @@ function updateSuspenseFallbackChildren(
   } else {
     fallbackChildFragment = createFiberFromFragment(
       fallbackChildren,
-      mode,
+      workInProgress.mode,
       renderLanes,
       null,
     );
-    // Needs a placement effect because the parent (the Suspense boundary) already
-    // mounted but this is a new fiber.
-    fallbackChildFragment.flags |= Placement;
+    if (current !== null) {
+      // The parent already mounted but this is a new fiber.
+      fallbackChildFragment.flags |= Placement;
+    }
   }
 
   fallbackChildFragment.return = workInProgress;
-  primaryChildFragment.return = workInProgress;
   primaryChildFragment.sibling = fallbackChildFragment;
-  workInProgress.child = primaryChildFragment;
+  return fallbackChildFragment;
 }
 
 // Takes a Suspense or an Activity from the server. Its content stays as it is and hydrates
@@ -2408,7 +2187,8 @@ export function mountHydratingBoundary(
   if (isActivity && workInProgress.pendingProps.mode === 'hidden') {
     // The server doesn't render these, so it renders on the client, at the same priority as
     // everything that's hidden.
-    const primaryChildFragment = mountActivityChildren(
+    const primaryChildFragment = updateActivityChildren(
+      null,
       workInProgress,
       workInProgress.pendingProps,
       renderLanes,
@@ -2526,7 +2306,8 @@ export function updateDehydratedBoundary(
         // That forgot it.
         queueErrorOfServer(instance);
       }
-      const fallbackChildFragment = mountSuspenseFallbackChildren(
+      const fallbackChildFragment = updateSuspenseFallbackChildren(
+        null,
         workInProgress,
         nextProps.children,
         nextProps.fallback,
@@ -2627,11 +2408,11 @@ export function updateDehydratedBoundary(
           prevState.treeContext,
         );
         const primaryChildFragment = isActivity
-          ? mountActivityChildren(workInProgress, nextProps, renderLanes)
-          : mountSuspensePrimaryChildren(
+          ? updateActivityChildren(null, workInProgress, nextProps, renderLanes)
+          : updateSuspensePrimaryChildren(
+              null,
               workInProgress,
               nextProps.children,
-              renderLanes,
             );
         // Says that this isn't on the page yet as far as events are concerned. It's like
         // Placement, but the nodes are there already. Strict Mode still treats it as new.
@@ -2644,12 +2425,8 @@ export function updateDehydratedBoundary(
   // Render it on the client. First, this deletes the HTML.
   reconcileChildFibers(workInProgress, current.child, null, renderLanes);
   const primaryChildFragment = isActivity
-    ? mountActivityChildren(workInProgress, nextProps, renderLanes)
-    : mountSuspensePrimaryChildren(
-        workInProgress,
-        nextProps.children,
-        renderLanes,
-      );
+    ? updateActivityChildren(null, workInProgress, nextProps, renderLanes)
+    : updateSuspensePrimaryChildren(null, workInProgress, nextProps.children);
   // The boundary has mounted, but this is new.
   primaryChildFragment.flags |= Placement;
   if (isActivity) {
@@ -3388,13 +3165,7 @@ function remountFiber(
 
     // Delete the old fiber and place the new one.
     // Since the old fiber is disconnected, we have to schedule it manually.
-    const deletions = returnFiber.deletions;
-    if (deletions === null) {
-      returnFiber.deletions = [current];
-      returnFiber.flags |= ChildDeletion;
-    } else {
-      deletions.push(current);
-    }
+    deleteChild(returnFiber, current);
 
     newWorkInProgress.flags |= Placement | PlacementDEV;
 
@@ -3842,6 +3613,7 @@ function beginWork(
       const elementType = workInProgress.elementType;
       return mountLazyComponent(workInProgress, elementType, renderLanes);
     }
+    case ForwardRef:
     case FunctionComponent: {
       const Component = workInProgress.type;
       return updateFunctionComponent(
@@ -3880,15 +3652,6 @@ function beginWork(
       return updateSuspenseComponent(current, workInProgress, renderLanes);
     case HostPortal:
       return updatePortalComponent(current, workInProgress, renderLanes);
-    case ForwardRef: {
-      return updateForwardRef(
-        current,
-        workInProgress,
-        workInProgress.type,
-        workInProgress.pendingProps,
-        renderLanes,
-      );
-    }
     case Fragment:
       return updateFragment(current, workInProgress, renderLanes);
     case Mode:
