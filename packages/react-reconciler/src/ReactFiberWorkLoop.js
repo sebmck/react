@@ -281,6 +281,7 @@ import {
 import {
   enqueueConcurrentRenderForLane,
   finishQueueingConcurrentUpdates,
+  resetUpdatePaths,
   getConcurrentlyUpdatedLanesForRoot,
 } from './ReactFiberConcurrentUpdates';
 
@@ -458,6 +459,7 @@ export const NoContext = /*             */ 0b000;
 const BatchedContext = /*               */ 0b001;
 export const RenderContext = /*         */ 0b010;
 export const CommitContext = /*         */ 0b100;
+const StableEffectsContext = /*        */ 0b1000;
 
 type RootExitStatus = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 const RootInProgress = 0;
@@ -1934,6 +1936,9 @@ function commitWithPriority<R>(
   ReactSharedInternals.T = null;
   setCurrentUpdatePriority(DiscreteEventPriority);
   executionContext |= CommitContext;
+  if ((phase as mixed) === commitLayoutEffects) {
+    executionContext |= StableEffectsContext;
+  }
   try {
     return phase(a, b, c, d);
   } finally {
@@ -2031,6 +2036,15 @@ export function isAlreadyRendering(): boolean {
   // Used by the renderer to print a warning if certain APIs are called from
   // the wrong context, and for profiling warnings.
   return (executionContext & (RenderContext | CommitContext)) !== NoContext;
+}
+
+// Mutation and passive unmount can detach fibers. By the time layout or
+// passive mount effects run, all parent links are stable for that phase.
+export function canShareUpdatePaths(): boolean {
+  return (
+    !isAlreadyRendering() ||
+    (executionContext & StableEffectsContext) !== NoContext
+  );
 }
 
 export function isInvalidExecutionContextForEventFunction(): boolean {
@@ -3057,6 +3071,7 @@ function renderRoot(
 ): RootExitStatus {
   const prevExecutionContext = executionContext;
   executionContext |= RenderContext;
+  resetUpdatePaths();
   const prevDispatcher = pushDispatcher(root.containerInfo);
   const prevAsyncDispatcher = pushAsyncDispatcher();
 
@@ -5003,6 +5018,7 @@ function flushPassiveEffectsImpl() {
   executionContext |= CommitContext;
 
   commitPassiveUnmountEffects(root.current);
+  executionContext |= StableEffectsContext;
   commitPassiveMountEffects(
     root,
     root.current,

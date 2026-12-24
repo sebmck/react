@@ -111,6 +111,9 @@ export function getSiblingInFinishedTree(
 // tree. Layout and passive effects run in between.
 let unsettledRenderId: number = PermanentFiberId;
 export let unsettledRootFiber: Fiber | null = null;
+// While effects run the finished tree stays the same. A state update or
+// fragment read can share the part of the path already checked for another.
+let committedParents: Set<Fiber> | null = null;
 
 export function markTreeUnsettled(finishedWork: Fiber): void {
   unsettledRenderId = finishedWork.renderId;
@@ -147,6 +150,7 @@ export function warnIfPermanentFibersPointElsewhereInDEV(
 export function markTreeSettled(): void {
   unsettledRenderId = PermanentFiberId;
   unsettledRootFiber = null;
+  committedParents = null;
 }
 
 // Before something suspends, some of what's next to it may have rendered. That's
@@ -155,6 +159,7 @@ export function markTreeSettled(): void {
 /** @noinline */
 function isInCommittedTree(work: Fiber): boolean {
   let parent = work.return;
+  let depth = 0;
   while (parent !== null) {
     const permanent = parent.alternate;
     if (
@@ -165,7 +170,26 @@ function isInCommittedTree(work: Fiber): boolean {
     ) {
       return false;
     }
+    if (
+      parent === unsettledRootFiber ||
+      (committedParents !== null && committedParents.has(parent))
+    ) {
+      break;
+    }
     parent = parent.return;
+    depth++;
+  }
+  // Don't allocate a set for short paths or remember a detached subtree.
+  if (depth > 8 && parent !== null) {
+    let parents = committedParents;
+    if (parents === null) {
+      committedParents = parents = new Set();
+    }
+    let node = work.return;
+    while (node !== null && node !== parent) {
+      parents.add(node);
+      node = node.return;
+    }
   }
   return true;
 }

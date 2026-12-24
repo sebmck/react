@@ -343,6 +343,47 @@ describe('ReactHooksWithNoopRenderer', () => {
       expect(firstUpdater).toBe(secondUpdater);
     });
 
+    it('keeps updates from layout and deleted sibling cleanup in order', async () => {
+      let update;
+      function Removed() {
+        const [, setRemoved] = useState(0);
+        useEffect(() => {
+          return () => {
+            setRemoved(1);
+            update(value => value + 'P');
+          };
+        }, []);
+        return 'removed';
+      }
+      function Counter({step}) {
+        const [value, setValue] = useState('');
+        update = setValue;
+        useLayoutEffect(() => {
+          if (step !== 0) {
+            setValue(prev => prev + step);
+          }
+        }, [step]);
+        return value;
+      }
+      function Tree({depth, step}) {
+        return depth > 0 ? (
+          <Tree depth={depth - 1} step={step} />
+        ) : (
+          <>
+            <Counter step={step} />
+            {step === 0 && <Removed />}
+          </>
+        );
+      }
+      const root = ReactNoop.createRoot();
+      await act(() => root.render(<Tree depth={20} step={0} />));
+      expect(root).toMatchRenderedOutput('removed');
+      await act(() => root.render(<Tree depth={20} step={1} />));
+      expect(root).toMatchRenderedOutput('1P');
+      await act(() => root.render(<Tree depth={20} step={2} />));
+      expect(root).toMatchRenderedOutput('1P2');
+    });
+
     it('does not warn on set after unmount', async () => {
       let _updateCount;
       function Counter(props, ref) {

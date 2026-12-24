@@ -13,7 +13,7 @@ import type {Lane, Lanes} from './ReactFiberLane';
 import type {OffscreenInstance} from './ReactFiberOffscreenComponent';
 
 import {
-  isAlreadyRendering,
+  canShareUpdatePaths,
   warnAboutUpdateOnNotYetMountedFiberInDEV,
   throwIfInfiniteUpdateLoopDetected,
 } from './ReactFiberWorkLoop';
@@ -28,7 +28,6 @@ import {
 import {NoFlags, Placement, Hydrating} from './ReactFiberFlags';
 import {HostRoot, OffscreenComponent} from './ReactWorkTags';
 import {OffscreenVisible} from './ReactFiberOffscreenComponent';
-import {NoMode, ParentsMarkedMode} from './ReactTypeOfMode';
 import {addPendingUpdate} from './ReactFiberStateQueue';
 import {markUpdatedWhilePaused} from './ReactFiberPausedRender';
 import {getPermanentFiber, markChildWithWork} from './ReactFiberPermanentFiber';
@@ -92,29 +91,36 @@ function isStillWaiting({queue, update}: WaitingUpdate): boolean {
   return update !== null || queue === null || queue.pending !== null;
 }
 
-// If many components update at once, most of their parents are the same. So an update stops
-// at a parent that one before it with the same lane has marked. That's only for the updates
-// that one loop adds to their queues, because nothing renders or commits in there. Outside
-// of it, a parent that has a lane says nothing about those above it, for example around
-// something that's hidden or suspended.
-//
-// With only a few updates, marking costs more than it saves. The same is true if each of them
-// has mostly parents of its own.
-const MAX_UPDATES_WITHOUT_MARKS = 8;
-let markedParents: Array<Fiber> = [];
-// Whether one of the updates was in a hidden tree. Then others may be too.
-let didFindHiddenTree = false;
+// A few short walks cost less than building an index. Only share paths when
+// several updates in one batch have many parents.
+const MIN_DEPTH = 32;
+const MIN_UPDATES = 8;
+let deepUpdates = 0;
+let rootsByParent: WeakMap<Fiber, FiberRoot | null> | null = null;
 
-function forgetMarkedParents(): void {
-  for (let i = 0; i < markedParents.length; i++) {
-    markedParents[i].mode &= ~ParentsMarkedMode;
-  }
-  markedParents = [];
-  didFindHiddenTree = false;
+// A render can change the parent path even when it resumes a previous attempt.
+export function resetUpdatePaths(): void {
+  rootsByParent = null;
+  deepUpdates = 0;
 }
+
+// The marks for one flush, during which the tree cannot change. Store the
+// lanes that actually reached the root. A parent's existing childLanes tell
+// us nothing about the lanes above a suspended or hidden boundary.
+type ParentMark = {
+  lanes: Lanes,
+  root: FiberRoot | null,
+  hidden: boolean,
+};
+type Batch = {
+  parents: Map<Fiber, ParentMark> | null,
+  pending: Array<ParentMark>,
+  lastRoot: FiberRoot | null,
+};
 
 // Adds the updates of this root to their queues.
 export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
+  resetUpdatePaths();
   let next = firstWaitingUpdate;
   firstWaitingUpdate = lastWaitingUpdate = null;
   const queues = updatesForOtherRoots;
@@ -130,8 +136,8 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   }
   let previousParent: Fiber | null = null;
   let previousLane: Lane = NoLane;
-  let updatesWithLane = 0;
-  let parentsOfFirst = 0;
+  let updates = 0;
+  let batch: Batch | null = null;
   while (next !== null) {
     const waitingUpdate: WaitingUpdate = next;
     const {fiber, queue, update, lane} = waitingUpdate;
@@ -158,36 +164,16 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
           continue;
         }
       }
-      if (lane !== previousLane) {
-        previousLane = lane;
-        updatesWithLane = 0;
-        if (markedParents.length !== 0) {
-          forgetMarkedParents();
-        }
+      previousLane = lane;
+      if (++updates === MIN_UPDATES) {
+        batch = {parents: null, pending: [], lastRoot: null};
       }
-      if (++updatesWithLane <= MAX_UPDATES_WITHOUT_MARKS) {
-        previousParent =
-          markUpdateLaneFromFiberToRoot(source, update, lane, null) === root &&
-          next !== null
-            ? source.return
-            : null;
-        continue;
-      }
-      previousParent = null;
-      markUpdateLaneFromFiberToRoot(source, update, lane, waitingUpdate.root);
-      const updatesWithMarks = updatesWithLane - MAX_UPDATES_WITHOUT_MARKS;
-      if (updatesWithMarks === 1) {
-        parentsOfFirst = markedParents.length;
-      } else if (
-        markedParents.length * 2 >
-        parentsOfFirst * (updatesWithMarks + 2)
-      ) {
-        updatesWithLane = -Infinity;
-      }
+      previousParent =
+        markUpdateLaneFromFiberToRoot(source, update, lane, batch) === root &&
+        next !== null
+          ? source.return
+          : null;
     }
-  }
-  if (markedParents.length !== 0) {
-    forgetMarkedParents();
   }
 }
 
@@ -297,70 +283,112 @@ export function isHiddenBoundary(fiber: Fiber): boolean {
   );
 }
 
-function isInHiddenTree(fiber: Fiber): boolean {
-  let node: Fiber | null = fiber;
-  while (node !== null) {
-    const permanent = getPermanentFiber(node);
-    if (permanent.tag === OffscreenComponent && isHiddenBoundary(permanent)) {
-      return true;
-    }
-    node = permanent.return;
-  }
-  return false;
-}
-
-// With the root that the update is for, this stops at a parent that was marked already.
 function markUpdateLaneFromFiberToRoot(
   sourceFiber: Fiber,
   update: StateUpdate<any, any> | null,
   lane: Lane,
-  rootOfMarkedParents: FiberRoot | null,
+  batch: Batch | null,
 ): FiberRoot | null {
-  // Update the source fiber's lanes
   addLanesToNode(sourceFiber, lane);
-  // Walk the parent path to the root and update the child lanes.
-  let root = rootOfMarkedParents;
+  let root: FiberRoot | null = null;
   let isHidden = false;
+  let depth = 0;
+  let hiddenCount = 0;
   let parentOrPausedParent = sourceFiber.return;
   let node = sourceFiber;
   while (parentOrPausedParent !== null) {
     const parent = getPermanentFiber(parentOrPausedParent);
     markChildWithWork(parent, node);
-    if (rootOfMarkedParents !== null) {
-      if ((parent.mode & ParentsMarkedMode) !== NoMode) {
-        if (didFindHiddenTree && update !== null) {
-          isHidden = isHidden || isInHiddenTree(parent);
-        }
-        break;
+    if (batch !== null) {
+      let parents = batch.parents;
+      if (parents === null && ++depth === MIN_DEPTH) {
+        parents = batch.parents = new Map();
       }
-      parent.mode |= ParentsMarkedMode;
-      markedParents.push(parent);
+      if (parents !== null) {
+        const mark = parents.get(parent);
+        if (mark === undefined) {
+          const entry: ParentMark = {lanes: lane, root: null, hidden: false};
+          parents.set(parent, entry);
+          batch.pending.push(entry);
+        } else if ((mark.lanes & lane) === lane) {
+          root = mark.root;
+          if (mark.hidden) {
+            isHidden = true;
+            hiddenCount = batch.pending.length;
+          }
+          break;
+        } else {
+          mark.lanes = mergeLanes(mark.lanes, lane);
+        }
+      }
     }
     addChildLanesToNode(parent, lane);
-
     if (parent.tag === OffscreenComponent && isHiddenBoundary(parent)) {
       isHidden = true;
-      if (rootOfMarkedParents !== null) {
-        didFindHiddenTree = true;
+      if (batch !== null) {
+        hiddenCount = batch.pending.length;
       }
     }
-
     node = parent;
     parentOrPausedParent = parent.return;
   }
 
   if (parentOrPausedParent === null) {
-    // It may be unmounted.
     root = node.tag === HostRoot ? (node.stateNode as FiberRoot) : null;
   }
+  if (batch !== null) {
+    // Only ancestors through the outermost hidden boundary are hidden.
+    // The rest of the path may be shared by a visible sibling.
+    const pending = batch.pending;
+    for (let i = 0; i < pending.length; i++) {
+      pending[i].root = root;
+      pending[i].hidden = i < hiddenCount;
+    }
+    pending.length = 0;
+  }
   if (root !== null) {
-    markUpdatedWhilePaused(root, sourceFiber, false);
+    markUpdatedWhilePaused(
+      root,
+      sourceFiber,
+      batch !== null && batch.lastRoot === root,
+    );
+    if (batch !== null) {
+      batch.lastRoot = root;
+    }
     if (isHidden && update !== null) {
       markHiddenUpdate(root, update, lane);
     }
   }
-  // Hidden updates need an entry per update. Only reuse a complete walk.
-  return isHidden || parentOrPausedParent !== null ? null : root;
+  // Hidden updates need an entry per update.
+  return isHidden ? null : root;
+}
+
+// Once the batch is deep enough, each new path only has to reach an
+// ancestor we have seen. This index lasts until React works on the tree.
+function findRoot(
+  fiber: Fiber,
+  roots: WeakMap<Fiber, FiberRoot | null>,
+): FiberRoot | null {
+  let node = fiber;
+  let root: FiberRoot | null | void;
+  let parent = node.return;
+  while (parent !== null) {
+    root = roots.get(node);
+    if (root !== undefined) {
+      break;
+    }
+    node = parent;
+    parent = node.return;
+  }
+  if (root === undefined) {
+    root = node.tag === HostRoot ? (node.stateNode as FiberRoot) : null;
+  }
+  let next: Fiber | null = fiber;
+  while (next !== node && next !== null) {
+    roots.set(next, root);
+    next = next.return;
+  }
+  return root;
 }
 
 function getRootForUpdatedFiber(
@@ -375,17 +403,19 @@ function getRootForUpdatedFiber(
   // not possible for that to cause an infinite update loop.
   throwIfInfiniteUpdateLoopDetected();
 
-  // Between renders, siblings share the path that the preceding update
-  // just walked. A render or commit drains this root's updates. While
-  // either is in progress the tree can be changing, and in development
-  // the walk also checks each ancestor for warnings.
-  if (!__DEV__ && previous !== null && !isAlreadyRendering()) {
+  // Siblings share the path that the preceding update just walked while
+  // parent links are stable. In development the walk also checks each
+  // ancestor for warnings.
+  if (!__DEV__ && previous !== null && canShareUpdatePaths()) {
     if (
       previous.root !== null &&
       sourceFiber.return !== null &&
       sourceFiber.return === previous.fiber.return
     ) {
       return previous.root;
+    }
+    if (rootsByParent !== null) {
+      return findRoot(sourceFiber, rootsByParent);
     }
   }
 
@@ -398,11 +428,22 @@ function getRootForUpdatedFiber(
   // TODO: Consider adding a `root` backpointer on the update queue.
   detectUpdateOnUnmountedFiber(sourceFiber, sourceFiber);
   let node = sourceFiber;
+  let depth = 0;
   let parent = node.return;
   while (parent !== null) {
     detectUpdateOnUnmountedFiber(sourceFiber, node);
     node = parent;
     parent = node.return;
+    depth++;
+  }
+  if (
+    !__DEV__ &&
+    node.tag === HostRoot &&
+    depth >= MIN_DEPTH &&
+    canShareUpdatePaths() &&
+    ++deepUpdates === MIN_UPDATES
+  ) {
+    rootsByParent = new WeakMap();
   }
   return node.tag === HostRoot ? (node.stateNode as FiberRoot) : null;
 }

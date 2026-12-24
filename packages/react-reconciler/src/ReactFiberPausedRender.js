@@ -381,7 +381,7 @@ function markChanged(root: FiberRoot, fiber: Fiber, change: number): void {
 export function markUpdatedWhilePaused(
   root: FiberRoot,
   fiber: Fiber,
-  sharesParent: boolean,
+  sharesChange: boolean,
 ): void {
   if (
     root.pausedRenders !== null ||
@@ -389,9 +389,9 @@ export function markUpdatedWhilePaused(
     (resumedRender !== null && currentRoot === root)
   ) {
     // No render can observe the queue halfway through a batch. By sharing
-    // the previous sibling's change number, markChanged can stop at their
-    // parent instead of walking all the way to the root again.
-    markChanged(root, fiber, sharesParent ? lastChange : ++lastChange);
+    // the previous update's change number, markChanged can stop at a
+    // shared parent instead of walking all the way to the root again.
+    markChanged(root, fiber, sharesChange ? lastChange : ++lastChange);
   }
 }
 
