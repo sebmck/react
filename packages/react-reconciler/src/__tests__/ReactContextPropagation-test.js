@@ -1277,7 +1277,6 @@ describe('ReactLazyContextPropagation', () => {
   });
 
   // Persistent mode doesn't go straight to what reads a context.
-  // @gate !persistent
   it('does not render what is below another provider with the same value', async () => {
     const root = ReactNoop.createRoot();
     const Context = React.createContext(0);
@@ -1325,6 +1324,161 @@ describe('ReactLazyContextPropagation', () => {
     assertLog(['Outer 2']);
     await act(() => React.startTransition(() => render(3)));
     assertLog(['Outer 3']);
+  });
+
+  describe('if another provider is in between', () => {
+    let Outer;
+    let Other;
+    let Reader;
+    let OtherReader;
+    let root;
+    beforeEach(() => {
+      root = ReactNoop.createRoot();
+      Outer = React.createContext('default');
+      Other = React.createContext('default');
+      Reader = React.memo(({name}) => {
+        const value = React.useContext(Outer);
+        Scheduler.log(`${name} ${value}`);
+        return <b>{value}</b>;
+      });
+      OtherReader = React.memo(({name}) => {
+        const value = React.useContext(Other);
+        Scheduler.log(`${name} ${value}`);
+        return <i>{value}</i>;
+      });
+    });
+
+    it('still finds readers next to it and of other contexts in it', async () => {
+      const Content = React.memo(() => (
+        <div>
+          <Reader name="before" />
+          <Outer.Provider value="inner">
+            <p>
+              <Reader name="inside" />
+              <OtherReader name="other" />
+            </p>
+          </Outer.Provider>
+          <Reader name="after" />
+        </div>
+      ));
+      const render = (value, other) =>
+        root.render(
+          <Outer.Provider value={value}>
+            <Other.Provider value={other}>
+              <Content />
+            </Other.Provider>
+          </Outer.Provider>,
+        );
+      await act(() => render(1, 1));
+      Scheduler.unstable_clearLog();
+      await act(() => render(2, 1));
+      assertLog(['before 2', 'after 2']);
+      await act(() => render(3, 2));
+      assertLog(['before 3', 'other 2', 'after 3']);
+      await act(() => render(3, 3));
+      assertLog(['other 3']);
+      expect(root).toMatchRenderedOutput(
+        <div>
+          <b>3</b>
+          <p>
+            <b>inner</b>
+            <i>3</i>
+          </p>
+          <b>3</b>
+        </div>,
+      );
+    });
+
+    it('finds its readers if it changes as well, at any depth', async () => {
+      // It only reads the value above when it renders, so nothing knows about it before that.
+      const Between = React.memo(({children}) => {
+        const value = React.useContext(Outer);
+        return (
+          <Outer.Provider value={value > 1 ? 'large' : 'small'}>
+            {children}
+          </Outer.Provider>
+        );
+      });
+      const inside = (
+        <section>
+          <Reader name="inside" />
+          <Outer.Provider value="fixed">
+            <Reader name="deeper" />
+          </Outer.Provider>
+        </section>
+      );
+      const Content = React.memo(() => <Between>{inside}</Between>);
+      const render = value =>
+        root.render(
+          <Outer.Provider value={value}>
+            <Content />
+          </Outer.Provider>,
+        );
+      await act(() => render(0));
+      Scheduler.unstable_clearLog();
+      await act(() => render(1));
+      assertLog([]);
+      await act(() => render(2));
+      assertLog(['inside large']);
+      await act(() => render(3));
+      assertLog([]);
+      await act(() => render(0));
+      assertLog(['inside small']);
+    });
+
+    it('finds the right readers in content that renders later', async () => {
+      const Content = React.memo(() => (
+        <>
+          <Reader name="outside" />
+          <Outer.Provider value="inner">
+            <Reader name="inside" />
+          </Outer.Provider>
+        </>
+      ));
+      const render = value =>
+        root.render(
+          <Outer.Provider value={value}>
+            <React.Activity mode="hidden">
+              <Content />
+            </React.Activity>
+          </Outer.Provider>,
+        );
+      await act(() => render(1));
+      Scheduler.unstable_clearLog();
+      await act(() => render(2));
+      assertLog(['outside 2']);
+    });
+
+    it('does not render its readers if something in it has an update', async () => {
+      let setCount;
+      const Counter = React.memo(() => {
+        const [count, _setCount] = React.useState(0);
+        setCount = _setCount;
+        Scheduler.log(`count ${count}`);
+        return <Reader name="in the counter" />;
+      });
+      const Content = React.memo(() => (
+        <Outer.Provider value="inner">
+          <div>
+            <Counter />
+            <Reader name="next to it" />
+          </div>
+        </Outer.Provider>
+      ));
+      const render = value =>
+        root.render(
+          <Outer.Provider value={value}>
+            <Content />
+          </Outer.Provider>,
+        );
+      await act(() => render(1));
+      Scheduler.unstable_clearLog();
+      await act(() => {
+        render(2);
+        setCount(1);
+      });
+      assertLog(['count 1']);
+    });
   });
 
   // https://github.com/react/react/issues/38696

@@ -51,6 +51,7 @@ type ProvidedValue = {
   valueAbove: any,
   // Only in development.
   rendererAbove: Object | null | void,
+  changedAbove: Array<ReactContext<any>>,
   outer: ProvidedValue | null,
 };
 
@@ -91,10 +92,18 @@ export function exitDisallowedContextReadInDEV(): void {
   }
 }
 
-// The contexts of the providers on the stack that have a different value than before.
-const changedContexts: Array<ReactContext<any>> = [];
-// The providers that these are from.
-const changedProviders: Array<Fiber> = [];
+// The contexts that have a different value here than before. Another provider with the same
+// value as before takes its context out for what's inside of it. The list itself never changes.
+let changedContexts: Array<ReactContext<any>> = [];
+
+function withoutContext(
+  contexts: Array<any>,
+  context: ReactContext<any>,
+): Array<any> {
+  return contexts.includes(context)
+    ? contexts.filter(other => other !== context)
+    : contexts;
+}
 
 // Reading the value can throw. This is also asked in a commit, which must not fail, and where
 // a provider is rendered with that value, it throws again.
@@ -154,10 +163,11 @@ export function pushProvider<T>(
   context: ReactContext<T>,
   props: any,
 ): void {
-  if (didProviderChange(providerFiber)) {
-    changedContexts.push(context);
-    changedProviders.push(providerFiber);
-  }
+  const changedAbove = changedContexts;
+  const otherChanged = withoutContext(changedAbove, context);
+  const changedInside = didProviderChange(providerFiber)
+    ? otherChanged.concat(context)
+    : otherChanged;
   let rendererAbove;
   // $FlowFixMe[constant-condition]
   if (isPrimaryRenderer) {
@@ -179,8 +189,10 @@ export function pushProvider<T>(
       provider: providerFiber,
       valueAbove: context._currentValue,
       rendererAbove,
+      changedAbove,
       outer: closestProvidedValue,
     };
+    changedContexts = changedInside;
     context._currentValue = props.value;
   } else {
     if (__DEV__) {
@@ -201,8 +213,10 @@ export function pushProvider<T>(
       provider: providerFiber,
       valueAbove: context._currentValue2,
       rendererAbove,
+      changedAbove,
       outer: closestProvidedValue,
     };
+    changedContexts = changedInside;
     context._currentValue2 = props.value;
   }
 }
@@ -211,10 +225,6 @@ export function popProvider(
   context: ReactContext<any>,
   providerFiber: Fiber,
 ): void {
-  if (changedProviders[changedProviders.length - 1] === providerFiber) {
-    changedContexts.pop();
-    changedProviders.pop();
-  }
   const provided = closestProvidedValue;
   if (provided === null || provided.provider !== providerFiber) {
     // There was no room to push it.
@@ -232,6 +242,7 @@ export function popProvider(
       context._currentRenderer2 = provided.rendererAbove as any;
     }
   }
+  changedContexts = provided.changedAbove;
   closestProvidedValue = provided.outer;
 }
 
@@ -423,10 +434,19 @@ function propagateContextChanges<T>(
 
     if (nextFiber !== null) {
       const childrenParent = getParentOfChildren(fiber);
-      if (childrenParent !== fiber) {
+      // What's inside of another provider reads the value of that one. If that's different as
+      // well, it's found once that provider has rendered. This calls itself at most once for
+      // each of these contexts.
+      const contextsInside =
+        fiber.tag === ContextProvider
+          ? withoutContext(contexts, fiber.type)
+          : contexts;
+      if (contextsInside.length === 0) {
+        nextFiber = null;
+      } else if (childrenParent !== fiber || contextsInside !== contexts) {
         propagateContextChanges(
           childrenParent,
-          contexts,
+          contextsInside,
           renderLanes,
           forcePropagateEntireTree,
         );
