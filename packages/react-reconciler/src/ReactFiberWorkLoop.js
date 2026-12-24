@@ -1283,13 +1283,31 @@ function hasOtherErrors(
   if (errorsAlone === null) {
     return false;
   }
-  const expected = errorsTogether.map(getMountedSource);
+  if (errorsAlone.length > errorsTogether.length) {
+    return true;
+  }
+  if (errorsAlone.length === 0) {
+    return false;
+  }
+  if (errorsTogether.length === 1) {
+    return (
+      getMountedSource(errorsTogether[0]) !== getMountedSource(errorsAlone[0])
+    );
+  }
+  // Several newly mounted boundaries can fail under the same parent. Count
+  // each occurrence so we can match them without repeatedly splicing a list.
+  const expected = new Map<Fiber | null, number>();
+  for (let i = 0; i < errorsTogether.length; i++) {
+    const source = getMountedSource(errorsTogether[i]);
+    expected.set(source, (expected.get(source) || 0) + 1);
+  }
   for (let i = 0; i < errorsAlone.length; i++) {
-    const index = expected.indexOf(getMountedSource(errorsAlone[i]));
-    if (index === -1) {
+    const source = getMountedSource(errorsAlone[i]);
+    const count = expected.get(source);
+    if (count === undefined || count === 0) {
       return true;
     }
-    expected.splice(index, 1);
+    expected.set(source, count - 1);
   }
   return false;
 }

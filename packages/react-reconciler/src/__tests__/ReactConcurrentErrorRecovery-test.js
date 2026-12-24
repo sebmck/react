@@ -471,6 +471,49 @@ describe('ReactConcurrentErrorRecovery', () => {
       expect(root).toMatchRenderedOutput('CD2E failed.');
     });
 
+    it('counts separate errors from the same mounted parent on retry', async () => {
+      let setBroken;
+      let setMoved;
+      function Group({count}) {
+        const children = [];
+        for (let i = 0; i < count; i++) {
+          children.push(
+            <ErrorBoundary key={i}>
+              <Throws />
+            </ErrorBoundary>,
+          );
+        }
+        return children;
+      }
+      function Groups() {
+        const [broken, updateBroken] = React.useState(false);
+        const [moved, updateMoved] = React.useState(false);
+        setBroken = updateBroken;
+        setMoved = updateMoved;
+        return (
+          <>
+            <Group count={broken ? (moved ? 1 : 2) : 0} />
+            {'/'}
+            <Group count={broken ? (moved ? 2 : 1) : 0} />
+          </>
+        );
+      }
+      await act(() => setOther(<Groups />));
+      await act(() => {
+        startTransition(() => {
+          setContent(<Async text="C" />);
+          setMoved(true);
+        });
+      });
+      expect(root).toMatchRenderedOutput('A/');
+      // Both renders have three errors and the same two mounted sources.
+      // The transition fixes one error from the first source.
+      await act(() => setBroken(true));
+      expect(root).toMatchRenderedOutput('[Loading content]Oops!/Oops!Oops!');
+      await act(() => resolves.C());
+      expect(root).toMatchRenderedOutput('COops!/Oops!Oops!');
+    });
+
     it('keeps the content if an update of something on the page errors', async () => {
       const setters = {};
       function Counter({name}) {
