@@ -302,6 +302,49 @@ describe('ReactDOMFailedCommit', () => {
     await expectThatThePageStillWorks();
   });
 
+  it('still hydrates what is clicked if another boundary threw while it hydrated', async () => {
+    const clicks = [];
+    function Different() {
+      // This isn't what the server rendered.
+      return <b>Client</b>;
+    }
+    function Button() {
+      return <button onClick={() => clicks.push('click')}>Click</button>;
+    }
+    function App() {
+      return (
+        <>
+          <main>
+            <React.Suspense fallback="Waits">
+              <Different />
+            </React.Suspense>
+          </main>
+          <React.Suspense fallback="Waits">
+            <Button />
+          </React.Suspense>
+        </>
+      );
+    }
+    const page = document.createElement('div');
+    page.innerHTML =
+      '<main><!--$--><i>Server</i><!--/$--></main><!--$--><button>Click</button><!--/$-->';
+    const getAttempts = throwOnRemove(page.firstChild);
+    await expect(
+      act(() => {
+        ReactDOMClient.hydrateRoot(page, <App />, {
+          onRecoverableError() {},
+        });
+      }),
+    ).rejects.toThrow('Not today');
+    expect(getAttempts()).toBe(1);
+    // The click counts as an update, so the other one is tried once more.
+    await expect(
+      act(() => page.querySelector('button').click()),
+    ).rejects.toThrow('Not today');
+    expect(clicks).toEqual(['click']);
+    expect(getAttempts()).toBe(2);
+  });
+
   ['ref', 'layout effect', 'element'].forEach(kind =>
     it(`tries an update only once if its ${kind} throws`, async () => {
       let attempts = 0;
