@@ -589,18 +589,7 @@ function useFiber(fiber: Fiber, pendingProps: mixed): Fiber {
   return clone;
 }
 
-function placeChild(
-  newFiber: Fiber,
-  lastPlacedIndex: number,
-  newIndex: number,
-): number {
-  newFiber.index = newIndex;
-  if (!shouldTrackSideEffects) {
-    // During hydration, the useId algorithm needs to know which fibers are
-    // part of a list of children (arrays, iterators).
-    newFiber.flags |= Forked;
-    return lastPlacedIndex;
-  }
+function placeChild(newFiber: Fiber, lastPlacedIndex: number): number {
   const current = newFiber.alternate;
   if (current !== null) {
     const oldIndex = current.index;
@@ -927,7 +916,14 @@ function reconcileChildrenArray(
         );
       }
     }
-    lastPlacedIndex = placeChild(newFiber, lastPlacedIndex, newIdx);
+    newFiber.index = newIdx;
+    if (shouldTrackSideEffects) {
+      lastPlacedIndex = placeChild(newFiber, lastPlacedIndex);
+    } else {
+      // A list on mount has no placements to compare. Hydration still needs
+      // to know which children belong to a list to compute their IDs.
+      newFiber.flags |= Forked;
+    }
     if (previousNewFiber === null) {
       resultingFirstChild = newFiber;
     } else {

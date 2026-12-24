@@ -158,7 +158,6 @@
     "performWorkOnRoot",
     "performWorkOnRootViaSchedulerTask",
     "pickArbitraryLaneIndex",
-    "placeChild",
     "pop",
     "popHiddenContext",
     "popHydrationState",
