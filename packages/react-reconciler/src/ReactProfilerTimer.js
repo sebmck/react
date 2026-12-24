@@ -58,7 +58,7 @@ export let renderStartTime: number = -0;
 export let commitStartTime: number = -0;
 export let commitEndTime: number = -0;
 export let commitErrors: null | Array<CapturedValue<mixed>> = null;
-export let profilerStartTime: number = -1.1;
+let profilerStartTime: number = -1.1;
 export let profilerEffectDuration: number = -0;
 export let componentEffectDuration: number = -0;
 export let componentEffectStartTime: number = -1.1;
@@ -625,30 +625,6 @@ export function resetDuration(fiber: Fiber): void {
     fiber.actualDuration = -0;
     fiber.actualStartTime = -1.1;
     ownDurations.delete(fiber);
-  }
-}
-
-export function getProfilerTime(): number {
-  return now();
-}
-
-// The timer that's running, for while something else renders.
-export function getRunningTimer(): number {
-  return enableProfilerTimer ? profilerStartTime : -1;
-}
-
-// It goes on without the time that the other one took.
-export function continueTimer(previousStart: number, start: number): void {
-  if (enableProfilerTimer) {
-    profilerStartTime =
-      previousStart >= 0 ? previousStart + now() - start : previousStart;
-  }
-}
-
-// Something else rendered while this timer was running, and has its own duration.
-export function excludeFromProfilerTimer(duration: number): void {
-  if (enableProfilerTimer && profilerStartTime >= 0) {
-    profilerStartTime += duration;
   }
 }
 

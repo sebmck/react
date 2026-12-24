@@ -12,9 +12,9 @@ import type Store from 'react-devtools-shared/src/devtools/store';
 import {ElementTypeMemo} from 'react-devtools-shared/src/frontend/types';
 import {getVersionedRenderImplementation} from './utils';
 
-// With one permanent tree, React updates most things without creating a fiber for them.
-// DevTools still has to know about everything that rendered.
-describe('updates without fibers', () => {
+// With one permanent tree, DevTools can't find out what an update did by comparing two of them.
+// It still has to show everything that rendered, was added or was removed.
+describe('updates of one permanent tree', () => {
   let React;
   let printStore;
   let Scheduler;
@@ -227,7 +227,7 @@ describe('updates without fibers', () => {
   });
 
   // @reactVersion >= 18.0
-  it('shows elements that have no fiber, and keeps them when they get one', () => {
+  it('shows elements, and keeps them if something is added next to them', () => {
     store.componentFilters = [];
     const Leaf = () => 'leaf';
     mount(value => (
@@ -348,7 +348,7 @@ describe('updates without fibers', () => {
   });
 
   // @reactVersion >= 18.0
-  it('visits elements that have no fiber next to something that updates', () => {
+  it('keeps elements next to something that is added and removed', () => {
     const Leaf = ({value}) => <i>{value}</i>;
     // Elements are filtered by default.
     mount(value => (

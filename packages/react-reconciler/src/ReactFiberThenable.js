@@ -44,9 +44,7 @@ opaque type ThenableStateProd = Array<Thenable<any>>;
 
 export opaque type ThenableState = ThenableStateDev | ThenableStateProd;
 
-export function getThenablesFromState(
-  state: ThenableState,
-): Array<Thenable<any>> {
+function getThenablesFromState(state: ThenableState): Array<Thenable<any>> {
   if (__DEV__) {
     const devState: ThenableStateDev = state as any;
     return devState.thenables;

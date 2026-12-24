@@ -19,16 +19,11 @@ let getFieldName;
 let container;
 let root;
 let log;
-let commitsOfRoot;
 
-// ReactDOMOnlyUpdateFlat-test.js runs these a second time.
-const isFlat = global.isFlatRun === true;
-
-// If one component updates and nothing else is going on, React doesn't go through the root.
+// One component updates, or a few of them, and usually nothing else is going on.
 describe('ReactDOMOnlyUpdate', () => {
   beforeEach(() => {
     jest.resetModules();
-    global.__FLAT__ = isFlat;
     React = require('react');
     ReactDOM = require('react-dom');
     ReactDOMClient = require('react-dom/client');
@@ -54,16 +49,6 @@ describe('ReactDOMOnlyUpdate', () => {
   async function mountAtRoot(element) {
     await act(() => root.render(element));
     log = [];
-    commitsOfRoot = 0;
-    const internalRoot = root._internalRoot;
-    let current = internalRoot.current;
-    Object.defineProperty(internalRoot, 'current', {
-      get: () => current,
-      set(fiber) {
-        current = fiber;
-        commitsOfRoot++;
-      },
-    });
   }
 
   function getHTML() {
@@ -75,12 +60,6 @@ describe('ReactDOMOnlyUpdate', () => {
     expect(internalRoot[getFieldName(internalRoot, 'pendingLanes')]).toBe(0);
   }
 
-  function expectNoCommitOfRoot() {
-    if (!__DEV__ || !isFlat) {
-      expect(commitsOfRoot).toBe(0);
-    }
-  }
-
   let setState;
   function Updated({render}) {
     const [state, set] = React.useState(0);
@@ -89,7 +68,7 @@ describe('ReactDOMOnlyUpdate', () => {
     return render(state);
   }
 
-  it('does not commit the root for attributes and texts', async () => {
+  it('updates attributes and texts', async () => {
     const Child = ({value}) => {
       log.push('child ' + value);
       return <b>{value} times</b>;
@@ -113,14 +92,13 @@ describe('ReactDOMOnlyUpdate', () => {
     await act(() => setState(2));
     expect(getHTML()).toBe('<p title="2"><i>2</i><b>2 times</b></p>');
     expect(log).toEqual(['render 2', 'child 2']);
-    expectNoCommitOfRoot();
 
     // The root can still update.
     await act(() => root.render(<main>new</main>));
     expect(getHTML()).toBe('new');
   });
 
-  it('does not commit the root for setState in an event', async () => {
+  it('updates it in an event', async () => {
     await mount(
       <Updated
         render={state => (
@@ -134,10 +112,9 @@ describe('ReactDOMOnlyUpdate', () => {
       expect(log).toEqual(['render ' + i]);
       log = [];
     }
-    expectNoCommitOfRoot();
   });
 
-  it('does not commit the root for layout effects and refs', async () => {
+  it('runs layout effects and refs in order', async () => {
     let setOther;
     function Other() {
       const [value, set] = React.useState(0);
@@ -181,10 +158,9 @@ describe('ReactDOMOnlyUpdate', () => {
       'ref 1',
       'layout 11',
     ]);
-    expectNoCommitOfRoot();
   });
 
-  it('does not commit the root while a transition waits for its turn', async () => {
+  it('updates it while a transition waits for its turn', async () => {
     let setPage;
     function Page() {
       const [page, set] = React.useState(0);
@@ -202,24 +178,18 @@ describe('ReactDOMOnlyUpdate', () => {
       for (let i = 1; i < 4; i++) {
         ReactDOM.flushSync(() => setState(i));
         expect(getHTML()).toBe(`<b>0</b><i>${i}</i>`);
-        if (i === 1) {
-          // The first one also adds the transition to the queue of its component.
-          commitsOfRoot = 0;
-        }
       }
-      expectNoCommitOfRoot();
     });
     expect(getHTML()).toBe('<b>1</b><i>3</i>');
   });
 
-  it('does not commit the root for a transition', async () => {
+  it('updates it in a transition', async () => {
     await mount(<Updated render={state => <p title={state}>text</p>} />);
     for (let i = 1; i < 4; i++) {
       await act(() => React.startTransition(() => setState(i)));
       expect(getHTML()).toBe(`<p title="${i}">text</p>`);
     }
     expect(log).toEqual(['render 1', 'render 2', 'render 3']);
-    expectNoCommitOfRoot();
   });
 
   it('does not let a newer transition overtake an older one', async () => {
@@ -264,7 +234,7 @@ describe('ReactDOMOnlyUpdate', () => {
     }
   });
 
-  it('does not commit the root for a transition that shows that it is pending', async () => {
+  it('renders once more for a transition that shows that it is pending', async () => {
     let update;
     function Pending() {
       const [value, setValue] = React.useState(0);
@@ -280,7 +250,6 @@ describe('ReactDOMOnlyUpdate', () => {
       expect(log).toEqual([i - 1 + ' pending', String(i)]);
       expect(getHTML()).toBe(`<p title="done">${i}</p>`);
     }
-    expectNoCommitOfRoot();
   });
 
   it('keeps the transition of one root apart from that of another', async () => {
@@ -446,7 +415,6 @@ describe('ReactDOMOnlyUpdate', () => {
       const html = '<header></header><main>A</main><footer></footer>';
       expect(container.innerHTML).toBe(html);
       expect(log).toEqual(['render 2', 'show A in ' + html]);
-      expectNoCommitOfRoot();
     });
 
     it('updates an app that renders the whole document', async () => {
@@ -500,7 +468,6 @@ describe('ReactDOMOnlyUpdate', () => {
       expect(getBody()).toBe(
         '<header><u>two</u></header><p>A</p><footer></footer>',
       );
-      expectNoCommitOfRoot();
       ReactDOM.flushSync(() => setState('second'));
       expect(page.title).toBe('second');
       await act(() => root.unmount());
@@ -555,7 +522,7 @@ describe('ReactDOMOnlyUpdate', () => {
     });
   });
 
-  it('does not commit the root for effects that run again', async () => {
+  it('runs effects again if what they depend on changes', async () => {
     let setOther;
     function Reader() {
       const [value, set] = React.useState(0);
@@ -598,7 +565,6 @@ describe('ReactDOMOnlyUpdate', () => {
     ReactDOM.flushSync(() => setOther(1));
     expect(log.indexOf('effect 3')).toBeLessThan(log.indexOf('other 1'));
     expect(getHTML()).toBe('<i>3</i><b>1</b>');
-    expectNoCommitOfRoot();
   });
 
   it('runs the effects of a StrictMode that comes twice in development', async () => {
@@ -695,7 +661,6 @@ describe('ReactDOMOnlyUpdate', () => {
     }
     await act(() => {});
     expect(getHTML()).toBe('<p>3 3</p>');
-    expectNoCommitOfRoot();
   });
 
   [
@@ -768,7 +733,6 @@ describe('ReactDOMOnlyUpdate', () => {
           ),
         ).toEqual(lists[i]);
       }
-      expectNoCommitOfRoot();
     });
   });
 
@@ -862,7 +826,6 @@ describe('ReactDOMOnlyUpdate', () => {
         expect([field.selectionStart, field.selectionEnd]).toEqual([1, 3]);
       }
     }
-    expectNoCommitOfRoot();
   });
 
   // Moving an iframe loads it again.
@@ -899,7 +862,6 @@ describe('ReactDOMOnlyUpdate', () => {
     observer.disconnect();
     // The same ones as with a commit of the root.
     expect(moved).toEqual(['a', 'bc', 'c', 'abxd']);
-    expectNoCommitOfRoot();
   });
 
   it('changes what is in a row before the row moves', async () => {
@@ -950,7 +912,6 @@ describe('ReactDOMOnlyUpdate', () => {
     expect(update(1)).toEqual(['remove b+', 'remove a+', 'remove a', 'add a']);
     expect(getIds()).toBe('b a');
     observer.disconnect();
-    expectNoCommitOfRoot();
   });
 
   it('cleans up what a row itself has after the row moved', async () => {
@@ -1007,7 +968,6 @@ describe('ReactDOMOnlyUpdate', () => {
       'ref b true in abc',
       'effect c in abc',
     ]);
-    expectNoCommitOfRoot();
   });
 
   it('moves rows of a long list to where they belong', async () => {
@@ -1054,10 +1014,9 @@ describe('ReactDOMOnlyUpdate', () => {
         items.set(row.textContent, row);
       });
     }
-    expectNoCommitOfRoot();
   });
 
-  it('does not commit the root if children come, go and move', async () => {
+  it('keeps the other children if some come, go and move', async () => {
     const orders = [
       [1, 2, 3],
       [3, 1, 2],
@@ -1103,11 +1062,10 @@ describe('ReactDOMOnlyUpdate', () => {
       expect(log.filter(entry => entry.startsWith('cleanup'))).toEqual(
         removed.map(id => 'cleanup ' + id),
       );
-      expectNoCommitOfRoot();
     }
   });
 
-  it('does not commit the root for a store', async () => {
+  it('updates it if a store changes', async () => {
     let value = 0;
     const listeners = new Set();
     function Store() {
@@ -1130,7 +1088,6 @@ describe('ReactDOMOnlyUpdate', () => {
       expect(getHTML()).toBe(`<i>${i}</i>`);
       expect(listeners.size).toBe(1);
     }
-    expectNoCommitOfRoot();
   });
 
   describe('if several components update at once', () => {
@@ -1156,7 +1113,7 @@ describe('ReactDOMOnlyUpdate', () => {
       return render ? render(state) : <i>{`${name} ${state} ${theme}`}</i>;
     }
 
-    it('does not commit the root, and goes in the order of the page', async () => {
+    it('renders and runs effects in the order of the page', async () => {
       await mount(
         <>
           <ThemeContext value="light">
@@ -1189,7 +1146,6 @@ describe('ReactDOMOnlyUpdate', () => {
         'effect b',
         'effect c',
       ]);
-      expectNoCommitOfRoot();
       expectNothingPending();
     });
 
@@ -1211,7 +1167,6 @@ describe('ReactDOMOnlyUpdate', () => {
         'render in',
         'render next',
       ]);
-      expectNoCommitOfRoot();
 
       // This one removes the one in it, which has an update too.
       log = [];
@@ -1258,7 +1213,6 @@ describe('ReactDOMOnlyUpdate', () => {
         });
         expect(container.textContent).toBe(text);
       }
-      expectNoCommitOfRoot();
       expectNothingPending();
     });
 
@@ -1552,8 +1506,7 @@ describe('ReactDOMOnlyUpdate', () => {
     expect(log).toEqual([]);
   });
 
-  it('only schedules a task for effects that did not run in the commit', async () => {
-    const Scheduler = require('scheduler');
+  it('runs the effects of an urgent update before that returns', async () => {
     await mount(
       <Updated
         render={state => {
@@ -1567,14 +1520,10 @@ describe('ReactDOMOnlyUpdate', () => {
     await act(() => {
       ReactDOM.flushSync(() => setState(1));
       expect(log).toEqual(['render 1', 'effect 1']);
-      expect(Scheduler.unstable_hasPendingWork()).toBe(false);
     });
     log = [];
     await act(() => setState(2));
     expect(log).toEqual(['render 2', 'effect 2']);
-    if (!__DEV__) {
-      expectNoCommitOfRoot();
-    }
   });
 
   [
@@ -1708,7 +1657,7 @@ describe('ReactDOMOnlyUpdate', () => {
   });
 
   // Like a layout with tabs or pages that it keeps.
-  it('does not commit the root for a hidden Activity with the same content', async () => {
+  it('does not render a hidden Activity with the same content', async () => {
     const content = [
       <b key="b">hidden</b>,
       <Updated key="u" render={s => s} />,
@@ -1732,7 +1681,6 @@ describe('ReactDOMOnlyUpdate', () => {
       expect(getHTML()).toBe(`<p title="${i}">${hidden}</p>`);
     }
     expect(log).toEqual([]);
-    expectNoCommitOfRoot();
     expectNothingPending();
     await act(() => setCount(4));
     expect(getHTML()).toBe('<p title="4"><b style="">hidden</b>0</p>');
@@ -1766,9 +1714,6 @@ describe('ReactDOMOnlyUpdate', () => {
         expect(log).toEqual([]);
         ReactDOM.flushSync(() => setState(2));
         expect(getText()).toBe('0');
-        if (!__DEV__) {
-          expectNoCommitOfRoot();
-        }
       });
       expect(log).toEqual(['render 2']);
       expect(getText()).toBe('2');
@@ -2036,12 +1981,10 @@ describe('ReactDOMOnlyUpdate', () => {
       );
       expect(getHTML()).toBe('loading');
       await act(() => resolve(' and data'));
-      commitsOfRoot = 0;
       for (let i = 1; i < 4; i++) {
         await act(() => ReactDOM.flushSync(() => setMounted(i)));
         expect(container.textContent).toBe(`late ${i} and data`);
       }
-      expectNoCommitOfRoot();
       expectNothingPending();
     });
   });

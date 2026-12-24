@@ -28,8 +28,6 @@ const os = require('os');
 const path = require('path');
 
 const REPOSITORY = path.resolve(__dirname, '../..');
-// FLAT=0 with DEV=1 makes a development build that updates like production does, also far
-// below. The build of React reads it.
 const CHANNEL = process.env.CHANNEL ?? 'experimental';
 const IS_FAST = process.env.FAST === '1';
 // This file is in a build that's only for checking behavior.

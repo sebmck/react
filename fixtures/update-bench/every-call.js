@@ -1,20 +1,18 @@
 'use strict';
 
-// Whether React stays right if the stack is full at any place while it compares:
+// Whether React stays right if the stack is full at any place while it renders:
 //
 //   node every-call.js <build>
 //
 // In a real page, the engine decides which call has no room anymore. So this lets every call
-// that React makes while comparing throw, one after the other, each time in a new app. With
+// that React makes while rendering throw, one after the other, each time in a new app. With
 // more than one in a row, there's also no room for what handles the first.
 //
 //   IN_A_ROW=1,2          How many calls throw, one row for each.
 //
 // An error that React reports isn't a mistake, and the page may stay as it was until the next
-// update. What it still finds:
-// - A few calls that put the namespace of an added element on the stack, or take it off, leave
-//   the wrong one.
-// - Two calls that take new updates into the state lose one. React today does at more of them.
+// update. It still finds some: with one or two in a row, 334 calls lead to one here, and 526
+// with React today.
 
 const fs = require('fs');
 const path = require('path');
@@ -27,7 +25,7 @@ const IN_A_ROW = (process.env.IN_A_ROW || '1,2,3,5,8,20')
 const build = path.resolve(process.argv[2]);
 
 const calls = {
-  // How many functions that compare are running.
+  // How many functions that render are running.
   depth: 0,
   count: 0,
   failAt: 0,
@@ -50,11 +48,9 @@ const calls = {
 };
 globalThis.$calls = calls;
 
-// React today doesn't compare, so there it's every call while it renders.
-const COMPARING = ['compareNode', 'updateInside'];
-const RENDERING = ['renderRootSync'];
+// What renderRootSync calls. The build may put that one into its caller.
+const RENDERING = ['prepareFreshStack', 'workLoopSync', 'handleThrow'];
 const found = new Set();
-let failing = COMPARING;
 const failCalls = ({types, template}) => ({
   visitor: {
     Function: {
@@ -66,7 +62,7 @@ const failCalls = ({types, template}) => ({
         if (!types.isBlockStatement(node.body)) {
           node.body = types.blockStatement([types.returnStatement(node.body)]);
         }
-        if (failing.includes(name)) {
+        if (RENDERING.includes(name)) {
           found.add(name);
           node.body.body = [
             enter,
@@ -92,17 +88,14 @@ const codeOf = {};
 for (const [id, file] of Object.entries(files)) {
   codeOf[id] = fs.readFileSync(path.join(build, file), 'utf8');
 }
-if (!codeOf['react-dom/client'].includes('function compareNode(')) {
-  failing = RENDERING;
-}
 codeOf['react-dom/client'] = babel.transformSync(codeOf['react-dom/client'], {
   configFile: false,
   babelrc: false,
   compact: false,
   plugins: [failCalls],
 }).code;
-if (found.size !== failing.length) {
-  throw new Error(`${build} doesn't have ${failing.join(' and ')}.`);
+if (found.size !== RENDERING.length) {
+  throw new Error(`${build} doesn't have ${RENDERING.join(' and ')}.`);
 }
 
 let modules;

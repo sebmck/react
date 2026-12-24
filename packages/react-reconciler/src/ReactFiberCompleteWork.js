@@ -38,7 +38,6 @@ import {
 } from 'shared/ReactFeatureFlags';
 
 import {now} from './Scheduler';
-import {runWithFiberInDEV} from './ReactCurrentFiber';
 
 import {
   FunctionComponent,
@@ -64,15 +63,8 @@ import {
   ViewTransitionComponent,
   ActivityComponent,
 } from './ReactWorkTags';
-import {Added, Removed, forEachDirectUpdate} from './ReactFiberDirectUpdates';
 import {continueWithRows} from './ReactFiberPausedRender';
-import {
-  IncompleteMode,
-  NoMode,
-  NotStartedMode,
-  ProfileMode,
-  SuspenseyImagesMode,
-} from './ReactTypeOfMode';
+import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
 import {
   Placement,
   Update,
@@ -115,8 +107,6 @@ import {
   appendChildToContainerChildSet,
   finalizeContainerChildren,
   preparePortalMount,
-  getChildHostContext,
-  getRootHostContext,
   maySuspendCommit,
   maySuspendCommitOnUpdate,
   maySuspendCommitInSyncRender,
@@ -154,7 +144,6 @@ import {
   hydration,
 } from './ReactFiberHydrationContext';
 import {
-  isRenderingAdded,
   renderHasNotSuspendedYet,
   getRenderTargetTime,
   shouldRemainOnPreviousScreen,
@@ -845,24 +834,6 @@ function bubbleDurationsOfPartialChildren(
     }
     child = child.sibling;
   }
-  // Components that rendered without being a part of the tree.
-  forEachDirectUpdate(completedWork, (permanent, _, earlyWork, change) => {
-    if (change !== null) {
-      const duration: number = permanent.treeBaseDuration as any;
-      if (change === Added) {
-        actualDuration += permanent.actualDuration as any;
-        treeBaseDuration += duration;
-      } else if (change === Removed) {
-        treeBaseDuration -= duration;
-      }
-    }
-    if (earlyWork !== null) {
-      actualDuration += earlyWork.actualDuration as any;
-      treeBaseDuration +=
-        (earlyWork.selfBaseDuration as any) -
-        (permanent.selfBaseDuration as any);
-    }
-  });
   completedWork.actualDuration = actualDuration;
   completedWork.treeBaseDuration = treeBaseDuration;
 }
@@ -945,8 +916,7 @@ function bubbleProperties(completedWork: Fiber) {
   }
   if (current !== null && (isPartial || isShared)) {
     // Add what's known about the other children. Everything that had an update in this
-    // render has a fiber or is in the list. If neither is true, it was for something that
-    // never mounted.
+    // render has a fiber. If that isn't true, it was for something that never mounted.
     flags |= current.subtreeFlags & StaticMask;
     let otherLanes = removeLanes(
       current.childLanes,
@@ -1791,11 +1761,7 @@ function completeWork(
           ) {
             workInProgress.flags |= Hydrating;
           }
-        } else if (
-          !isRenderingAdded ||
-          // Whether it's loaded is up to its instance. See canRenderAdded.
-          maySuspendCommit(type, newProps)
-        ) {
+        } else {
           createOwnInstance(
             workInProgress,
             currentHostContext,
@@ -1841,7 +1807,7 @@ function completeWork(
         const wasHydrated = popHydrationState(workInProgress);
         if (wasHydrated) {
           hydration.prepareToHydrateHostTextInstance(workInProgress);
-        } else if (!isRenderingAdded) {
+        } else {
           createOwnInstance(
             workInProgress,
             getHostContext(),
@@ -1863,111 +1829,12 @@ function completeWork(
   }
 }
 
-// What an element threw when it was created below. The normal loop throws it again instead of
-// trying again. Otherwise nobody would hear of an error that only happens once.
-let creationErrors: WeakMap<Fiber, {error: mixed}> | null = null;
-
-// Returns false if something in it isn't complete, or can't be created. The normal loop goes
-// on with that then, but doesn't have to render what's complete. What's added can be very
-// deep, so this doesn't call itself.
-export function createInstancesOfAdded(
-  added: Fiber,
-  hostContext: HostContext,
-  container: Container,
-): boolean {
-  // What's around the elements and portals that this is in.
-  const outer: Array<any> = [];
-  let context = hostContext;
-  let currentContainer = container;
-  let fiber = added;
-  while (true) {
-    const {tag, child} = fiber;
-    if (child !== null && (fiber.mode & NotStartedMode) === NoMode) {
-      if (tag === HostComponent) {
-        outer.push(context);
-        context = getChildHostContext(context, fiber.type);
-      } else if (tag === HostPortal) {
-        outer.push(context, currentContainer);
-        currentContainer = fiber.stateNode.containerInfo;
-        context = getRootHostContext(currentContainer);
-      }
-      fiber = child;
-      continue;
-    }
-    finishAdded(fiber, context, currentContainer);
-    while (fiber !== added && fiber.sibling === null) {
-      fiber = fiber.return as any;
-      if (fiber.tag === HostComponent) {
-        context = outer.pop() as any;
-      } else if (fiber.tag === HostPortal) {
-        currentContainer = outer.pop() as any;
-        context = outer.pop() as any;
-      }
-      finishAdded(fiber, context, currentContainer);
-    }
-    if (fiber === added) {
-      break;
-    }
-    fiber = fiber.sibling as any;
-  }
-  return (added.mode & (IncompleteMode | NotStartedMode)) === NoMode;
-}
-
-// Everything in it is finished.
-function finishAdded(
-  fiber: Fiber,
-  hostContext: HostContext,
-  container: Container,
-): void {
-  if ((fiber.mode & NotStartedMode) !== NoMode) {
-    return;
-  }
-  let child = fiber.child;
-  while (child !== null) {
-    if ((child.mode & (IncompleteMode | NotStartedMode)) !== NoMode) {
-      fiber.mode |= IncompleteMode;
-    }
-    fiber.subtreeFlags |= (child.flags | child.subtreeFlags) & Update;
-    child = child.sibling;
-  }
-  if (
-    (fiber.mode & IncompleteMode) === NoMode &&
-    (fiber.tag === HostComponent || fiber.tag === HostText) &&
-    fiber.stateNode === null
-  ) {
-    try {
-      if (__DEV__) {
-        runWithFiberInDEV(
-          fiber,
-          createOwnInstance,
-          fiber,
-          hostContext,
-          container,
-        );
-      } else {
-        createOwnInstance(fiber, hostContext, container);
-      }
-    } catch (error) {
-      fiber.mode |= IncompleteMode;
-      if (creationErrors === null) {
-        creationErrors = new WeakMap();
-      }
-      creationErrors.set(fiber, {error});
-    }
-  }
-}
-
 // Creates the instance of an element or a text. What's in it has to have its own already.
 function createOwnInstance(
   fiber: Fiber,
   hostContext: HostContext,
   container: Container,
 ): void {
-  const failure =
-    creationErrors !== null ? creationErrors.get(fiber) : undefined;
-  if (failure !== undefined) {
-    throw failure.error;
-  }
   const {tag, type, memoizedProps} = fiber;
   if (tag === HostText) {
     markCloned(fiber);

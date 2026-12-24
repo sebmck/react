@@ -1401,54 +1401,6 @@ export function markRootGestureFinished(root: FiberRoot) {
   }
 }
 
-// If the next updates can't pause, this returns their lanes. They all render together. Others
-// can wait, like a transition. A transition has to be the only one, and its action has to be
-// done.
-export function getOnlyLanes(root: FiberRoot): Lanes {
-  const {pendingLanes} = root;
-  const nextLane = getHighestPriorityLane(pendingLanes);
-  const lanes =
-    (nextLane & SyncUpdateLanes) !== NoLanes
-      ? pendingLanes & SyncUpdateLanes
-      : pendingLanes === nextLane
-        ? nextLane & TransitionLanes & ~lanesOfRunningActions
-        : NoLanes;
-  return ((root.suspendedLanes | root.expiredLanes | root.entangledLanes) &
-    lanes) ===
-    NoLanes
-    ? lanes
-    : NoLanes;
-}
-
-export function markOnlyLanesFinished(
-  root: FiberRoot,
-  lanes: Lanes,
-  remainingLanes: Lanes,
-  spawnedLane: Lane,
-  suspendedRetryLanes: Lanes,
-): void {
-  if (
-    remainingLanes !== NoLanes ||
-    getHighestPriorityLane(lanes) !== lanes ||
-    (enableDefaultTransitionIndicator && includesTransitionLane(lanes))
-  ) {
-    markRootFinished(
-      root,
-      lanes,
-      lanes,
-      remainingLanes,
-      spawnedLane,
-      NoLanes,
-      suspendedRetryLanes,
-    );
-    return;
-  }
-  const index = pickArbitraryLaneIndex(lanes);
-  releaseLane(index);
-  root.pendingLanes = NoLanes;
-  root.expirationTimes[index] = NoTimestamp;
-}
-
 export function markRootFinished(
   root: FiberRoot,
   finishedLanes: Lanes,

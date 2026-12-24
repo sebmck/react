@@ -8,8 +8,6 @@ global.__DEV__ = NODE_ENV === 'development';
 global.__EXTENSION__ = false;
 global.__TEST__ = NODE_ENV === 'test';
 global.__PROFILE__ = NODE_ENV === 'development';
-// With FLAT=0, development updates components far below in the same way as production.
-global.__FLAT__ = process.env.FLAT !== '0';
 
 const RELEASE_CHANNEL = process.env.RELEASE_CHANNEL;
 

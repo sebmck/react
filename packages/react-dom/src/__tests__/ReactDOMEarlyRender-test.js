@@ -20,9 +20,8 @@ let getFieldName;
 let waitFor;
 let waitForAll;
 
-// A component renders while its parent compares its children. Its fiber only becomes
-// a part of the tree if there's more to do than to update elements and its state. See
-// ReactFiberEarlyRender.
+// Components that update together with what's around them: in which order they render, how often,
+// and what happens if one of them pauses, waits or fails.
 describe('ReactDOMEarlyRender', () => {
   jest.setTimeout(600000);
 
@@ -101,7 +100,6 @@ describe('ReactDOMEarlyRender', () => {
               {isOpen
                 ? Array.from({length: count}, (_, i) => (
                     <li key={i}>
-                      {/* The last one needs a fiber, so all of them begin again. */}
                       {i === count - 1 ? <React.Suspense /> : icon}
                     </li>
                   ))
@@ -486,7 +484,7 @@ describe('ReactDOMEarlyRender', () => {
     },
   );
 
-  it('renders a memo component once if something in it needs a fiber', async () => {
+  it('renders a memo component once if it has a boundary in it', async () => {
     // Every other update is ignored.
     const compare = (prev, next) => next.value % 2 === 1;
     const Parent = React.memo(({value, children}) => {
@@ -589,7 +587,6 @@ describe('ReactDOMEarlyRender', () => {
             <Row value={value} />
           </p>
           <Row value="same" />
-          {/* It needs a fiber, so all of this is compared again. */}
           {value === 1 ? <React.Suspense /> : null}
         </div>
       ),
@@ -1002,7 +999,7 @@ describe('ReactDOMEarlyRender', () => {
     expect(container.textContent).toBe('11');
   });
 
-  it('attaches and detaches inline refs in the same order as with fibers', async () => {
+  it('attaches and detaches inline refs in order', async () => {
     const log = [];
     const ref = name => node => {
       log.push((node === null ? '-' : '+') + name);
@@ -1201,8 +1198,6 @@ describe('ReactDOMEarlyRender', () => {
     ]);
   });
 
-  // Some of these need a fiber for another reason, so both kinds are next to each other
-  // and inside of each other.
   it('runs effects in the order of the tree', async () => {
     let seed = 1;
     const random = n => {
@@ -1586,7 +1581,7 @@ describe('ReactDOMEarlyRender', () => {
     }
   });
 
-  it('does not call an added component again if something in it needs a fiber', async () => {
+  it('calls an added component once', async () => {
     const Plain = ({name, children}) => {
       Scheduler.log(name);
       return <b>{children}</b>;
@@ -2486,7 +2481,7 @@ describe('ReactDOMEarlyRender', () => {
     expect(container.textContent).toBe('1profilertransition');
   });
 
-  it('does not call a component again if one next to it needs a fiber', async () => {
+  it('does not call a component again because of one next to it', async () => {
     const Named = ({name}) => {
       Scheduler.log(name);
       return <b>{name}</b>;
@@ -2729,7 +2724,7 @@ describe('ReactDOMEarlyRender', () => {
       expect(container.textContent).toBe('1');
     });
 
-    it('keeps what it returned if it moves and something after it needs a fiber', async () => {
+    it('keeps what it returned if it moves', async () => {
       const Row = ({id, value}) => {
         Scheduler.log(id + value);
         return <b>{id + value}</b>;
@@ -2780,132 +2775,6 @@ describe('ReactDOMEarlyRender', () => {
       await act(() => setApp(2));
       expect(container.innerHTML).toBe('<div><p>none</p><i>2</i></div>');
     });
-  });
-
-  // Applies random updates to random apps. After each, the page has to be the same
-  // as if it was rendered from scratch.
-  it('tells DevTools about what updated without a fiber', async () => {
-    const previousHook = global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
-    const updates = [];
-    let renderer;
-    global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
-      supportsFiber: true,
-      inject(internals) {
-        renderer = internals;
-        return 1;
-      },
-      onCommitFiberRoot(id, fiberRoot) {
-        renderer.forEachDirectUpdate(
-          fiberRoot.current,
-          (fiber, previousProps, previous) => {
-            updates.push([
-              typeof fiber.type === 'string' ? fiber.type : fiber.type.name,
-              previousProps.title,
-              fiber[getFieldName(fiber, 'memoizedProps')].title,
-              previous === null ? null : previous.memoizedState.memoizedState,
-              previous === null ? null : fiber.memoizedState.memoizedState,
-            ]);
-          },
-        );
-      },
-      onCommitFiberUnmount() {},
-      onPostCommitFiberRoot() {},
-    };
-    try {
-      jest.resetModules();
-      React = require('react');
-      ReactDOMClient = require('react-dom/client');
-      act = require('internal-test-utils').act;
-      root = ReactDOMClient.createRoot(container);
-      const Component = ({title}) => {
-        const [first] = React.useState(title);
-        const latest = React.useRef(first);
-        return <b title={title}>{latest.current}</b>;
-      };
-      const Memoized = ({title}) => {
-        const upper = React.useMemo(() => title.toUpperCase(), [title]);
-        React.useLayoutEffect(() => {});
-        React.useEffect(() => {}, [title]);
-        return <i title={upper} />;
-      };
-      await mount(
-        title => (
-          <>
-            <Component title={title} />
-            <Memoized title={title} />
-          </>
-        ),
-        'a',
-      );
-      expect(updates).toEqual([]);
-      await act(() => setApp('b'));
-      expect(updates).toEqual([
-        ['b', 'a', 'b', null, null],
-        ['Component', 'a', 'b', 'a', 'a'],
-        ['i', 'A', 'B', null, null],
-        ['Memoized', 'a', 'b', ['A', ['a']], ['B', ['b']]],
-        ['App', undefined, undefined, 'a', 'b'],
-      ]);
-      expect(container.innerHTML).toBe('<b title="b">a</b><i title="B"></i>');
-    } finally {
-      if (previousHook === undefined) {
-        delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
-      } else {
-        global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = previousHook;
-      }
-    }
-  });
-
-  it('has nothing to do for a PureComponent with equal props', async () => {
-    const previousHook = global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
-    const updated = [];
-    let renderer;
-    global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
-      supportsFiber: true,
-      inject(internals) {
-        renderer = internals;
-        return 1;
-      },
-      onCommitFiberRoot(id, fiberRoot) {
-        renderer.forEachDirectUpdate(fiberRoot.current, fiber => {
-          updated.push(
-            typeof fiber.type === 'string' ? fiber.type : fiber.type.name,
-          );
-        });
-      },
-      onCommitFiberUnmount() {},
-      onPostCommitFiberRoot() {},
-    };
-    try {
-      jest.resetModules();
-      React = require('react');
-      ReactDOMClient = require('react-dom/client');
-      act = require('internal-test-utils').act;
-      root = ReactDOMClient.createRoot(container);
-      class Row extends React.PureComponent {
-        render() {
-          return <li>{this.props.text}</li>;
-        }
-      }
-      await mount(
-        changed =>
-          ['a', 'b', 'c'].map(text => (
-            <Row key={text} text={text === changed ? 'changed' : text} />
-          )),
-        null,
-      );
-      // Each row that's in here had a fiber and an entry in the list, so a long list has
-      // a lot of garbage in each update.
-      await act(() => setApp('b'));
-      expect(updated).toEqual(['li', 'Row', 'App']);
-      expect(container.innerHTML).toBe('<li>a</li><li>changed</li><li>c</li>');
-    } finally {
-      if (previousHook === undefined) {
-        delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
-      } else {
-        global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = previousHook;
-      }
-    }
   });
 
   it('shows an update of a PureComponent next to something that waits', async () => {
@@ -3626,7 +3495,7 @@ describe('ReactDOMEarlyRender', () => {
     });
   });
 
-  it('does not render what is next to an element that cannot be created again', async () => {
+  it('does not render what comes after an element that cannot be created', async () => {
     class Boundary extends React.Component {
       state = {error: null};
       static getDerivedStateFromError(error) {
@@ -3662,43 +3531,7 @@ describe('ReactDOMEarlyRender', () => {
     await act(() => setApp(Invalid));
     expect(container.innerHTML).toBe('failed');
     // React tries again without pausing before it reports the error.
-    assertLog(['A', 'B', 'C', 'A', 'B']);
-  });
-
-  // In development, React creates an Error for each element. In Chrome, that takes longer the
-  // more calls there are around it.
-  it('renders a component far below with as few calls around it as at the top', async () => {
-    let calls;
-    function Child({value}) {
-      const limit = Error.stackTraceLimit;
-      Error.stackTraceLimit = Infinity;
-      calls = new Error().stack.split('\n').length;
-      Error.stackTraceLimit = limit;
-      return <b>{value}</b>;
-    }
-    const kinds = {
-      updated: value => <Child value={value} />,
-      added: value => (value === 0 ? null : <Child value={value} />),
-    };
-    for (const kind in kinds) {
-      const counts = [];
-      for (let levels = 10; levels <= 40; levels *= 2) {
-        await mount(value => {
-          let content = kinds[kind](value);
-          for (let i = 0; i < levels; i++) {
-            content = <div title={value}>{content}</div>;
-          }
-          return <main key={kind + levels}>{content}</main>;
-        }, 0);
-        await act(() => setApp(1));
-        counts.push(calls);
-      }
-      if (__DEV__ && __FLAT__) {
-        expect(counts).toEqual([counts[0], counts[0], counts[0]]);
-      } else {
-        expect(counts[2]).toBeGreaterThan(counts[0]);
-      }
-    }
+    assertLog(['A', 'B', 'A', 'B']);
   });
 
   // An element remembers its owner in development. If that's the fiber of only one render, it

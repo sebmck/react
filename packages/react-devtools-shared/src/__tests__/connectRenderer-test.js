@@ -224,7 +224,7 @@ describe('connecting to React', () => {
     const previousVersion = process.env.DEVTOOLS_VERSION;
     process.env.DEVTOOLS_VERSION = '8.0.1-2076715a04';
     try {
-      const injectVersion = version => {
+      const injectVersion = (version, hasPermanentFibers = true) => {
         delete global.__REACT_DEVTOOLS_GLOBAL_HOOK__;
         jest.resetModules();
         const {installHook} = require('react-devtools-shared/src/hook');
@@ -235,7 +235,7 @@ describe('connecting to React', () => {
           reconcilerVersion: version,
           rendererPackageName: 'react-dom',
           dispatcherRef: {H: null},
-          forEachDirectUpdate() {},
+          hasPermanentFibers,
         });
         return hook.rendererInterfaces.has(id);
       };
@@ -244,6 +244,9 @@ describe('connecting to React', () => {
       expect(injectVersion('19.3.0')).toBe(true);
       expect(injectVersion('19.3.0+91a3473402')).toBe(false);
       // They tell people about it.
+      expect(hook.hasUnsupportedRendererAttached).toBe(true);
+      // Its fibers aren't what DevTools would read.
+      expect(injectVersion('19.3.0+2076715a04', false)).toBe(false);
       expect(hook.hasUnsupportedRendererAttached).toBe(true);
     } finally {
       if (previousVersion === undefined) {

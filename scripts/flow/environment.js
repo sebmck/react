@@ -10,7 +10,6 @@
 /* eslint-disable */
 
 declare const __PROFILE__: boolean;
-declare const __FLAT__: boolean;
 declare const __EXPERIMENTAL__: boolean;
 
 declare const __REACT_DEVTOOLS_GLOBAL_HOOK__: any; /*?{

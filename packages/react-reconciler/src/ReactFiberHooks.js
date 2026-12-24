@@ -73,10 +73,6 @@ import {
   readContextOfHooks,
   checkIfContextChanged,
 } from './ReactFiberNewContext';
-import {
-  componentWithoutFiber,
-  createFiberForHook,
-} from './ReactFiberEarlyRender';
 import {checkIfSnapshotChanged} from './ReactFiberStoreSnapshot';
 import {
   addPendingUpdate,
@@ -153,7 +149,6 @@ import {
   takeKeptHooks,
 } from './ReactFiberPausedRender';
 import {
-  getThenablesFromState,
   trackUsedThenable,
   checkIfUseWrappedInTryCatch,
   checkIfUseWasUsedBefore,
@@ -868,8 +863,7 @@ function renderWithHooksAgain<Props, SecondArg>(
 
   currentlyRenderingFiber = workInProgress;
   isRendering = true;
-  // It wasn't called yet if it only waited for its data, see waitForThenables.
-  isRerender = workInProgress.memoizedState !== null;
+  isRerender = true;
 
   let numberOfReRenders: number = 0;
   let children;
@@ -959,27 +953,6 @@ export function TransitionAwareHostComponent(): TransitionStatus {
   }
 
   return nextState;
-}
-
-// If a component suspended, these are what it waits for, and what it used before.
-export function getThenablesUsedBeforeThrow(): Array<Thenable<any>> {
-  return thenableState !== null
-    ? getThenablesFromState(thenableState).slice()
-    : [];
-}
-
-// A component that already suspended has to wait for the last of these. So it waits
-// before it's called again. It then uses the same ones in the same order.
-export function waitForThenables(
-  Component: (p: any, arg: any) => any,
-  thenables: Array<Thenable<any>>,
-): (p: any, arg: any) => any {
-  return (props, secondArg) => {
-    thenables.forEach(useThenable);
-    // So that the component gets the same ones, also if it's called once more.
-    thenableIndexCounter = 0;
-    return Component(props, secondArg);
-  };
 }
 
 export function checkDidRenderIdHook(): boolean {
@@ -1093,19 +1066,10 @@ function isMounting(): boolean {
   return !isRerender && (current === null || current.memoizedState === null);
 }
 
-// Called by the first hook of a component without a fiber, or if something may read a context
-// for it after it returned, see ReactFiberEarlyRender.
-export function createFiberOfComponent(): Fiber {
-  return (currentlyRenderingFiber = createFiberForHook(!isRendering));
-}
-
 // Returns the hook that an earlier pass of this render already processed, a clone of
 // the current one, or a new one.
 function getNextHook(): Hook {
   checkIsRendering();
-  if (currentlyRenderingFiber === componentWithoutFiber) {
-    createFiberOfComponent();
-  }
   const current = currentlyRenderingFiber.alternate;
   const nextCurrentHook: null | Hook =
     currentHook !== null
@@ -1234,9 +1198,6 @@ function useThenable<T>(thenable: Thenable<T>): T {
   );
   // Unlike a context, only the component itself can use it.
   checkIsRendering();
-  if (currentlyRenderingFiber === componentWithoutFiber) {
-    createFiberOfComponent();
-  }
 
   // When something suspends with `use`, the component is called again, with the
   // hooks of the previous attempt. Hooks that come after the `use` that suspended
@@ -1281,9 +1242,6 @@ function useMemoCache(size: number): Array<any> {
     warnIfInsideOfHookInDEV();
   }
   checkIsRendering();
-  if (currentlyRenderingFiber === componentWithoutFiber) {
-    createFiberOfComponent();
-  }
   const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
   let memoCache = updateQueue.memoCache;
   if (memoCache === null) {
@@ -2864,9 +2822,6 @@ function useTransition(): [
 }
 
 function readContext<T>(context: ReactContext<T>): T {
-  if (currentlyRenderingFiber === componentWithoutFiber) {
-    createFiberOfComponent();
-  }
   return readContextOfHooks(currentlyRenderingFiber, context);
 }
 

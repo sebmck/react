@@ -626,7 +626,6 @@ module.exports = {
     __EXPERIMENTAL__: 'readonly',
     __EXTENSION__: 'readonly',
     __PROFILE__: 'readonly',
-    __FLAT__: 'readonly',
     __TEST__: 'readonly',
     __unmockReact: 'readonly',
     gate: 'readonly',

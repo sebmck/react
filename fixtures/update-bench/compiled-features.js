@@ -42,16 +42,6 @@ const FEATURES = [
     /^ReactFiberPausedRender$/,
     /^(continueResumedWork|continueAfterSuspending|pauseUncommittedRenders|replayBeginWork)$/,
   ],
-  [
-    'Rendering components early',
-    /^ReactFiberEarlyRender$/,
-    /^renderOrTakeEarly$/,
-  ],
-  [
-    'Updates without fibers',
-    /^ReactFiberDirect(Updates|Children)$/,
-    /^(performOnlyUpdate|commitDirectUpdates?|cloneChildrenWithWork)$/,
-  ],
   ['One tree instead of two', /^ReactFiberPermanent(Tree|Fiber)$/],
   [
     'What the page changed itself',

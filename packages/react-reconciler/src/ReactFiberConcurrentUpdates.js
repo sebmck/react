@@ -91,38 +91,8 @@ function forgetMarkedParents(): void {
   didFindHiddenTree = false;
 }
 
-// Returns the closest one that contains both, or null if that's only the root. If a render
-// that was given up left other parents, it can also be null, or one further up.
-function getCommonParent(a: Fiber, b: Fiber): Fiber | null {
-  let node: Fiber | null = b;
-  while (node !== null && node !== a) {
-    node = node.return;
-  }
-  if (node === null) {
-    // Both go up, and then once more from where the other one began. So they have come equally
-    // far when they get to the same parent.
-    node = a;
-    let other: Fiber | null = b;
-    while (node !== other) {
-      node = node === null ? b : node.return;
-      other = other === null ? a : other.return;
-    }
-  }
-  return node === null || node.return === null ? null : getPermanentFiber(node);
-}
-
-// Adds the updates of this root to their queues. Returns the closest one that contains all of
-// them, and `otherWork` if it isn't null. If that's one component, it's the component itself.
-export function finishQueueingConcurrentUpdates(
-  root: FiberRoot,
-  otherWork: Fiber | null,
-): Fiber | null {
-  let updatedFiber: Fiber | null = otherWork;
-  let isFirst = otherWork === null;
-  if (queuedLanes.size !== 0) {
-    queuedLanes.clear();
-  }
-  lastQueued = null;
+// Adds the updates of this root to their queues.
+export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   let next = firstWaitingUpdate;
   firstWaitingUpdate = lastWaitingUpdate = null;
   let previousLane: Lane = NoLane;
@@ -139,12 +109,6 @@ export function finishQueueingConcurrentUpdates(
     }
     if (!isStillWaiting(waitingUpdate)) {
       continue;
-    }
-    if (isFirst) {
-      updatedFiber = fiber;
-      isFirst = false;
-    } else if (updatedFiber !== null && updatedFiber !== fiber) {
-      updatedFiber = getCommonParent(updatedFiber, fiber);
     }
     if (queue !== null && update !== null) {
       addPendingUpdate(queue, update);
@@ -176,31 +140,6 @@ export function finishQueueingConcurrentUpdates(
   if (markedParents.length !== 0) {
     forgetMarkedParents();
   }
-  return updatedFiber;
-}
-
-// The lanes of each fiber's updates up to the last one that was looked at, so that looking
-// for one doesn't go through all of them each time. Usually there are none.
-const queuedLanes: Map<Fiber, Lanes> = new Map();
-let lastQueued: WaitingUpdate | null = null;
-
-// The lanes of this node's updates that wait to be added to its queue.
-export function getQueuedLanes(fiber: Fiber): Lanes {
-  return firstWaitingUpdate === null ? NoLanes : findQueuedLanes(fiber);
-}
-
-/** @noinline */
-function findQueuedLanes(fiber: Fiber): Lanes {
-  let next = lastQueued === null ? firstWaitingUpdate : lastQueued.next;
-  while (next !== null) {
-    if (isStillWaiting(next)) {
-      const lanes = queuedLanes.get(next.fiber) || NoLanes;
-      queuedLanes.set(next.fiber, mergeLanes(lanes, next.lane));
-    }
-    lastQueued = next;
-    next = next.next;
-  }
-  return queuedLanes.get(fiber) || NoLanes;
 }
 
 // The lanes of the updates of this root that are waiting to be added to their
@@ -309,14 +248,6 @@ function isInHiddenTree(fiber: Fiber): boolean {
     node = permanent.return;
   }
   return false;
-}
-
-// A component that has no fiber scheduled a deferred render.
-export function markDeferredLaneFromFiberToRoot(
-  fiber: Fiber,
-  lane: Lane,
-): void {
-  markUpdateLaneFromFiberToRoot(fiber, null, lane, null);
 }
 
 // With the root that the update is for, this stops at a parent that was marked already.

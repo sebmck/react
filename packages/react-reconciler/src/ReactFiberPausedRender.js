@@ -13,7 +13,6 @@ import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue, Hook} from './ReactFiberHooks';
 import type {Lane, Lanes} from './ReactFiberLane';
 import type {BoundaryReveal} from './ReactFiberSuspenseComponent';
-import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 
 import {forgetRecoverableErrors} from './ReactFiberWorkLoop';
 import {
@@ -36,16 +35,8 @@ import {
   getPermanentFiber,
   getSiblingInFinishedTree,
   hasPartialChildren,
+  isComponentFiber,
 } from './ReactFiberPermanentFiber';
-import {
-  Added,
-  forEachDirectUpdate,
-  hasDirectUpdates,
-  takeOutdatedUpdates,
-  Removed,
-  Updated,
-  discardDirectUpdates,
-} from './ReactFiberDirectUpdates';
 import {
   getOwnDuration,
   rememberOwnDuration,
@@ -61,13 +52,6 @@ import {
   hasSameValue,
   providesChangedContext,
 } from './ReactFiberNewContext';
-import {
-  isEarlyRenderedType,
-  continueWithEarlyRenders,
-  forgetKeptEarlyRenders,
-  takeKeptEarlyRenders,
-  getEarlyRender,
-} from './ReactFiberEarlyRender';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
 import {
   DidCapture,
@@ -80,18 +64,13 @@ import {
   PlacementDEV,
   ScheduleRetry,
   ShouldCapture,
-  Snapshot,
-  StaticMask,
   StoreConsistency,
-  MaySuspendCommit,
-  ShouldSuspendCommit,
 } from './ReactFiberFlags';
 import {
   DeferredLane,
   NoLane,
   NoLanes,
   includesDeferredWork,
-  includesOnlyViewTransitionEligibleLanes,
   includesUpdate,
   includesSomeLane,
   isDeferredRender,
@@ -194,8 +173,6 @@ export type PausedRender = {
   // node may not. Then nothing leads to them from there, see connectToPermanent.
   replacedWork: Set<Fiber>,
   // Components that rendered, but don't have a fiber in the tree yet.
-  earlyRenders: Array<Fiber> | null,
-  added: AddedByParent | null,
   // Components that were mounting when something above them changed. They're called again,
   // but with the hooks that they have, like if they had mounted already.
   mountsWithHooks: WeakSet<Fiber>,
@@ -217,7 +194,7 @@ type SuspenseBoundaryCheckpoint = {
   ownDuration: number | void,
 };
 
-export let lastChange: number = 0;
+let lastChange: number = 0;
 let lastRenderId: number = 0;
 // The number for everything that the current render or commit does to an instance. What's
 // paused was before it, and it doesn't make its own work outdated.
@@ -232,13 +209,6 @@ let uncommittedRenderIdBefore: number = 0;
 // Without the ones that they're entangled with.
 export let currentRootRenderLanes: Lanes = NoLanes;
 
-// Whether there's a ViewTransition anywhere in the root.
-export let hasViewTransitions: boolean = false;
-
-// Whether this can commit as a view transition. An element that renders the same can
-// still move because of what's around it, and that's animated. So then it counts as an
-// update even if it has nothing to do.
-export let mayAnimateMoves: boolean = false;
 let currentRoot: FiberRoot | null = null;
 // useDeferredValue returns something else in a deferred render.
 let isCurrentRenderDeferred: boolean = false;
@@ -257,98 +227,6 @@ const mountsToReuse: Map<Fiber, Map<string | number, Fiber>> = new Map();
 // What was kept behind the fallback of a boundary that renders its content again. It's
 // only checked once its parent renders, because that's when it has the right contexts.
 let mountsBehindFallback: MountsByParent = new Map();
-
-// What an update adds is rendered while its parent is compared. If something then needs a
-// fiber, it goes on from there once the parent has one, by the permanent fiber of the parent.
-type AddedByParent = Map<Fiber, Map<string | number, Fiber>>;
-let keptAdded: AddedByParent | null = null;
-
-export function keepAdded(parent: Fiber, added: Fiber): void {
-  if (
-    (added.mode & NotStartedMode) !== NoMode &&
-    getEarlyRender(added) === null
-  ) {
-    // It didn't begin.
-    return;
-  }
-  const allAdded: AddedByParent = keptAdded || new Map();
-  keptAdded = allAdded;
-  let others = allAdded.get(parent);
-  if (others === undefined) {
-    others = new Map();
-    allAdded.set(parent, others);
-  }
-  others.set(getKeyOrIndex(added), added);
-}
-
-// If the parent is compared again before it has a fiber. Returns undefined if nothing was kept,
-// and null if that can only go on with a fiber for the parent.
-export function takeAdded(parent: Fiber, created: Fiber): Fiber | null | void {
-  if (mountsToReuse.size !== 0 && mountsToReuse.has(parent)) {
-    return null;
-  }
-  const allAdded = keptAdded;
-  const others = allAdded !== null ? allAdded.get(parent) : undefined;
-  if (allAdded === null || others === undefined) {
-    return undefined;
-  }
-  const keyOrIndex = getKeyOrIndex(created);
-  const added = others.get(keyOrIndex);
-  if (added === undefined) {
-    return undefined;
-  }
-  const isSame =
-    isSameKindOfMount(created, added) &&
-    (added.child !== null ||
-      rendersTheSame(added, created.pendingProps, created.ref));
-  if (
-    isSame &&
-    // What's in it may still render the same.
-    (!rendersTheSame(added, created.pendingProps, created.ref) ||
-      (added.mode & (IncompleteMode | NotStartedMode)) !== NoMode ||
-      (added.lanes | added.childLanes) !== NoLanes ||
-      ((added.flags | added.subtreeFlags) &
-        (MaySuspendCommit | ShouldSuspendCommit)) !==
-        NoFlags ||
-      // Nothing changes these while it renders.
-      (resumedRender !== null && isMountedTreeOutdated(added, added.return)))
-  ) {
-    return null;
-  }
-  others.delete(keyOrIndex);
-  if (others.size === 0) {
-    allAdded.delete(parent);
-  }
-  if (!isSame) {
-    return undefined;
-  }
-  replaceCreatedChild(created, added);
-  return added;
-}
-
-// The same if a boundary shows its fallback without a fiber. Called when that commits, because
-// until then it can still need one. The retry goes on with what's in the boundary.
-export function keepAddedBehindFallback(boundary: Fiber): void {
-  const allAdded = keptAdded;
-  if (allAdded === null) {
-    return;
-  }
-  const mounts: MountsByParent = new Map();
-  allAdded.forEach((added, parent) => {
-    let node: Fiber | null = parent;
-    while (node !== null && node !== boundary) {
-      node = node.return;
-    }
-    if (node === boundary) {
-      // What's right in the content goes by the boundary.
-      mounts.set(
-        parent === boundary.child ? boundary : parent,
-        Array.from(added.values()),
-      );
-    }
-  });
-  keptBehindFallback.set(boundary, {isDeferred: false, mounts});
-}
 
 // Whether the children of a node can continue without the node beginning again.
 // pushResumedWork has to push the same as beginWork did.
@@ -399,9 +277,7 @@ export function getAttemptToKeep(): PausedRender {
       deferredLane: NoLane,
       startedAt: lastChange,
       didReadStore: false,
-      earlyRenders: null,
       behindFallback: null,
-      added: null,
       lanesOfHiddenTrees: new Map(),
       mustStartOver: false,
     } as any;
@@ -562,22 +438,6 @@ export function trackChangesOfCommit(
         markContextChanged(pausedRenders, HostTransitionContext);
       }
     }
-    if (hasDirectUpdates(finished)) {
-      getNodeChanges(root, permanent).below = change;
-      forEachDirectUpdate(finished, (leaf, nextProps, _, addedOrRemoved) => {
-        if (addedOrRemoved !== null) {
-          return;
-        }
-        // What's around it may not be in the list.
-        markChanged(root, leaf, change);
-        if (
-          leaf.tag === ContextProvider &&
-          !hasSameValue(leaf.memoizedProps, nextProps)
-        ) {
-          markContextChanged(pausedRenders, leaf.type);
-        }
-      });
-    }
     if (finished.child !== permanent.child) {
       getNodeChanges(root, permanent).below = change;
       let child = finished.child;
@@ -631,7 +491,7 @@ export function markUnwound(
 }
 
 // Everything from the next node on wasn't rendered yet, up to a parent.
-export function markRestNotStarted(next: Fiber, end: Fiber | null): void {
+function markRestNotStarted(next: Fiber, end: Fiber | null): void {
   if (!keptFibers.has(next)) {
     next.mode |= NotStartedMode;
   }
@@ -863,8 +723,6 @@ export function pauseRender(
   });
   deletions.clear();
   paused.root.mode |= IncompleteMode;
-  paused.earlyRenders = takeKeptEarlyRenders(paused.id);
-  paused.added = keptAdded;
 
   const pausedRenders = root.pausedRenders;
   if (pausedRenders === null) {
@@ -933,7 +791,6 @@ export function markLanesOfHiddenTree(offscreen: Fiber, lanes: Lanes): void {
 }
 
 function forgetAttempt(): void {
-  keptAdded = null;
   resumedRender = null;
   attempt = null;
   // Usually they're empty. Clearing them creates new storage in V8, also then.
@@ -949,7 +806,6 @@ function forgetAttempt(): void {
   if (mountsBehindFallback.size !== 0) {
     mountsBehindFallback = new Map();
   }
-  forgetKeptEarlyRenders();
 }
 
 // The last time that a memo component called its own comparison. It stays on the permanent
@@ -1013,37 +869,21 @@ function forgetComparisons(): void {
   }
 }
 
-// All that a render needs if nothing is paused or kept, and the lane doesn't animate. A mount
-// calls it too, see startRender, so V8 has compiled it when something updates.
-/** @noinline */
-export function startOnlyUpdate(root: FiberRoot, lanes: Lanes): void {
-  forgetComparisons();
-  currentRenderId = ++lastRenderId;
-  changeOfInstances = ++lastChange;
-  currentRootRenderLanes = lanes;
-  hasViewTransitions = (root.current.mode & HasViewTransitionMode) !== NoMode;
-  mayAnimateMoves = isCurrentRenderDeferred = false;
-  currentRoot = root;
-  uncommittedRenderIdBefore = lastUncommittedRenderId;
-  lastUncommittedRenderId = currentRenderId;
-  // A render that was given up can have left something.
-  forgetAttempt();
-}
-
-export function finishOnlyUpdate(): void {
-  currentRoot = null;
-  lastUncommittedRenderId = uncommittedRenderIdBefore;
-}
-
 // Called when a render starts. If it continues a paused one, returns that.
 export function startRender(
   root: FiberRoot,
   lanes: Lanes,
   entangledLanes: Lanes,
 ): PausedRender | null {
-  startOnlyUpdate(root, lanes);
-  mayAnimateMoves =
-    hasViewTransitions && includesOnlyViewTransitionEligibleLanes(lanes);
+  forgetComparisons();
+  currentRenderId = ++lastRenderId;
+  changeOfInstances = ++lastChange;
+  currentRootRenderLanes = lanes;
+  currentRoot = root;
+  uncommittedRenderIdBefore = lastUncommittedRenderId;
+  lastUncommittedRenderId = currentRenderId;
+  // A render that was given up can have left something.
+  forgetAttempt();
   isCurrentRenderDeferred = isDeferredRender(lanes, entangledLanes);
 
   const pausedRenders = root.pausedRenders;
@@ -1085,12 +925,6 @@ function resumePausedRender(
       connectToPermanent(work);
     });
     resumed.replacedWork.clear();
-    if (resumed.earlyRenders !== null) {
-      continueWithEarlyRenders(resumed.earlyRenders);
-      resumed.earlyRenders = null;
-    }
-    keptAdded = resumed.added;
-    resumed.added = null;
     markOutdatedReads(root, resumed);
     if (resumed.entangledLanes !== entangledLanes) {
       markDifferentUpdates(
@@ -1206,16 +1040,6 @@ function markOutdatedReadsInTree(
     if (hasOutdatedReads(node, changedContexts)) {
       markChanged(root, node, change);
     }
-    forEachDirectUpdate(node, (fiber, nextProps, work, addedOrRemoved) => {
-      if (addedOrRemoved === Added) {
-        if (hasOutdatedReadsInside(fiber, changedContexts)) {
-          // It was created with the old value, so its parent has to add it again.
-          markChanged(root, nextProps, change);
-        }
-      } else if (work !== null && hasOutdatedReads(work, changedContexts)) {
-        markChanged(root, fiber, change);
-      }
-    });
     if (includeShared) {
       let child = getFirstChildInFinishedTree(node);
       while (child !== null) {
@@ -1239,24 +1063,6 @@ function hasOutdatedReads(
   return (
     readsChangedContext(fiber, changedContexts) || readsChangedStore(fiber)
   );
-}
-
-// The same for a new node, and everything in it.
-function hasOutdatedReadsInside(
-  fiber: Fiber,
-  changedContexts: Set<ReactContext<any>>,
-): boolean {
-  if (hasOutdatedReads(fiber, changedContexts)) {
-    return true;
-  }
-  let child = fiber.child;
-  while (child !== null) {
-    if (hasOutdatedReadsInside(child, changedContexts)) {
-      return true;
-    }
-    child = child.sibling;
-  }
-  return false;
 }
 
 function readsChangedContext(
@@ -1403,35 +1209,11 @@ export function isPausedRenderId(id: number): boolean {
 }
 
 // Called when a component gets other work, but its parent may not get any.
-export function rememberReplacedWork(work: Fiber | null): void {
+function rememberReplacedWork(work: Fiber | null): void {
   const paused = work !== null ? getPausedRender(work.renderId) : null;
   if (work !== null && paused !== null) {
     paused.replacedWork.add(work);
   }
-}
-
-export function hasChildToReuse(current: Fiber): boolean {
-  return (
-    (childrenToReuse.size !== 0 && childrenToReuse.has(current)) ||
-    (mountsBehindFallback.size !== 0 && mountsBehindFallback.has(current))
-  );
-}
-
-// Whether something that a component rendered with has changed since. That's only
-// possible if the render was paused in between.
-export function isRenderOutdated(
-  current: Fiber,
-  work: Fiber,
-  since: number,
-): boolean {
-  const root = currentRoot;
-  if (root === null || (since === lastChange && resumedRender === null)) {
-    // Nothing was kept.
-    return false;
-  }
-  return (
-    readNodeChanges(root, current).self > since || isMountOutdated(work, since)
-  );
 }
 
 // The same for a component that mounts. If it got an update, that has nowhere to go, because
@@ -1441,7 +1223,7 @@ export function isRenderOutdated(
 // was kept behind a fallback asks hasDifferentContextInTree. The contexts are always
 // compared, because it can be in another place now, or what marked it as changed was a
 // render that didn't get to it and was thrown away.
-export function isMountOutdated(work: Fiber, since: number): boolean {
+function isMountOutdated(work: Fiber, since: number): boolean {
   return (
     gotUpdateBeforeMount(work) ||
     hasDifferentContext(work) ||
@@ -1463,7 +1245,7 @@ function hasWorkBehindFallback(work: Fiber): boolean {
   return (
     work.alternate === null &&
     (includesUpdate(work.lanes) ||
-      (work.lanes !== NoLanes && isEarlyRenderedType(work)))
+      (work.lanes !== NoLanes && isComponentFiber(work)))
   );
 }
 
@@ -1515,8 +1297,6 @@ function reuseOnlyChildren(
     // What's below it read the value from before.
     markOutdatedReadsInTree(root, child, new Set([child.type]), true);
   }
-  // The components that it updated without fibers don't have to render again either.
-  discardDirectUpdates(child);
   collectChildrenToReuse(child, parent);
 }
 
@@ -1636,20 +1416,6 @@ function isMountedNodeOutdated(node: Fiber, top: Fiber | null): boolean {
   );
 }
 
-function isMountedTreeOutdated(node: Fiber, top: Fiber | null): boolean {
-  if (isMountedNodeOutdated(node, top)) {
-    return true;
-  }
-  let child = node.child;
-  while (child !== null) {
-    if (isMountedTreeOutdated(child, top)) {
-      return true;
-    }
-    child = child.sibling;
-  }
-  return false;
-}
-
 // Called when a parent renders that something new was kept in. From here on, this render
 // continues with that.
 /** @noinline */
@@ -1670,10 +1436,7 @@ function continueWithMounts(
     const child = mounted[i];
     // It could be the other fiber of the parent.
     child.return = top;
-    if (
-      (child.mode & NotStartedMode) === NoMode ||
-      getEarlyRender(child) !== null
-    ) {
+    if ((child.mode & NotStartedMode) === NoMode) {
       mounts.set(getKeyOrIndex(child), child);
       nodes.push(child);
     }
@@ -1726,7 +1489,6 @@ export function mayReuseMountedChildren(returnFiber: Fiber): boolean {
   return (
     mountsToReuse.size !== 0 ||
     mountsBehindFallback.size !== 0 ||
-    keptAdded !== null ||
     // The content of a boundary can come from behind its last fallback.
     returnFiber.tag === OffscreenComponent
   );
@@ -1763,14 +1525,6 @@ export function reuseMountedChildren(
       if (mounted !== null) {
         continueWithMounts(root, parent, mounted, true);
       }
-    }
-  }
-  const allAdded = keptAdded;
-  if (allAdded !== null) {
-    const added = allAdded.get(parent);
-    if (added !== undefined) {
-      allAdded.delete(parent);
-      continueWithMounts(root, parent, Array.from(added.values()), false);
     }
   }
   if (mountsToReuse.size === 0) {
@@ -1944,8 +1698,10 @@ function canAddChildrenWithWork(
   return current !== null && canRenderPartialChildren(current, renderLanes);
 }
 
-// The children of the node that continues that were updated without a fiber, but need
-// one now, because something in them changed or has an update.
+// The children of a node that need a fiber after all, with what they render next.
+export type OutdatedChildren = Map<Fiber, {props: any, ref: any}>;
+
+// Those of the node that continues, because something in them changed or has an update.
 export let outdatedChildren: OutdatedChildren | null = null;
 
 function findOutdatedChildren(
@@ -1955,54 +1711,11 @@ function findOutdatedChildren(
   renderLanes: Lanes,
 ): OutdatedChildren | null {
   // If something was mounted since, it may read a context, and only know its old value.
-  // What read it before has a fiber, or is in the list.
+  // What read it before has a fiber.
   const mayHaveNewReader =
     readNodeChanges(root, getPermanentFiber(workInProgress)).below > since &&
     (hasChangedProvider() || providesChangedContext(workInProgress));
-  const unchangedParents: Set<Fiber> = new Set();
-  let outdated = takeOutdatedUpdates(workInProgress, update => {
-    const {fiber, child, change, props} = update;
-    const changes = readNodeChanges(root, child);
-    if (changes.self > since) {
-      return true;
-    }
-    if (changes.below <= since) {
-      return false;
-    }
-    if (
-      mayHaveNewReader ||
-      // Something in it may have an update that this render hasn't seen. What's in the
-      // list keeps its lanes until this commits, so it can also be only that.
-      includesSomeLane(child.lanes | child.childLanes, renderLanes) ||
-      // The same as gotUpdateBeforeMount, for everything in what's added.
-      (change === Added && includesUpdate(fiber.lanes | fiber.childLanes)) ||
-      // Whether something can be removed without a fiber, and what has to be cleaned up
-      // then, was decided by what was in it. An effect may have mounted in there since.
-      (change === Removed && readNodeChanges(root, fiber).below > since) ||
-      (change === Updated &&
-        fiber.tag === ContextProvider &&
-        readNodeChanges(root, fiber).below > since &&
-        // If it was removed since, it has no props anymore.
-        fiber.memoizedProps !== null &&
-        !hasSameValue(fiber.memoizedProps, props))
-    ) {
-      return true;
-    }
-    // What's around it isn't always in the list. If one of those changed or was removed,
-    // this update may be gone as well.
-    let node: Fiber | null = fiber;
-    while (node !== child) {
-      if (node === null || readNodeChanges(root, node).self > since) {
-        return true;
-      }
-      if (unchangedParents.has(node)) {
-        return false;
-      }
-      unchangedParents.add(node);
-      node = node.return;
-    }
-    return false;
-  });
+  let outdated: OutdatedChildren | null = null;
   const current = workInProgress.alternate;
   if (mayHaveNewReader && current !== null) {
     // The ones that the tree left out. It keeps those that it has.
@@ -2215,9 +1928,7 @@ export function getResumedWorkStatus(
   if (
     !canContinueInside(workInProgress) ||
     hasUnmountedInstance(workInProgress) ||
-    ((isShared ||
-      hasPartialChildren(workInProgress) ||
-      hasDirectUpdates(workInProgress)) &&
+    ((isShared || hasPartialChildren(workInProgress)) &&
       !canAddChildrenWithWork(workInProgress, renderLanes))
   ) {
     collectChildrenToReuse(workInProgress);
@@ -2239,10 +1950,8 @@ export function getResumedWorkStatus(
     (DidPropagateContext | Incomplete | ShouldCapture)
   );
   // It may have completed before. What its children did then doesn't count if they begin
-  // again, only what's in the list. The rest is found out when it completes.
-  workInProgress.subtreeFlags &= hasDirectUpdates(workInProgress)
-    ? StaticMask | Snapshot
-    : NoFlags;
+  // again. It's found out when it completes.
+  workInProgress.subtreeFlags = NoFlags;
   while (child !== null) {
     keptFibers.add(child);
     if (lastRendered !== undefined && !renderedAt.has(child)) {

@@ -26,13 +26,6 @@ export const SuspenseyImagesMode = /*            */ 0b0100000;
 export const PartialChildrenMode = /*            */ 0b1000000;
 // There's a ViewTransition somewhere below. It's not reset if that unmounts.
 export const HasViewTransitionMode = /*         */ 0b10000000;
-// It's an element that can't be updated without a fiber, because of something in
-// it. See ReactFiberDirectUpdates.
-export const NeedsFiberMode = /*               */ 0b100000000;
-// The same, but only for the next time it's compared. Either an element around it
-// was compared already, so what's in it doesn't have to be compared again, or
-// something in it was added, removed or moved the last time.
-export const NeedsFiberOnceMode = /*          */ 0b1000000000;
 // Only for the fibers of a render that may continue later, see ReactFiberPausedRender.
 // This one began but didn't complete.
 export const IncompleteMode = /*             */ 0b10000000000;
@@ -42,9 +35,4 @@ export const NotStartedMode = /*            */ 0b100000000000;
 // queues, see finishQueueingConcurrentUpdates.
 export const ParentsMarkedMode = /*        */ 0b1000000000000;
 export const ModesOfOneFiber: TypeOfMode =
-  IncompleteMode |
-  NotStartedMode |
-  PartialChildrenMode |
-  HasViewTransitionMode |
-  NeedsFiberMode |
-  NeedsFiberOnceMode;
+  IncompleteMode | NotStartedMode | PartialChildrenMode | HasViewTransitionMode;

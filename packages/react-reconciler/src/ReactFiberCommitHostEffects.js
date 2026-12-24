@@ -19,7 +19,6 @@ import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 
 import {
-  ClassComponent,
   HostRoot,
   HostComponent,
   HostHoistable,
@@ -28,16 +27,8 @@ import {
   HostPortal,
   DehydratedFragment,
   ActivityComponent,
-  SuspenseComponent,
 } from './ReactWorkTags';
-import {
-  ContentReset,
-  NoFlags,
-  Hydrating,
-  Placement,
-  Snapshot,
-  Update,
-} from './ReactFiberFlags';
+import {ContentReset, NoFlags, Hydrating, Placement} from './ReactFiberFlags';
 import {
   supportsMutation,
   supportsResources,
@@ -68,60 +59,17 @@ import {
   releaseSingletonInstance,
   isSingletonScope,
 } from './ReactFiberConfig';
-import type {ListedUpdate} from './ReactFiberDirectUpdates';
+import {needsHostUpdate} from './ReactFiberHostUpdate';
 import {
-  Added,
-  Moved,
-  Reindexed,
-  Removed,
-  Suspended,
-  getAddedStaticFlags,
-  getFirstUpdate,
-  needsHostUpdate,
-} from './ReactFiberDirectUpdates';
-import {
-  commitAdded,
-  commitIndexes,
-  commitMoved,
-  commitRemoved,
-} from './ReactFiberDirectChildren';
-import {
-  commitClassSnapshot,
   commitHookEffectListMount,
   commitHookEffectListUnmount,
   commitHookLayoutUnmountEffects,
-  safelyDetachRef,
 } from './ReactFiberCommitEffects';
 import {
   HasEffect as HookHasEffect,
   Insertion as HookInsertion,
   Layout as HookLayout,
 } from './ReactHookEffectTags';
-import {logComponentEffect} from './ReactFiberPerformanceTrack';
-import {
-  componentEffectDuration,
-  componentEffectEndTime,
-  componentEffectErrors,
-  componentEffectSpawnedUpdate,
-  componentEffectStartTime,
-  popComponentEffectDidSpawnUpdate,
-  popComponentEffectDuration,
-  popComponentEffectErrors,
-  popComponentEffectStart,
-  pushComponentEffectDidSpawnUpdate,
-  pushComponentEffectDuration,
-  pushComponentEffectErrors,
-  pushComponentEffectStart,
-} from './ReactProfilerTimer';
-import {NoMode, ProfileMode} from './ReactTypeOfMode';
-import {
-  enableComponentPerformanceTrack,
-  enableProfilerCommitHooks,
-  enableProfilerTimer,
-} from 'shared/ReactFeatureFlags';
-import {commitSuspended} from './ReactFiberCommitWork';
-import {commitEarlyRender} from './ReactFiberEarlyRender';
-import {discardBehindFallback} from './ReactFiberPausedRender';
 import {
   getFirstChildInFinishedTree,
   getPermanentFiber,
@@ -234,70 +182,6 @@ export function commitHostUpdate(
   }
 }
 
-/** @noinline */
-function addStaticFlags(
-  leaf: Fiber,
-  addedFlags: Flags,
-  permanentParent: Fiber | null,
-): void {
-  leaf.flags |= addedFlags;
-  let parent = leaf.return;
-  while (parent !== null && parent !== permanentParent) {
-    parent.subtreeFlags |= addedFlags;
-    parent = parent.return;
-  }
-}
-
-function commitDirectUpdate(
-  leaf: Fiber,
-  nextProps: any,
-  work: Fiber | null,
-  nextRef: any,
-  isHidden: boolean,
-  permanentParent: Fiber | null,
-): void {
-  const addedFlags =
-    work !== null || nextRef !== undefined
-      ? getAddedStaticFlags(leaf, work, nextRef)
-      : NoFlags;
-  if (addedFlags !== NoFlags) {
-    addStaticFlags(leaf, addedFlags, permanentParent);
-  }
-  if (leaf.tag === HostText) {
-    commitHostTextUpdate(leaf, nextProps, leaf.memoizedProps);
-  } else if (leaf.tag === HostComponent) {
-    if (nextRef !== undefined && !isHidden) {
-      safelyDetachRef(leaf, leaf.return);
-    }
-    commitHostUpdate(leaf, nextProps, leaf.memoizedProps);
-  } else if (work !== null) {
-    if (leaf.tag === ClassComponent && nextRef !== undefined && !isHidden) {
-      safelyDetachRef(leaf, leaf.return);
-    }
-    commitEarlyRender(leaf, work, permanentParent);
-  } else if (leaf.tag === SuspenseComponent) {
-    discardBehindFallback(leaf);
-  }
-  if (nextRef !== undefined) {
-    leaf.ref = nextRef;
-  }
-  // There's no other fiber for this commit, and effects can look at the props.
-  leaf.pendingProps = nextProps;
-  leaf.memoizedProps = nextProps;
-  if (
-    work !== null &&
-    leaf.tag !== ClassComponent &&
-    hasEffectsInPhase(work, Update)
-  ) {
-    commitEffects(leaf, work, commitHookMutationEffects);
-  }
-}
-
-// The flags are those of the fiber that it rendered with.
-export function hasEffectsInPhase(work: Fiber, flag: Flags): boolean {
-  return (work.flags & flag) !== NoFlags;
-}
-
 // Parents and siblings can call these in an effect, so they change before anything else.
 export function commitEffectEvents(finishedWork: Fiber): void {
   const updateQueue: FunctionComponentUpdateQueue | null =
@@ -307,20 +191,6 @@ export function commitEffectEvents(finishedWork: Fiber): void {
     for (let i = 0; i < eventPayloads.length; i++) {
       const {ref, nextImpl} = eventPayloads[i];
       ref.impl = nextImpl;
-    }
-  }
-}
-
-// Called before the children of the finished work commit.
-export function commitDirectEffectEvents(first: ListedUpdate | null): void {
-  for (let update = first; update !== null; update = update.next) {
-    const {work} = update;
-    if (
-      work !== null &&
-      work.tag !== ClassComponent &&
-      hasEffectsInPhase(work, Update)
-    ) {
-      commitEffectEvents(work);
     }
   }
 }
@@ -339,91 +209,6 @@ export function commitHookMutationEffects(finishedWork: Fiber): void {
     finishedWork.return,
     HookLayout | HookHasEffect,
   );
-}
-
-export function commitEffects(
-  leaf: Fiber,
-  // It has the previous props and state once this commits.
-  previous: Fiber,
-  commit: (leaf: Fiber, previous: Fiber) => void,
-): void {
-  if (
-    !enableProfilerTimer ||
-    !enableProfilerCommitHooks ||
-    (leaf.mode & ProfileMode) === NoMode
-  ) {
-    commit(leaf, previous);
-    return;
-  }
-  const prevEffectStart = pushComponentEffectStart();
-  const prevEffectDuration = pushComponentEffectDuration();
-  const prevEffectErrors = pushComponentEffectErrors();
-  const prevEffectDidSpawnUpdate = pushComponentEffectDidSpawnUpdate();
-  commit(leaf, previous);
-  if (
-    enableComponentPerformanceTrack &&
-    componentEffectStartTime >= 0 &&
-    componentEffectEndTime >= 0 &&
-    (componentEffectSpawnedUpdate || componentEffectDuration > 0.05)
-  ) {
-    logComponentEffect(
-      leaf,
-      componentEffectStartTime,
-      componentEffectEndTime,
-      componentEffectDuration,
-      componentEffectErrors,
-    );
-  }
-  popComponentEffectStart(prevEffectStart);
-  popComponentEffectDuration(prevEffectDuration);
-  popComponentEffectErrors(prevEffectErrors);
-  popComponentEffectDidSpawnUpdate(prevEffectDidSpawnUpdate);
-}
-
-// Commits those from `first` on that are in children before the given index, and
-// returns where to continue.
-export function commitDirectUpdates(
-  finishedWork: Fiber,
-  first: ListedUpdate | null,
-  beforeIndex: number,
-  // Then its refs are detached already.
-  isHidden: boolean,
-): ListedUpdate | null {
-  const permanentParent = finishedWork.alternate;
-  let update = first;
-  while (update !== null && update.child.index < beforeIndex) {
-    const {fiber, props} = update;
-    switch (update.change) {
-      case Added:
-        commitAdded(fiber, props, permanentParent);
-        break;
-      case Removed:
-        commitRemoved(fiber, props, permanentParent);
-        break;
-      case Reindexed:
-        commitIndexes(props);
-        break;
-      case Moved:
-        commitMoved(fiber);
-        break;
-      case Suspended:
-        commitSuspended(fiber, props, update);
-        break;
-      default:
-        // Its next props are in the fiber then. DevTools compares them with these.
-        update.props = fiber.memoizedProps;
-        commitDirectUpdate(
-          fiber,
-          props,
-          update.work,
-          update.ref,
-          isHidden,
-          permanentParent,
-        );
-    }
-    update = update.next;
-  }
-  return update;
 }
 
 export function commitHostTextUpdate(
@@ -685,30 +470,6 @@ export function resetInsertionPoints(): void {
   emptySiblingTargets = null;
 }
 
-// Calls getSnapshotBeforeUpdate for everything in the list from `first` on that comes
-// before a child, and returns where to continue.
-export function commitDirectSnapshots(
-  first: ListedUpdate | null,
-  beforeIndex: number,
-): ListedUpdate | null {
-  let update = first;
-  while (update !== null && update.child.index < beforeIndex) {
-    const {work} = update;
-    if (work !== null && (work.flags & Snapshot) !== NoFlags) {
-      work.memoizedProps = update.props;
-      commitClassSnapshot(work, update.fiber);
-    }
-    update = update.next;
-  }
-  return update;
-}
-
-export function getFirstSnapshot(finishedWork: Fiber): ListedUpdate | null {
-  return (finishedWork.subtreeFlags & Snapshot) !== NoFlags
-    ? getFirstUpdate(finishedWork)
-    : null;
-}
-
 // Finds the closest fiber, starting with this one, whose node has the nodes of its children.
 export function getHostParent(fiber: Fiber | null): Fiber | null {
   let parent = fiber;
@@ -785,7 +546,7 @@ function insertOrAppendPlacementNode(
   }
 }
 
-function commitPlacement(finishedWork: Fiber, hasMoved: boolean): void {
+function commitPlacement(finishedWork: Fiber): void {
   if (!supportsMutation) {
     commitUninsertedPlacement(finishedWork);
     return;
@@ -807,7 +568,7 @@ function commitPlacement(finishedWork: Fiber, hasMoved: boolean): void {
     // Clear ContentReset from the effect tag
     hostParent.flags &= ~ContentReset;
   }
-  isMoving = hasMoved || finishedWork.alternate !== null;
+  isMoving = finishedWork.alternate !== null;
   // We only have the top Fiber that was inserted but we need to recurse down its
   // children to find all the terminal nodes.
   insertOrAppendPlacementNode(
@@ -851,16 +612,12 @@ export function commitUninsertedPlacement(finishedWork: Fiber): void {
 }
 
 /** @noinline */
-export function commitHostPlacement(
-  finishedWork: Fiber,
-  // Whether it moved without a fiber.
-  hasMoved: boolean,
-) {
+export function commitHostPlacement(finishedWork: Fiber) {
   try {
     if (__DEV__) {
-      runWithFiberInDEV(finishedWork, commitPlacement, finishedWork, hasMoved);
+      runWithFiberInDEV(finishedWork, commitPlacement, finishedWork);
     } else {
-      commitPlacement(finishedWork, hasMoved);
+      commitPlacement(finishedWork);
     }
   } catch (error) {
     captureCommitPhaseError(finishedWork, finishedWork.return, error);

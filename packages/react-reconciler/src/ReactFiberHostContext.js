@@ -82,25 +82,6 @@ function pushHostContainer(fiber: Fiber, nextRootInstance: Container): void {
   push(contextStackCursor, nextRootContext, fiber);
 }
 
-// What the stack has here is replaced while something is added, because its parents have no
-// fiber in this render.
-export type HostPosition = {
-  container: Container | null,
-  context: HostContext | null,
-};
-
-export function getHostPosition(): HostPosition {
-  return {
-    container: rootInstanceStackCursor.current,
-    context: contextStackCursor.current,
-  };
-}
-
-export function setHostPosition({container, context}: HostPosition): void {
-  rootInstanceStackCursor.current = container;
-  contextStackCursor.current = context;
-}
-
 function popHostContainer(fiber: Fiber) {
   pop(contextStackCursor, fiber);
   pop(contextFiberStackCursor, fiber);
