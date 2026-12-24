@@ -39,7 +39,7 @@ Every performance number of [this branch](BRANCH.md), compared with React today,
 | [Small updates](#small-updates) | 53 small cases: one update, click or key | 23 | 🟢 42, 🔴 6, ⚪ 5 | 🟢 34, 🔴 7, ⚪ 12 | 🟢 19, 🔴 2, ⚪ 32 |
 | [Long lists](#long-lists-and-big-pages) | 27 things in lists of up to 16,000 rows | 17 and 25 | Mostly 🟢, up to 400x. 🔴 13% slower: 100 chains of 300 nested components | Not measured | Not measured |
 | [Memory](#memory-and-size) | 10,000 rows, and an ordinary page | 25 | 🟢 9 to 42% less with 10,000 rows, 🔴 4% more in an ordinary page | Not measured | Not measured |
-| [Size](#memory-and-size) | `react-dom/client` in a small app, gzipped | 25 | 🔴 13% larger with `createRoot`, 🔴 22% with `hydrateRoot` | The same file | The same file |
+| [Size](#memory-and-size) | `react-dom/client` in a small app, gzipped | 27 | 🔴 14% larger with `createRoot`, 🔴 23% with `hydrateRoot` | The same file | The same file |
 
 **In short:** small updates and long lists are mostly faster. An ordinary app is mostly slower the first time that something happens: opening it, the first click and going to another page take about 3 to 14% longer until React is done, which is 1 to 3 ms on a fast Mac. React is larger, so [a first visit takes longer too](#does-the-larger-bundle-matter).
 
@@ -661,7 +661,7 @@ This is [release 25](https://github.com/sebmck/react/releases/tag/one-update-pat
 | --- | --- |
 | **This branch** | [Release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) |
 | **React today** | `main` at b8346a2, stable, production |
-| **Size** | All the JavaScript of [an app that only calls `createRoot`](fixtures/update-bench/src/size-app.js), or `hydrateRoot`, bundled and minified with esbuild, then gzipped at level 9. It’s exact, so there’s only one run |
+| **Size** | All the JavaScript of [an app that only calls `createRoot`](fixtures/update-bench/src/size-app.js), or `hydrateRoot`, bundled and minified with Rolldown 1.5.1, which Vite 8 uses, then gzipped at level 9. React today is npm's 19.3.1. Until December 23, this was esbuild and React's `main`, where React today has 68.8 KB. It’s exact, so there’s only one run |
 | **Memory** | What’s left in Chrome’s JavaScript memory after collecting garbage. The elements of the page aren’t in it, they’re the same in both |
 | **Machine and browser** | The Mac, Chromium 161 without a window |
 | **Runs** | 5 for memory |
@@ -674,7 +674,7 @@ This is [release 25](https://github.com/sebmck/react/releases/tag/one-update-pat
   <img alt="Memory and size: this branch compared to React today" src="branch-graphs/cost-light.png">
 </picture>
 
-This is [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) against React’s `main` at b8346a2.
+This is [release 27](https://github.com/sebmck/react/releases/tag/one-update-path-3e18c04463) and [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) against React’s `main` at b8346a2.
 
 <!-- /graph cost -->
 
@@ -874,7 +874,7 @@ The first row is what kind of work it is, and the second which function it was f
 
 **It didn't grow because of leftovers.** We left out one condition, branch, call or statement of the core at a time, 8,437 in all, and random apps looked for a difference. The largest one that nobody missed is 138 bytes, and it's there for speed. So React only gets clearly smaller if a feature goes.
 
-**What each part is worth.** An app that uses `hydrateRoot` is about 12 KB larger than with React today. We took out one part after the other and built it again, to see what each costs and what gets slower without it. "Work" is the number of instructions, not time. The parts share code, so they don't add up exactly.
+**What each part is worth.** An app that uses `hydrateRoot` is 15.6 KB larger than with React today in [release 27](https://github.com/sebmck/react/releases/tag/one-update-path-3e18c04463). In release 18, it was about 12 KB. We took out one part after the other and built it again, to see what each costs and what gets slower without it. "Work" is the number of instructions, not time. The parts share code, so they don't add up exactly.
 
 | Part | Size | Without it |
 | --- | --- | --- |
@@ -1074,8 +1074,6 @@ This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-pat
 
 This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f) against React’s `main` at b8346a2.
 
-**Moving the mouse takes much more than React's part.** The two rows above leave out what the browser needs, and a script sends the events. With a real mouse and the browser's work, each new element under it takes 105 to 132 µs in Chromium with release 26, and 153 to 161 with React today. So that's 1.2 to 1.5 times as fast, not 2.8. In Firefox, it's 171 to 205 instead of 216 to 225. If a script sends the events there and every element has `onMouseEnter`, release 26 is about 20% slower than React today. In Safari's engine, a real mouse takes 105 to 131 µs instead of 150 to 161, so it's 1.2 to 1.5 times as fast there too. That's from 15 rounds in Chromium and WebKit, and 9 in Firefox, on our server.
-
 **An ordinary app on a slow processor: until people see it**
 
 | | React today | This branch | Change |
@@ -1207,14 +1205,16 @@ This is [release 25](https://github.com/sebmck/react/releases/tag/one-update-pat
 
 | | React today | This branch | Change |
 | --- | --- | --- | --- |
-| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 68.8 KB | 83.8 KB | 🔴 22% larger |
-| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 68.8 KB | 77.7 KB | 🔴 13% larger |
+| react-dom/client with hydrateRoot. The stable build in an app, minified and gzipped | 67.2 KB | 82.8 KB | 🔴 23% larger |
+| react-dom/client with createRoot. The stable build in an app, minified and gzipped | 67.1 KB | 76.8 KB | 🔴 14% larger |
 | Memory of an ordinary page. After 200 updates | 2.55 MB | 2.66 MB | 🔴 4% more |
 | Memory after 10 interruptions. 10,000 rows | 21.4 MB | 19.5 MB | 🟢 9% less |
 | Memory after an update. 10,000 rows | 21.1 MB | 12.3 MB | 🟢 42% less |
 
-This is [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) against React’s `main` at b8346a2.
+This is [release 27](https://github.com/sebmck/react/releases/tag/one-update-path-3e18c04463) and [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67) against React’s `main` at b8346a2.
 
 </details>
 
 <!-- /numbers -->
+
+**Moving the mouse takes much more than React's part.** The two rows above leave out what the browser needs, and a script sends the events. With a real mouse and the browser's work, each new element under it takes 105 to 132 µs in Chromium with release 26, and 153 to 161 with React today. So that's 1.2 to 1.5 times as fast, not 2.8. In Firefox, it's 171 to 205 instead of 216 to 225. If a script sends the events there and every element has `onMouseEnter`, release 26 is about 20% slower than React today. In Safari's engine, a real mouse takes 105 to 131 µs instead of 150 to 161, so it's 1.2 to 1.5 times as fast there too. That's from 15 rounds in Chromium and WebKit, and 9 in Firefox, on our server.
