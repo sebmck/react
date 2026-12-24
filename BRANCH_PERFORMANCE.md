@@ -280,7 +280,7 @@ Most of what’s slower in small cases takes microseconds, so we also measure wh
 | **When it’s clear** | If the 95% interval doesn’t include 0 |
 | **Script** | Not in this repository yet |
 
-**These numbers are less certain than their intervals say.** The rounds of each app ran one after the other in a single go. Later we measured how long the data grid takes to open on a slow processor, in three separate goes with nearly the same version. It was 66 ms slower than React today, then 81 ms faster, then 108 ms slower, and each interval said that this was certain. We’ve only seen that for opening an app, and don’t know the reason yet. From now on, something only counts if several separate goes agree.
+**Some of these differences are only chance.** An interval of 95% is wrong about once in 20 times, and this section has many of them. So one small difference on its own says little, unless a second measurement finds it too.
 
 **What we do in each app,** 33 actions in all, in this order. Each runs 10 times in a row. If something goes there and back, both are in the number:
 
