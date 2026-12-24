@@ -32,6 +32,20 @@ FAST=1 yarn build-react /tmp/after
 
 `yarn pack-react /tmp/packages` builds the stable channel instead, and packs `react` and `react-dom` for an app to install. It also makes a package `@types/react` for them, from the published one. `yarn pack-devtools /tmp/packages` makes the React DevTools extension for them, for Chrome and Firefox.
 
+### Parallel compilation of the DOM client
+
+For a production browser build, try separating independent functions from the renderer. With module preloads the browser can compile the app, renderer and helpers at the same time. This trades extra requests and some additional JavaScript for a shorter wait on machines with spare cores. The default build still bundles the client in one file.
+
+```sh
+CHANNEL=stable yarn build-react /tmp/before
+CHANNEL=stable SPLIT_DOM_CLIENT=1 yarn build-react /tmp/after
+BROWSER=firefox SPLIT_DOM_CLIENT=1 ROUNDS=12 yarn scenarios /tmp/before /tmp/after --only open
+```
+
+At build time `SPLIT_DOM_CLIENT=1` generates a separate helper module for the production ES module entry. CommonJS and development entries stay the same. When running `scenarios`, the flag tells Rolldown to put the renderer in its own chunk in **every** build and to keep the helpers separate when present. This requires external scripts. The fixture warms the HTTP cache first and starts the timer before attaching any module preload links. Omit the flag from `scenarios` to measure a single application bundle.
+
+In a Rolldown app, use the two `output.codeSplitting.groups` rules in [bundle-app.js](bundle-app.js). Serve the emitted chunks alongside the entry and add `<link rel="modulepreload">` links for the entry's static dependencies, largest first. Use the generated URLs from the build manifest. Without those rules a bundler can merge the modules again. Check the timing on the devices and networks you support.
+
 ## Scripts
 
 Each takes the folders of the builds. The first is what the others are compared to.

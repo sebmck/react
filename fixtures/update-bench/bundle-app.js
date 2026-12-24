@@ -17,7 +17,7 @@ const DEFINE = {'process.env.NODE_ENV': '"production"'};
 // Each returns the script, and whether it's a module.
 const BUNDLERS = {
   // What Vite 8 uses. It makes modules.
-  async rolldown(folder, input, minify) {
+  async rolldown(folder, input, minify, splitDOMClient) {
     const {rolldown} = await import('rolldown');
     const bundle = await rolldown({
       input,
@@ -35,8 +35,39 @@ const BUNDLERS = {
         ],
       },
     });
-    const {output} = await bundle.generate({format: 'esm', minify});
+    const {output} = await bundle.generate({
+      format: 'esm',
+      minify,
+      codeSplitting: splitDOMClient
+        ? {
+            groups: [
+              {
+                name: 'helpers',
+                test: /react-dom-client\.helpers\.production\.js$/,
+                priority: 1,
+              },
+              {
+                name: 'renderer',
+                test: /react-dom-client(?:\.exports)?\.production\.js$/,
+              },
+            ],
+          }
+        : undefined,
+    });
     await bundle.close();
+    if (splitDOMClient) {
+      const chunks = {};
+      output.forEach(chunk => {
+        if (!chunk.isEntry) {
+          chunks['/' + chunk.fileName] = chunk.code;
+        }
+      });
+      return {
+        text: output.find(chunk => chunk.isEntry).code,
+        isModule: true,
+        chunks,
+      };
+    }
     if (output.length !== 1) {
       throw new Error(`Expected one file, but there are ${output.length}.`);
     }
@@ -68,13 +99,20 @@ const BUNDLERS = {
 };
 
 // Bundles a file of this fixture with the React of one build, in BUNDLER or Rolldown.
-async function bundleApp(build, file, {minify = true} = {}) {
-  const bundler = process.env.BUNDLER;
+async function bundleApp(
+  build,
+  file,
+  {minify = true, splitDOMClient = false} = {}
+) {
+  const bundler = process.env.BUNDLER ?? 'rolldown';
+  if (splitDOMClient && bundler !== 'rolldown') {
+    throw new Error('SPLIT_DOM_CLIENT requires Rolldown.');
+  }
   if (bundler === 'esbuild') {
     const {text} = await bundleWithBuild(build, file, {minify});
     return {text, isModule: false};
   }
-  const bundle = BUNDLERS[bundler ?? 'rolldown'];
+  const bundle = BUNDLERS[bundler];
   if (bundle === undefined) {
     throw new Error(`BUNDLER is rolldown, webpack or esbuild, not ${bundler}.`);
   }
@@ -102,7 +140,7 @@ async function bundleApp(build, file, {minify = true} = {}) {
       loader: {'.js': 'jsx'},
       define: DEFINE,
     });
-    return await bundle(folder, input, minify);
+    return await bundle(folder, input, minify, splitDOMClient);
   } finally {
     fs.rmSync(folder, {recursive: true, force: true});
   }

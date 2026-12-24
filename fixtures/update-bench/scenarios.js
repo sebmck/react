@@ -7,6 +7,7 @@
 //
 //   CPU=6        Make the processor that many times slower, like a slow phone's.
 //   BUNDLER=webpack  Or esbuild. It's rolldown otherwise, like in a new app with Vite.
+//   SPLIT_DOM_CLIENT=1  Bundle the renderer separately and preload its modules.
 //   INLINE=1     Put the script into the page as text. Then the browser compiles all of
 //                it while the page waits. With a URL it does most of that on another thread.
 //   ROUNDS=9     How often to run each scenario with each build. Always in a new
@@ -86,9 +87,23 @@ const STYLES = `
 
 // Runs in the page. The script of the app is there, but the browser hasn't seen it
 // yet, like for someone who opens the app for the first time.
-async function runInPage(name, isInline, isModule) {
+async function runInPage(name, isInline, isModule, chunks) {
   try {
     const code = await (await fetch('/app.js')).text();
+    // As for the entry, warm only the HTTP cache before the clock starts.
+    // Module preloads can start compilation, so attach them inside the timer.
+    const links = [];
+    if (chunks.length > 0) {
+      await Promise.all(
+        chunks.map(async url => (await fetch(url)).arrayBuffer())
+      );
+      chunks.forEach(url => {
+        const link = document.createElement('link');
+        link.rel = 'modulepreload';
+        link.href = url;
+        links.push(link);
+      });
+    }
     await new Promise(resolve => setTimeout(resolve, 200));
     window.gc?.({type: 'minor', execution: 'sync'});
     const script = document.createElement('script');
@@ -120,7 +135,7 @@ async function runInPage(name, isInline, isModule) {
       setInterval(click, 10);
     }
     const start = performance.now();
-    document.head.append(script);
+    document.head.append(...links, script);
     await hasLoaded;
     const loaded = performance.now() - start;
     let result;
@@ -150,11 +165,17 @@ async function runInPage(name, isInline, isModule) {
 async function runPageScenario(name, scripts, serverHTML) {
   const content = NEEDS_HTML.includes(name) ? serverHTML : '';
   const script = name === 'load' ? scripts.react : scripts.app;
+  const chunks = script.chunks ?? {};
+  // Give the largest dependency a head start.
+  const paths = Object.keys(chunks).sort(
+    (a, b) => chunks[b].length - chunks[a].length
+  );
   return runInPlainBrowser(
     {
       '/': `<!doctype html><html><head><style>${STYLES}</style></head><body>
         <div id="root">${content}</div>
-        <script>(${runInPage})(${JSON.stringify(name)}, ${IS_INLINE}, ${script.isModule})</script></body></html>`,
+        <script>(${runInPage})(${JSON.stringify(name)}, ${IS_INLINE}, ${script.isModule}, ${JSON.stringify(paths)})</script></body></html>`,
+      ...chunks,
       '/app.js': script.text,
     },
     {slowdown: CPU, flags: BROWSER_FLAGS}
@@ -191,10 +212,14 @@ async function bundleScripts(build, isDevelopment) {
     );
     return {app: {text, isModule: false}};
   }
+  const splitDOMClient = process.env.SPLIT_DOM_CLIENT === '1';
+  if (splitDOMClient && IS_INLINE) {
+    throw new Error('SPLIT_DOM_CLIENT requires external scripts.');
+  }
   return {
-    app: await bundleApp(build, 'src/scenarios-app.js'),
+    app: await bundleApp(build, 'src/scenarios-app.js', {splitDOMClient}),
     // What an app gets that only uses createRoot, like in size.js.
-    react: await bundleApp(build, 'src/size-app.js'),
+    react: await bundleApp(build, 'src/size-app.js', {splitDOMClient}),
   };
 }
 
