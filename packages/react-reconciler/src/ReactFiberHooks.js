@@ -1099,13 +1099,16 @@ function getNextHook(): Hook {
   isReusedHook = hook !== null;
   isNewHook = false;
   if (hook === null) {
-    hook = createHook();
     if (nextCurrentHook !== null) {
-      hook.memoizedState = nextCurrentHook.memoizedState;
-      hook.baseState = nextCurrentHook.baseState;
-      hook.baseQueue = nextCurrentHook.baseQueue;
-      hook.queue = nextCurrentHook.queue;
+      hook = {
+        memoizedState: nextCurrentHook.memoizedState,
+        baseState: nextCurrentHook.baseState,
+        baseQueue: nextCurrentHook.baseQueue,
+        queue: nextCurrentHook.queue,
+        next: null,
+      };
     } else if (isMounting()) {
+      hook = createHook();
       isNewHook = true;
     } else if (current === null) {
       // It rendered more hooks when it rendered again than it did the first time.
