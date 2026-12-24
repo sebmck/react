@@ -7,6 +7,7 @@
  * @flow
  */
 
+import pushTransitionType from 'shared/pushTransitionType';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {SuspenseState} from './ReactFiberSuspenseComponent';
 import type {HeldLaneStorage} from './ReactFiberLaneStorage';
@@ -1237,10 +1238,7 @@ function mergeTransitionTypes(
 ): TransitionTypes {
   const mergedTypes = existingTypes === null ? [] : existingTypes;
   for (let i = 0; i < newTypes.length; i++) {
-    const transitionType = newTypes[i];
-    if (mergedTypes.indexOf(transitionType) === -1) {
-      mergedTypes.push(transitionType);
-    }
+    pushTransitionType(mergedTypes, newTypes[i]);
   }
   return mergedTypes;
 }

@@ -762,6 +762,32 @@ describe('ReactDOMViewTransition', () => {
       expect(refs[4].name).toBe('b');
     });
 
+    it('preserves first occurrence order for many nested transition types', async () => {
+      const calls = [];
+      const start = document.startViewTransition;
+      document.startViewTransition = function (options) {
+        calls.push(options.types);
+        return start.call(this, options);
+      };
+      const root = ReactDOMClient.createRoot(container);
+      const types = Array.from({length: 64}, (_, i) => 'type' + i);
+      await act(() =>
+        startTransition(() => {
+          types.slice(0, 32).forEach(React.addTransitionType);
+          startTransition(() => {
+            types.forEach(React.addTransitionType);
+            root.render(
+              <ViewTransition>
+                <p>new</p>
+              </ViewTransition>,
+            );
+          });
+          types.slice().reverse().forEach(React.addTransitionType);
+        }),
+      );
+      expect(calls).toEqual([types]);
+    });
+
     it('uses the classes of all types of a transition', async () => {
       const classNames = [];
       const measure = Element.prototype.getBoundingClientRect;

@@ -7,6 +7,7 @@
  * @flow
  */
 
+import pushTransitionType from 'shared/pushTransitionType';
 import type {FiberRoot} from './ReactInternalTypes';
 import type {GestureOptions} from 'shared/ReactTypes';
 import type {GestureTimeline, RunningViewTransition} from './ReactFiberConfig';
@@ -112,10 +113,7 @@ export function startScheduledGesture(
           scheduledTypes = prev.types = [];
         }
         for (let i = 0; i < transitionTypes.length; i++) {
-          const transitionType = transitionTypes[i];
-          if (scheduledTypes.indexOf(transitionType) === -1) {
-            scheduledTypes.push(transitionType);
-          }
+          pushTransitionType(scheduledTypes, transitionTypes[i]);
         }
       }
       return prev;
