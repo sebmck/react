@@ -564,11 +564,11 @@
       "finalizeInitialChildren",
       "markCloned"
     ],
-    "createUnconnectedWork": [
-      "markFiberOwner"
-    ],
     "createWorkInProgress": [
-      "createUnconnectedWork"
+      "createWorkInProgressWithLinks"
+    ],
+    "createWorkInProgressWithLinks": [
+      "markFiberOwner"
     ],
     "deleteRemainingChildren": [
       "deleteChild"
@@ -807,9 +807,6 @@
     ],
     "getNextLanesToFlushSync": [
       "getLanesOfEqualOrHigherPriority"
-    ],
-    "getNextProps": [
-      "isText"
     ],
     "getOldestTransitionLane": [
       "pickArbitraryLaneIndex"
@@ -1110,9 +1107,7 @@
       "updateChild"
     ],
     "reconcileChildrenInPlace": [
-      "compareWithProps",
       "disconnectUnusedWork",
-      "getNextProps",
       "hasChangedProvider",
       "hasChildrenInSamePlaces",
       "includesSomeLane",
@@ -1351,7 +1346,6 @@
     "canSkipUpdate",
     "checkDidRenderIdHook",
     "checkIsRendering",
-    "compareWithProps",
     "completeWork",
     "continueWith",
     "createHook",
@@ -1364,7 +1358,6 @@
     "getChildHostContextProd",
     "getCurrentFiber",
     "getLanesInSameGroups",
-    "getNextProps",
     "getOwnHostContext",
     "getWaitingLanes",
     "holdLanes",
@@ -1380,7 +1373,6 @@
     "rendersNothing",
     "resetContextDependencies",
     "resetHydrationState",
-    "reuseChild",
     "startCheckingTexts",
     "suspendIfUpdateReadFromEntangledAsyncAction",
     "unsuspendLanes",

@@ -134,39 +134,35 @@ function createFiber(
   elementType: any,
   type: any,
 ): Fiber {
+  // Keep the links, props and flags used on every traversal together in
+  // the first slots. SpiderMonkey stores later fields out of line.
   const fiber: Fiber = {
-    // Instance
     tag,
-    key,
-    elementType,
     type,
     stateNode: null,
 
-    // Fiber
     return: null,
     child: null,
     sibling: null,
-    index: 0,
-
-    ref: null,
+    alternate: null,
 
     pendingProps,
     memoizedProps: null,
-    updateQueue: null,
-    memoizedState: null,
-    dependencies: null,
-
     mode: mode & ~ModesOfOneFiber,
-
-    // Effects
     flags: NoFlags,
     subtreeFlags: NoFlags,
-    deletions: null,
-
     lanes: getLanesForFiber(lanes),
     childLanes: NoLanes,
 
-    alternate: null,
+    key,
+    elementType,
+    index: 0,
+    ref: null,
+
+    updateQueue: null,
+    memoizedState: null,
+    dependencies: null,
+    deletions: null,
     renderId: currentRenderId,
   };
   return addDevelopmentFields(fiber);
@@ -252,49 +248,53 @@ function copyCurrent(workInProgress: Fiber, current: Fiber): void {
 // Creates a temporary fiber for a render to work on. Its result moves into the permanent
 // one when it commits.
 export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
-  const workInProgress = createUnconnectedWork(current, pendingProps);
-  current.alternate = workInProgress;
-  return workInProgress;
+  return createWorkInProgressWithLinks(
+    current,
+    pendingProps,
+    current.return,
+    current.sibling,
+    current.ref,
+  );
 }
 
-// The same, but the permanent fiber doesn't know about it.
-function createUnconnectedWork(current: Fiber, pendingProps: any): Fiber {
+// A parent reconciling its children in place already knows these links.
+// Set them once instead of copying them over and immediately replacing them.
+export function createWorkInProgressWithLinks(
+  current: Fiber,
+  pendingProps: any,
+  returnFiber: Fiber | null,
+  sibling: Fiber | null,
+  ref: Fiber['ref'],
+): Fiber {
   // The same fields in the same order as in createFiber. A render creates one for each
   // component, so this sets each of them only once.
   const workInProgress: Fiber = {
     tag: current.tag,
-    key: current.key,
-    elementType: current.elementType,
     type: current.type,
     stateNode: current.stateNode,
 
-    // For component stacks, if the parent has no fiber yet. These three and the ref will be
-    // overridden during the parent's reconciliation.
-    return: current.return,
+    return: returnFiber,
     child: current.child,
-    sibling: current.sibling,
-    index: current.index,
-
-    ref: current.ref,
+    sibling,
+    alternate: current,
 
     pendingProps,
     memoizedProps: current.memoizedProps,
-    updateQueue: current.updateQueue,
-    memoizedState: current.memoizedState,
-    dependencies: current.dependencies,
-
-    // A new fiber only has the modes that are for everything below it.
     mode: current.mode & ~(IncompleteMode | NotStartedMode),
-
-    // Static effects are not specific to a render.
     flags: current.flags & StaticMask,
     subtreeFlags: NoFlags,
-    deletions: null,
-
     lanes: current.lanes,
     childLanes: current.childLanes,
 
-    alternate: current,
+    key: current.key,
+    elementType: current.elementType,
+    index: current.index,
+    ref,
+
+    updateQueue: current.updateQueue,
+    memoizedState: current.memoizedState,
+    dependencies: current.dependencies,
+    deletions: null,
     renderId: currentRenderId,
   };
   addDevelopmentFields(workInProgress);
@@ -325,6 +325,7 @@ function createUnconnectedWork(current: Fiber, pendingProps: any): Fiber {
     }
   }
 
+  current.alternate = workInProgress;
   return workInProgress;
 }
 

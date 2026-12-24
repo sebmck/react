@@ -44,6 +44,37 @@ describe('ReactPartialChildren', () => {
     return root;
   }
 
+  it('updates a single host child with a new ref and preserves the state inside it', async () => {
+    function Row({label, hostRef}) {
+      return (
+        <section key="row" prop={label} ref={hostRef}>
+          <State name="inner" />
+        </section>
+      );
+    }
+    const first = React.createRef();
+    const second = React.createRef();
+    const root = await render(<Row label="a" hostRef={first} />);
+    await act(() => {
+      set.inner(1);
+      root.render(<Row label="b" hostRef={second} />);
+    });
+    expect(first.current).toBe(null);
+    expect(second.current.prop).toBe('b');
+    expect(root).toMatchRenderedOutput(
+      <section prop="b">
+        <span prop="inner1" />
+      </section>,
+    );
+    await act(() => root.render(<Row label="c" />));
+    expect(second.current).toBe(null);
+    expect(root).toMatchRenderedOutput(
+      <section prop="c">
+        <span prop="inner1" />
+      </section>,
+    );
+  });
+
   it('creates a text node if the renderer stops setting the text itself', async () => {
     function App() {
       const [hasTextNode, setHasTextNode] = useState(false);

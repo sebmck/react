@@ -354,8 +354,8 @@ function getNodeChanges(root: FiberRoot, permanent: Fiber): NodeChanges {
 
 export function markFiberOwner(current: Fiber): void {
   current.renderId = PermanentFiberId;
-  // It's about to be overwritten.
-  if (childrenToReuse.size !== 0) {
+  // Only a resumed render can collect children for later reuse.
+  if (resumedRender !== null && childrenToReuse.size !== 0) {
     childrenToReuse.delete(current);
   }
 }
@@ -1695,6 +1695,7 @@ function hasWorkBehindFallback(work: Fiber): boolean {
 
 // Returns the fiber of a child that was kept, if it would render the same with
 // these props.
+/** @noinline */
 export function reuseChild(current: Fiber, nextProps: any): Fiber | null {
   const root = currentRoot;
   if (root === null || childrenToReuse.size === 0) {

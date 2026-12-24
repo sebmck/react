@@ -56,6 +56,7 @@ import {
 
 import {
   createWorkInProgress,
+  createWorkInProgressWithLinks,
   createFiberFromElement,
   createFiberFromFragment,
   createFiberFromText,
@@ -80,6 +81,7 @@ import {includesSomeLane} from './ReactFiberLane';
 import {getIsHydrating} from './ReactFiberHydrationContext';
 import {
   isPausedRenderId,
+  resumedRender,
   reuseChild,
   mayReuseMountedChildren,
   reuseMountedChildren,
@@ -431,7 +433,7 @@ function warnOnSymbolType(returnFiber: Fiber, invalidChild: symbol) {
 
 export function reuseOrCreateWork(current: Fiber, pendingProps: any): Fiber {
   return (
-    reuseChild(current, pendingProps) ||
+    (resumedRender !== null && reuseChild(current, pendingProps)) ||
     createWorkInProgress(current, pendingProps)
   );
 }
@@ -1330,23 +1332,18 @@ function hasDuplicateKeys(children: any): boolean {
   return false;
 }
 
-// The ref of the last child that getNextProps was called for.
-let refOfNextProps: any = null;
-
 const OtherNode: {} = {};
 
-// The next props of a node, or `OtherNode` if the next child is another one.
-function getNextProps(child: Fiber, nextChild: any): any {
-  refOfNextProps = null;
+// Text, fragments and portals have no ordinary props object. Keep their
+// matching rules out of the common element case.
+/** @noinline */
+function getSpecialChildProps(child: Fiber, nextChild: any): any {
   if (typeof nextChild !== 'object') {
-    // It's a string or a number.
     // eslint-disable-next-line react-internal/safe-string-coercion
     const nextText = isText(nextChild) ? '' + nextChild : '';
     return child.tag === HostText && nextText !== '' ? nextText : OtherNode;
   }
   switch (child.tag) {
-    case HostText:
-      return OtherNode;
     case HostPortal:
       return isSamePortal(child, nextChild) ? nextChild.children : OtherNode;
     case Fragment:
@@ -1355,19 +1352,9 @@ function getNextProps(child: Fiber, nextChild: any): any {
           ? nextChild
           : nextChild.props.children
         : OtherNode;
+    default:
+      return OtherNode;
   }
-  if (
-    nextChild.$$typeof !== REACT_ELEMENT_TYPE ||
-    child.key !== nextChild.key ||
-    child.elementType !== nextChild.type
-  ) {
-    return OtherNode;
-  }
-  const {props} = nextChild;
-  if (props.ref !== undefined) {
-    refOfNextProps = props.ref;
-  }
-  return props;
 }
 
 // Forgets what an abandoned render had for a node, and for everything in it. Otherwise that
@@ -1659,40 +1646,31 @@ const NeedsWork = 1;
 // It's a memo component, and its props were already compared.
 const HasDifferentProps = 2;
 
-// Whether a child would render something different with these props. If not,
-// it doesn't have to be worked on.
-function compareWithProps(child: Fiber, nextProps: any): 0 | 1 | 2 {
-  let prevProps: any = child.memoizedProps;
-  if (prevProps === nextProps) {
-    return Unchanged;
+// Only memo components can skip work with a different props object.
+/** @noinline */
+function compareMemoProps(child: Fiber, nextProps: any): 0 | 1 | 2 {
+  if (child.tag === SimpleMemoComponent) {
+    return hasSameProps(child.memoizedProps, nextProps)
+      ? Unchanged
+      : HasDifferentProps;
   }
-  switch (child.tag) {
-    case SimpleMemoComponent:
-      return hasSameProps(prevProps, nextProps) ? Unchanged : HasDifferentProps;
-    case MemoComponent: {
-      if (child.child === null) {
-        return NeedsWork;
-      }
-      // Those have default props.
-      prevProps = child.child.memoizedProps;
-      const compare = child.type.compare;
-      try {
-        return (
-          compare !== null
-            ? compareMemo(child, compare, nextProps)
-            : hasSameProps(prevProps, nextProps)
-        )
-          ? Unchanged
-          : HasDifferentProps;
-      } catch {
-        // It throws again when it renders, so that it's the one that failed.
-        return NeedsWork;
-      }
-    }
-    default:
-      // An element is compared when it completes. Doing that here too would compare all of
-      // its props twice, also a long text.
-      return NeedsWork;
+  if (child.child === null) {
+    return NeedsWork;
+  }
+  // Those have default props.
+  const prevProps = child.child.memoizedProps;
+  const compare = child.type.compare;
+  try {
+    return (
+      compare !== null
+        ? compareMemo(child, compare, nextProps)
+        : hasSameProps(prevProps, nextProps)
+    )
+      ? Unchanged
+      : HasDifferentProps;
+  } catch {
+    // It throws again when it renders, so that it's the one that failed.
+    return NeedsWork;
   }
 }
 
@@ -1755,30 +1733,67 @@ export function reconcileChildrenInPlace(
     if (__DEV__ && child._debugNeedsRemount) {
       break;
     }
-    const nextProps = getNextProps(child, nextChild);
-    if (nextProps === OtherNode) {
-      break;
+    const tag = child.tag;
+    let nextProps;
+    let nextRef = null;
+    if (
+      typeof nextChild === 'object' &&
+      tag !== HostText &&
+      tag !== HostPortal &&
+      tag !== Fragment
+    ) {
+      if (
+        nextChild.$$typeof !== REACT_ELEMENT_TYPE ||
+        child.key !== nextChild.key ||
+        child.elementType !== nextChild.type
+      ) {
+        break;
+      }
+      nextProps = nextChild.props;
+      if (nextProps.ref !== undefined) {
+        nextRef = nextProps.ref;
+      }
+    } else {
+      nextProps = getSpecialChildProps(child, nextChild);
+      if (nextProps === OtherNode) {
+        break;
+      }
     }
-    const nextRef = refOfNextProps;
-    const comparison =
-      child.tag === HostText ||
-      (!(mayHaveContextChange && mayReadContext(child)) &&
-        child.ref === nextRef &&
-        !includesSomeLane(child.lanes | child.childLanes, lanes))
-        ? compareWithProps(child, nextProps)
-        : NeedsWork;
-    const didCompareProps = comparison === HasDifferentProps;
+    // With new props, ordinary hosts and components need work regardless
+    // of lanes, refs or context. Check these only for a possible bailout.
+    const sameProps = child.memoizedProps === nextProps;
+    let comparison: 0 | 1 | 2 = NeedsWork;
+    if (tag === HostText) {
+      comparison = sameProps ? Unchanged : NeedsWork;
+    } else if (
+      (sameProps || tag === SimpleMemoComponent || tag === MemoComponent) &&
+      child.ref === nextRef &&
+      !includesSomeLane(child.lanes | child.childLanes, lanes) &&
+      !(mayHaveContextChange && mayReadContext(child))
+    ) {
+      comparison = sameProps ? Unchanged : compareMemoProps(child, nextProps);
+    }
     if (comparison === Unchanged) {
       disconnectUnusedWork(child, workInProgress);
     } else {
-      const work = reuseOrCreateWork(child, nextProps);
-      if (didCompareProps) {
+      let work = resumedRender !== null ? reuseChild(child, nextProps) : null;
+      if (work === null) {
+        work = createWorkInProgressWithLinks(
+          child,
+          nextProps,
+          workInProgress,
+          null,
+          nextRef,
+        );
+      } else {
+        work.return = workInProgress;
+        work.sibling = null;
+        work.ref = nextRef;
+      }
+      if (comparison === HasDifferentProps) {
         // So that it isn't compared again.
         work.flags |= PerformedWork;
       }
-      work.return = workInProgress;
-      work.sibling = null;
-      work.ref = nextRef;
       if (__DEV__) {
         work._debugInfo = nextChild._debugInfo;
         if (nextChild.$$typeof === REACT_ELEMENT_TYPE) {
