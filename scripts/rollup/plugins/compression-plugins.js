@@ -192,23 +192,108 @@ function moveDeclarations(functionPath, code, edits) {
   }
 }
 
-// Group declarations in the smaller entries so repeated code compresses
-// better. In the DOM client this makes the parser read many names twice,
-// once in a declaration and again in an assignment. Keep initializers and
-// literals in place there, including in functions compiled on first use.
-function declareVariablesOnce(isDOMClient) {
-  if (isDOMClient) {
+// The DOM client repeats these values thousands of times. Bundlers shorten
+// the bindings, but with const they tend to substitute the literals back.
+function shareLiterals(ast, edits) {
+  const names = new Set();
+  const nulls = [];
+  const undefineds = [];
+  const falseValues = [];
+  const trueValues = [];
+  const strings = new Map();
+  traverse(ast, {
+    Identifier({node}) {
+      names.add(node.name);
+    },
+    NullLiteral({node, parent}) {
+      // Deleting a bare identifier is a syntax error in a module.
+      if (parent.operator !== 'delete') {
+        nulls.push(node);
+      }
+    },
+    UnaryExpression({node, parent}) {
+      if (
+        parent.operator === 'delete' ||
+        node.argument.type !== 'NumericLiteral'
+      ) {
+        return;
+      }
+      const value = node.argument.value;
+      if (node.operator === 'void' && value === 0) {
+        undefineds.push(node);
+      } else if (node.operator === '!' && value === 0) {
+        trueValues.push(node);
+      } else if (node.operator === '!' && value === 1) {
+        falseValues.push(node);
+      }
+    },
+    StringLiteral({node, parent}) {
+      // Only replace operands of comparisons. Keys, module specifiers
+      // and switch labels should stay literal.
+      const value = node.value;
+      if (
+        value.length < 4 ||
+        parent.type !== 'BinaryExpression' ||
+        !['===', '!==', '==', '!='].includes(parent.operator)
+      ) {
+        return;
+      }
+      let uses = strings.get(value);
+      if (uses === undefined) {
+        uses = [];
+        strings.set(value, uses);
+      }
+      uses.push(node);
+    },
+  });
+  function share(nodes, name, value) {
+    if (nodes.length === 0 || names.has(name)) {
+      return;
+    }
+    edits.push({start: 0, end: 0, text: `var ${name} = ${value};\n`});
+    // Quotes and ! can touch the preceding keyword, and void(0)
+    // can touch the following one.
+    const prefix = value === 'null' || value === 'void 0' ? '' : ' ';
+    const text = prefix + name + ' ';
+    for (const {start, end} of nodes) {
+      edits.push({start, end, text});
+    }
+  }
+  share(nulls, 'nil', 'null');
+  share(undefineds, 'undef', 'void 0');
+  share(falseValues, 'no', '!1');
+  share(trueValues, 'yes', '!0');
+  // Rare strings cost more to declare than they save after compression.
+  let index = 0;
+  for (const [value, uses] of strings) {
+    if (uses.length >= 20) {
+      share(uses, 's$' + index++, JSON.stringify(value));
+    }
+  }
+}
+
+function compressVariables(isDOMClient, splitDOMClient) {
+  // A shared binding in the client would keep otherwise independent
+  // functions from moving to the helpers module.
+  if (isDOMClient && splitDOMClient) {
     return null;
   }
   return {
-    name: 'declare-variables-once',
+    name: 'compress-variables',
     renderChunk(code) {
+      const ast = parse(code, {sourceType: 'module'});
       const edits = [];
-      traverse(parse(code, {sourceType: 'module'}), {
-        Function(functionPath) {
-          moveDeclarations(functionPath, code, edits);
-        },
-      });
+      if (isDOMClient) {
+        // Keep local initializers in place. Hoisting their declarations
+        // makes the parser read many names twice on startup.
+        shareLiterals(ast, edits);
+      } else {
+        traverse(ast, {
+          Function(functionPath) {
+            moveDeclarations(functionPath, code, edits);
+          },
+        });
+      }
       edits.sort((a, b) => a.start - b.start || a.end - b.end);
       let result = '';
       let position = 0;
@@ -221,4 +306,4 @@ function declareVariablesOnce(isDOMClient) {
   };
 }
 
-module.exports = {groupFunctions, simplify, declareVariablesOnce};
+module.exports = {groupFunctions, simplify, compressVariables};

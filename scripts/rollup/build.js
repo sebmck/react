@@ -502,8 +502,9 @@ function getPlugins(
         }),
       needsCompression && require('./plugins/compression-plugins').simplify(),
       needsCompression &&
-        require('./plugins/compression-plugins').declareVariablesOnce(
-          entry === 'react-dom/client'
+        require('./plugins/compression-plugins').compressVariables(
+          entry === 'react-dom/client',
+          process.env.SPLIT_DOM_CLIENT === '1'
         ),
       needsShortFields &&
         require('./plugins/internal-fields-plugin').shortenInternalFields(
