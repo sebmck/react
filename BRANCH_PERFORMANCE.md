@@ -29,7 +29,7 @@ Every performance number of [this branch](BRANCH.md), compared with React today,
 
 ## The results
 
-🟢 is faster than with React today, 🔴 is slower, and ⚪ is about the same or unclear. Each cell counts apps, actions or cases. "Release" is the one that was measured, and the newest is [release 26](https://github.com/sebmck/react/releases/tag/one-update-path-978b3e0fff).
+🟢 is faster than with React today, 🔴 is slower, and ⚪ is about the same or unclear. Each cell counts apps, actions or cases. "Release" is the one that was measured, and the newest is [release 27](https://github.com/sebmck/react/releases/tag/one-update-path-3e18c04463).
 
 | Benchmark | What it is | Release | Chrome's engine | Firefox | Safari's engine |
 | --- | --- | --- | --- | --- | --- |
@@ -867,6 +867,8 @@ The first row is what kind of work it is, and the second which function it was f
 | Hydration | 2.5 KB | 0.1 KB | 🟢 -2.4 KB | Only apps that hydrate load it |
 | The rest of the core | 26.8 KB | 23.1 KB | 🟢 -3.7 KB | |
 | **All of it** | **69.1 KB** | **78.1 KB** | **🔴 +9.0 KB** | |
+
+**Hydrating is only a small part of it.** With release 27, an app with `hydrateRoot` is 5.9 KB larger than one with `createRoot`. With React today, both are the same size, because it puts its code for hydrating into every app. Compared by what it does, ours is about 1.5 KB larger, and nearly all of that is fixes, such as keeping what someone typed before React started and waiting for HTML that's still arriving.
 
 **It didn't grow because of leftovers.** We left out one condition, branch, call or statement of the core at a time, 8,437 in all, and random apps looked for a difference. The largest one that nobody missed is 138 bytes, and it's there for speed. So React only gets clearly smaller if a feature goes.
 
