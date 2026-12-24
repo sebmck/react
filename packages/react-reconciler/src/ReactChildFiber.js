@@ -1510,6 +1510,16 @@ export function continueWithUpdatedChildren(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ): boolean {
+  // With one child to update, cloning the whole list is already minimal.
+  const child = current.child;
+  if (
+    child !== null &&
+    child.sibling === null &&
+    child === workInProgress.child &&
+    includesSomeLane(child.lanes | child.childLanes, renderLanes)
+  ) {
+    return false;
+  }
   if (
     canRenderPartialChildren(current, renderLanes) &&
     !needsToRemountChild(workInProgress) &&
