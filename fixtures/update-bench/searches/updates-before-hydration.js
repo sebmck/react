@@ -18,6 +18,7 @@ const {loadServer, renderToParts} = require('../src/render-page');
 const CHOICES = {
   update: [
     'another value',
+    'another value, and data in between',
     'removes the boundary',
     'hides and shows it',
     'a fallback hides it',
@@ -43,16 +44,17 @@ const PLANS = Object.entries(CHOICES)
   .filter(
     ({update, deferred, hasBoundaryAround, pageWaits}) =>
       // What's deferred only matters if the value changes.
-      (update === 'another value' || deferred === 'none') &&
+      (update.startsWith('another value') || deferred === 'none') &&
       (update !== 'a fallback hides it' || (hasBoundaryAround && pageWaits))
   );
 
-function createApp({React, load, plan, controls}) {
+function createApp({React, load, plan, controls, rendered = () => {}}) {
   const {createElement: h, Activity, Suspense, useDeferredValue} = React;
   const Boundary = React[plan.Boundary];
   const read = (isWaiting, name) => (isWaiting ? React.use(load(name)) : name);
 
   function Field({value}) {
+    rendered('field');
     const deferred =
       plan.deferred === 'none'
         ? ''
@@ -66,11 +68,18 @@ function createApp({React, load, plan, controls}) {
       h('input')
     );
   }
-  const Second = ({value}) =>
-    h('b', null, read(plan.second === 'waits', `second ${value}`));
-  const Third = ({value}) =>
-    h('i', null, read(plan.thirdWaits, `third ${value}`));
-  const Page = ({value}) => h('u', null, read(plan.pageWaits, `page ${value}`));
+  function Second({value}) {
+    rendered('second');
+    return h('b', null, read(plan.second === 'waits', `second ${value}`));
+  }
+  function Third({value}) {
+    rendered('third');
+    return h('i', null, read(plan.thirdWaits, `third ${value}`));
+  }
+  function Page({value}) {
+    rendered('page');
+    return h('u', null, read(plan.pageWaits, `page ${value}`));
+  }
 
   return function App() {
     const [value, setValue] = React.useState(0);
@@ -86,7 +95,7 @@ function createApp({React, load, plan, controls}) {
       plan.second === 'none' ? null : h(Second, {value}),
       h(Third, {value}),
       // Not in an element of its own.
-      plan.update === 'another value' ? null : 'text'
+      plan.update.startsWith('another value') ? null : 'text'
     );
     // If it's the same element, React shows it again without waiting for it to hydrate.
     const [first] = React.useState(created);
@@ -136,11 +145,13 @@ module.exports = {
     for (let i = 0; i < 3; i++) {
       page.letTimePass(500);
     }
-    const receiveData = () => {
+    const receiveData = (firstValue = 0) => {
       // Every search changes all of the states a few times at the end.
       for (const value of [0, 1, 2, 3, 4, 5]) {
         for (const name of ['field', 'second', 'third', 'page']) {
-          page.resolveName(`${name} ${value}`);
+          if (value >= firstValue) {
+            page.resolveName(`${name} ${value}`);
+          }
         }
       }
     };
@@ -150,6 +161,9 @@ module.exports = {
       plan.update === 'a fallback hides it'
     ) {
       page.resolveName('page 0');
+    } else if (plan.update === 'another value, and data in between') {
+      // Only what the server had is missing.
+      receiveData(1);
     } else {
       receiveData();
     }
@@ -165,7 +179,9 @@ module.exports = {
       page.step(description);
     };
     const controls = {};
-    const App = createApp({React: page.React, load: page.load, plan, controls});
+    // It can pause after each component.
+    const rendered = name => page.Scheduler.log(name);
+    const App = createApp({...page, plan, controls, rendered});
     page.update('transition', () =>
       page.hydrateRoot(container, page.React.createElement(App))
     );
@@ -178,6 +194,15 @@ module.exports = {
     switch (plan.update) {
       case 'another value':
         page.update(plan.priority, () => controls.setValue?.(1));
+        break;
+      case 'another value, and data in between':
+        page.update(plan.priority, () => controls.setValue?.(1));
+        if (random(2) === 0) {
+          await page.settle();
+        } else {
+          await page.renderUntil(1 + random(5));
+        }
+        step('updates');
         break;
       case 'removes the boundary':
         page.update(plan.priority, () => controls.setShown?.('hidden'));
