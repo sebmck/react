@@ -123,6 +123,7 @@ let React, createRoot, createPortal, flushSync, h;
 // Also after each mistake, so that it can't lead to others.
 function loadReact() {
   // A new document too, because React listens to it, which would keep every copy in memory.
+  globalThis.window?.close();
   const {window} = new JSDOM('<!doctype html><body></body>');
   globalThis.window = window;
   globalThis.document = window.document;
@@ -135,7 +136,6 @@ function loadReact() {
   ({createPortal, flushSync} = load('react-dom'));
   h = React.createElement;
 }
-loadReact();
 
 // Providers of the same context and of others inside of each other, with everything around them
 // that React compares in its own way. Each reader knows what it has to show.
@@ -345,60 +345,75 @@ const updates = {
   },
 };
 
-let wrong = 0;
-for (const [name, update] of Object.entries(updates)) {
-  for (const inARow of IN_A_ROW) {
-    const mistakes = {};
-    let count = 0;
-    let wrongHere = 0;
-    while (true) {
-      const app = mountApp();
-      const all = app.getMistakes(0);
-      if (all.length > 0) {
-        throw new Error('Already wrong before the update: ' + all);
-      }
-      const run = n => {
-        try {
-          flushSync(() => update(app.set, n));
-        } catch (error) {
-          all.push('throws ' + error.message);
+async function main() {
+  let wrong = 0;
+  for (const [name, update] of Object.entries(updates)) {
+    for (const inARow of IN_A_ROW) {
+      const mistakes = {};
+      let count = 0;
+      loadReact();
+      let wrongHere = 0;
+      while (true) {
+        const app = mountApp();
+        const all = app.getMistakes(0);
+        if (all.length > 0) {
+          throw new Error('Already wrong before the update: ' + all);
         }
-        // Not in what checks it.
-        calls.failAt = 0;
-        all.push(
-          ...app
-            .getMistakes(name.includes('app') ? n : 0)
-            .map(text => (n === 1 ? text : 'at the next update: ' + text))
-        );
-      };
-      Object.assign(calls, {count: 0, failAt: count + 1, inARow, failed: null});
-      run(1);
-      const {failed} = calls;
-      run(2);
-      if (all.length === 0) {
-        app.unmount();
-      } else {
-        loadReact();
-      }
-      if (failed === null) {
-        break;
-      }
-      count++;
-      if (all.length > 0) {
-        wrongHere++;
-        for (const mistake of new Set(all.map(text => text.slice(0, 90)))) {
-          (mistakes[mistake] ??= []).push(`${failed} (${count})`);
+        const run = n => {
+          try {
+            flushSync(() => update(app.set, n));
+          } catch (error) {
+            all.push('throws ' + error.message);
+          }
+          // Not in what checks it.
+          calls.failAt = 0;
+          all.push(
+            ...app
+              .getMistakes(name.includes('app') ? n : 0)
+              .map(text => (n === 1 ? text : 'at the next update: ' + text))
+          );
+        };
+        Object.assign(calls, {
+          count: 0,
+          failAt: count + 1,
+          inARow,
+          failed: null,
+        });
+        run(1);
+        const {failed} = calls;
+        run(2);
+        if (all.length === 0) {
+          app.unmount();
+        } else {
+          loadReact();
+        }
+        // What React has scheduled keeps the app in memory until it ran.
+        await new Promise(resolve => setImmediate(resolve));
+        if (failed === null) {
+          break;
+        }
+        count++;
+        if (all.length > 0) {
+          wrongHere++;
+          for (const mistake of new Set(all.map(text => text.slice(0, 90)))) {
+            (mistakes[mistake] ??= []).push(`${failed} (${count})`);
+          }
         }
       }
-    }
-    wrong += wrongHere;
-    console.log(
-      `${name}, ${inARow} in a row: ${count} calls, ${wrongHere} wrong`
-    );
-    for (const [mistake, places] of Object.entries(mistakes)) {
-      console.log(`  ${places.length} ${mistake}, at ${places.slice(0, 5)}`);
+      wrong += wrongHere;
+      console.log(
+        `${name}, ${inARow} in a row: ${count} calls, ${wrongHere} wrong`
+      );
+      for (const [mistake, places] of Object.entries(mistakes)) {
+        console.log(`  ${places.length} ${mistake}, at ${places.slice(0, 5)}`);
+      }
     }
   }
+  console.log(`${wrong} calls lead to a mistake`);
+  process.exit(wrong > 0 ? 1 : 0);
 }
-console.log(`${wrong} calls lead to a mistake`);
-process.exit(wrong > 0 ? 1 : 0);
+
+main().catch(error => {
+  console.error(error);
+  process.exit(1);
+});
