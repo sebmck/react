@@ -3771,7 +3771,7 @@ export function canHydrateInstance(
     // Reading this leaves JavaScript, and it's for each element. So it's only read once, and
     // the type of an input only if it is one. A text or comment has a name too.
     const nodeName = getNodeName(element);
-    const isMatch = nodeName === type.toLowerCase();
+    const isMatch = nodeName === type || nodeName === type.toLowerCase();
     // Servers and browser extensions add hidden inputs, for example with extra form data. They
     // aren't in the props, so we skip past them.
     let isExtraInput =

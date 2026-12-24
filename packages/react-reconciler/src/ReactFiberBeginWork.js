@@ -1541,27 +1541,29 @@ function updateHostComponent(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ) {
-  if (current === null && getIsHydrating()) {
-    hydration.tryToClaimNextHydratableInstance(workInProgress);
-  }
-
   const type = workInProgress.type;
   const nextProps = workInProgress.pendingProps;
   const prevProps = current !== null ? current.memoizedProps : null;
 
-  let nextChildren = nextProps.children;
-  const isDirectTextChild = shouldSetTextContent(type, nextProps);
-
+  // Hydration already checks this to know whether to look for children.
+  const isDirectTextChild =
+    current === null && getIsHydrating()
+      ? hydration.tryToClaimNextHydratableInstance(workInProgress)
+      : shouldSetTextContent(type, nextProps);
+  let nextChildren;
   if (isDirectTextChild) {
     // We special case a direct text child of a host node. This is a common
     // case. We won't handle it as a reified child. We will instead handle
     // this in the host environment that also has access to this prop. That
     // avoids allocating another HostText fiber and traversing it.
     nextChildren = null;
-  } else if (prevProps !== null && shouldSetTextContent(type, prevProps)) {
-    // If we're switching from a direct text child to a normal child, or to
-    // empty, we need to schedule the text content to be reset.
-    workInProgress.flags |= ContentReset;
+  } else {
+    nextChildren = nextProps.children;
+    if (prevProps !== null && shouldSetTextContent(type, prevProps)) {
+      // If we're switching from a direct text child to a normal child, or to
+      // empty, we need to schedule the text content to be reset.
+      workInProgress.flags |= ContentReset;
+    }
   }
 
   const memoizedState = workInProgress.memoizedState;

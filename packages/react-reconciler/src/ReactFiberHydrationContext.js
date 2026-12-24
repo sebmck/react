@@ -251,54 +251,6 @@ function warnNonHydratedInstance(
   }
 }
 
-function tryHydrateInstance(
-  fiber: Fiber,
-  nextInstance: any,
-  hostContext: HostContext,
-) {
-  // fiber is a HostComponent Fiber
-  const instance = canHydrateInstance(
-    nextInstance,
-    fiber.type,
-    fiber.pendingProps,
-    rootOrSingletonContext,
-  );
-  // $FlowFixMe[invalid-compare]
-  // $FlowFixMe[invalid-compare]
-  if (instance !== null) {
-    fiber.stateNode = instance as Instance;
-
-    if (__DEV__) {
-      if (!didSuspendOrErrorDEV) {
-        const differences = diffHydratedPropsForDevWarnings(
-          instance,
-          fiber.type,
-          fiber.pendingProps,
-          hostContext,
-          // $FlowFixMe[invalid-compare]
-        );
-        // $FlowFixMe[invalid-compare]
-        if (differences !== null) {
-          const diffNode = buildHydrationDiffNode(fiber, 0);
-          diffNode.serverProps = differences;
-        }
-      }
-    }
-
-    hydrationParentFiber = fiber;
-    // A text that's the only child has no fiber that would look for it.
-    nextHydratableInstance = shouldSetTextContent(
-      fiber.type,
-      fiber.pendingProps,
-    )
-      ? null
-      : getFirstHydratableChild(instance);
-    rootOrSingletonContext = false;
-    return true;
-  }
-  return false;
-}
-
 function tryHydrateText(fiber: Fiber, nextInstance: any) {
   // fiber is a HostText Fiber
   const text = fiber.pendingProps;
@@ -359,7 +311,10 @@ function suspendIfHTMLIsLoading(fiber: Fiber, fromText: boolean): void {
   }
 }
 
-function throwOnHydrationMismatch(fiber: Fiber, fromText: boolean = false) {
+function throwOnHydrationMismatch(
+  fiber: Fiber,
+  fromText: boolean = false,
+): empty {
   suspendIfHTMLIsLoading(fiber, fromText);
   queueHydrationMismatch(fiber, fromText);
   throw HydrationMismatchException;
@@ -440,25 +395,50 @@ function claimHydratableSingleton(fiber: Fiber): void {
   }
 }
 
-function tryToClaimNextHydratableInstance(fiber: Fiber): void {
+// Returns whether the host handles its text directly, without a child fiber.
+function tryToClaimNextHydratableInstance(fiber: Fiber): boolean {
+  const type = fiber.type;
+  const props = fiber.pendingProps;
   // Validate that this is ok to render here before any mismatches.
-  const currentHostContext = getHostContext();
+  const hostContext = getHostContext();
   const shouldKeepWarning = validateHydratableInstance(
-    fiber.type,
-    fiber.pendingProps,
-    currentHostContext,
+    type,
+    props,
+    hostContext,
   );
-
   const nextInstance = nextHydratableInstance;
-  if (
-    !nextInstance ||
-    !tryHydrateInstance(fiber, nextInstance, currentHostContext)
-  ) {
+  const instance = nextInstance
+    ? canHydrateInstance(nextInstance, type, props, rootOrSingletonContext)
+    : null;
+  if (instance === null) {
     if (shouldKeepWarning) {
       warnNonHydratedInstance(fiber, nextInstance);
     }
-    throwOnHydrationMismatch(fiber);
+    return throwOnHydrationMismatch(fiber);
   }
+  fiber.stateNode = instance;
+
+  if (__DEV__ && !didSuspendOrErrorDEV) {
+    const differences = diffHydratedPropsForDevWarnings(
+      instance,
+      type,
+      props,
+      hostContext,
+    );
+    // $FlowFixMe[invalid-compare]
+    if (differences !== null) {
+      const diffNode = buildHydrationDiffNode(fiber, 0);
+      diffNode.serverProps = differences;
+    }
+  }
+
+  hydrationParentFiber = fiber;
+  const isDirectTextChild = shouldSetTextContent(type, props);
+  nextHydratableInstance = isDirectTextChild
+    ? null
+    : getFirstHydratableChild(instance);
+  rootOrSingletonContext = false;
+  return isDirectTextChild;
 }
 
 function tryToClaimNextHydratableTextInstance(fiber: Fiber): void {
@@ -627,22 +607,25 @@ function skipPastDehydratedBoundary(fiber: Fiber): null | HydratableInstance {
 }
 
 function popToNextHostParent(fiber: Fiber): void {
-  hydrationParentFiber = fiber.return;
-  while (hydrationParentFiber) {
-    switch (hydrationParentFiber.tag) {
+  let parent = fiber.return;
+  while (parent !== null) {
+    switch (parent.tag) {
       case HostComponent:
       case ActivityComponent:
       case SuspenseComponent:
+        hydrationParentFiber = parent;
         rootOrSingletonContext = false;
         return;
       case HostSingleton:
       case HostRoot:
+        hydrationParentFiber = parent;
         rootOrSingletonContext = true;
         return;
       default:
-        hydrationParentFiber = hydrationParentFiber.return;
+        parent = parent.return;
     }
   }
+  hydrationParentFiber = null;
 }
 
 function popHydrationState(fiber: Fiber): boolean {
