@@ -868,7 +868,8 @@ function renderWithHooksAgain<Props, SecondArg>(
 
   currentlyRenderingFiber = workInProgress;
   isRendering = true;
-  isRerender = true;
+  // It wasn't called yet if it only waited for its data, see waitForThenables.
+  isRerender = workInProgress.memoizedState !== null;
 
   let numberOfReRenders: number = 0;
   let children;
@@ -975,6 +976,8 @@ export function waitForThenables(
 ): (p: any, arg: any) => any {
   return (props, secondArg) => {
     thenables.forEach(useThenable);
+    // So that the component gets the same ones, also if it's called once more.
+    thenableIndexCounter = 0;
     return Component(props, secondArg);
   };
 }
