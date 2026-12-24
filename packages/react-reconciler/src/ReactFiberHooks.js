@@ -86,6 +86,7 @@ import {
 import {HostComponent} from './ReactWorkTags';
 import {
   NoFlags,
+  Insertion as InsertionEffect,
   LayoutStatic as LayoutStaticEffect,
   Passive as PassiveEffect,
   PassiveStatic as PassiveStaticEffect,
@@ -996,11 +997,12 @@ export function bailoutHooks(current: Fiber, workInProgress: Fiber): void {
     workInProgress.flags &= ~(
       MountPassiveDevEffect |
       MountLayoutDevEffect |
+      InsertionEffect |
       PassiveEffect |
       UpdateEffect
     );
   } else {
-    workInProgress.flags &= ~(PassiveEffect | UpdateEffect);
+    workInProgress.flags &= ~(InsertionEffect | PassiveEffect | UpdateEffect);
   }
 }
 
@@ -2306,7 +2308,7 @@ function useInsertionEffect(
   }
   // Like layout effects, insertion effects need cleanup during deletion.
   pushEffectOfHook(
-    UpdateEffect | LayoutStaticEffect,
+    InsertionEffect | UpdateEffect | LayoutStaticEffect,
     NoFlags,
     HookInsertion,
     create,

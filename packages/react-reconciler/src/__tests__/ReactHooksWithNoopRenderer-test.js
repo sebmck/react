@@ -2819,6 +2819,31 @@ describe('ReactHooksWithNoopRenderer', () => {
   });
 
   describe('useInsertionEffect', () => {
+    it('keeps insertion cleanup across layout-only updates', async () => {
+      function App({style, size}) {
+        useInsertionEffect(() => {
+          Scheduler.log('Insert ' + style);
+          return () => Scheduler.log('Remove ' + style);
+        }, [style]);
+        useLayoutEffect(() => {
+          Scheduler.log('Layout ' + size);
+          return () => Scheduler.log('Clear ' + size);
+        }, [size]);
+        return null;
+      }
+
+      await act(() => ReactNoop.render(<App style="a" size={1} />));
+      assertLog(['Insert a', 'Layout 1']);
+      await act(() => ReactNoop.render(<App style="a" size={2} />));
+      assertLog(['Clear 1', 'Layout 2']);
+      await act(() => ReactNoop.render(<App style="b" size={2} />));
+      assertLog(['Remove a', 'Insert b']);
+      await act(() => ReactNoop.render(<App style="b" size={3} />));
+      assertLog(['Clear 2', 'Layout 3']);
+      await act(() => ReactNoop.render(null));
+      assertLog(['Remove b', 'Clear 3']);
+    });
+
     it('fires insertion effects after snapshots on update', async () => {
       function CounterA(props) {
         useInsertionEffect(() => {

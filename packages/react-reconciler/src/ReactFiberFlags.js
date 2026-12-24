@@ -38,6 +38,9 @@ export const StoreConsistency = /*             */ 0b0000000000000000100000000000
 // different fiber types. We should really be doing this for as many flags as
 // possible, because we're about to run out of bits.
 export const ScheduleRetry = StoreConsistency;
+// Function components have no class callbacks. An insertion effect also sets
+// Update, which already schedules both the mutation and layout traversals.
+export const Insertion = Callback;
 export const ShouldSuspendCommit = Visibility;
 export const ViewTransitionNamedMount = ShouldSuspendCommit;
 export const DidDefer = ContentReset;

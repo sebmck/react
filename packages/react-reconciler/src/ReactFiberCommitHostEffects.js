@@ -29,7 +29,13 @@ import {
   DehydratedFragment,
   ActivityComponent,
 } from './ReactWorkTags';
-import {ContentReset, NoFlags, Hydrating, Placement} from './ReactFiberFlags';
+import {
+  ContentReset,
+  NoFlags,
+  Hydrating,
+  Insertion,
+  Placement,
+} from './ReactFiberFlags';
 import {
   supportsMutation,
   supportsResources,
@@ -200,13 +206,17 @@ export function commitEffectEvents(finishedWork: Fiber): void {
 
 // The same as what the commit phases do for a component with a fiber.
 export function commitHookMutationEffects(finishedWork: Fiber): void {
-  commitHookEffectListUnmount(
-    HookInsertion | HookHasEffect,
-    finishedWork,
-    finishedWork.return,
-  );
-  // TODO: Use a commitHookInsertionUnmountEffects wrapper to record timings.
-  commitHookEffectListMount(HookInsertion | HookHasEffect, finishedWork);
+  // Most components only have layout effects. Avoid scanning the entire
+  // list twice for insertion effects when none of them changed.
+  if ((finishedWork.flags & Insertion) !== NoFlags) {
+    commitHookEffectListUnmount(
+      HookInsertion | HookHasEffect,
+      finishedWork,
+      finishedWork.return,
+    );
+    // TODO: Use a commitHookInsertionUnmountEffects wrapper to record timings.
+    commitHookEffectListMount(HookInsertion | HookHasEffect, finishedWork);
+  }
   commitHookLayoutUnmountEffects(
     finishedWork,
     finishedWork.return,
