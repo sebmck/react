@@ -10,7 +10,8 @@
 // `names` needs both commits, and `measure` doesn't, so it can run on another machine. That
 // needs Linux, `perf`, builds with SERVER=1, and an hour with nothing else on it. If it's stopped, it goes on with
 // what's missing. `write` changes the text between the comments in the guide, and makes the
-// files for the pictures in <folder>/shots, which Gravity's scripts/graph-shot.ts draws.
+// files for the pictures in <folder>/shots. The charts that draw them aren't public. CHARTS is
+// the name of their package.
 //
 //   ROUNDS=15        For each time. The first click runs twice as often, because it differs more.
 //   PROFILES=4       Browsers for each profile.
@@ -23,6 +24,7 @@ const {getParts} = require('./profile-apps/names');
 const ROUNDS = Number(process.env.ROUNDS || 15);
 const PROFILES = process.env.PROFILES || '4';
 const BY_HAND = path.join(__dirname, 'by-hand');
+const CHARTS = process.env.CHARTS || 'charts';
 const GUIDE = path.join(__dirname, '../../BRANCH_PERFORMANCE.md');
 const BROWSERS = {
   chromium: 'Chromium',
@@ -446,7 +448,7 @@ function writePictures(folder) {
     fs.writeFileSync(path.join(shots, `${file}.json`), JSON.stringify(data));
     fs.writeFileSync(
       path.join(shots, `${file}.tsx`),
-      'import {defineGraphShot} from "@gravity/charts/graph-shots/defineGraphShot.ts";\n' +
+      `import {defineGraphShot} from "${CHARTS}/graph-shots/defineGraphShot.ts";\n` +
         `import raw from ${JSON.stringify(path.join(shots, `${file}.json`))};\n${code}`
     );
   };
@@ -458,7 +460,7 @@ function writePictures(folder) {
     write(
       picture.file,
       {before, after, amounts: [today.runs, ours.runs]},
-      `import {FlameGraph} from "@gravity/charts/flame-graph/FlameGraph.tsx";
+      `import {FlameGraph} from "${CHARTS}/flame-graph/FlameGraph.tsx";
 
 export default defineGraphShot({
   color: "violet",
