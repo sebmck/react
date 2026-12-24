@@ -2,6 +2,8 @@
 
 Every performance number of [this branch](BRANCH.md), compared with React today, and exactly how each was measured. If something isn't measured, it says so.
 
+**Most numbers here are from before batch 90.** It took out [the second way to update](BRANCH.md#-lessons-and-dead-ends), so React got 9 KB smaller, opening a page and the first click got faster, and long lists got slower. We don't know yet about small updates. Each part says which release it's from. We're measuring all of it again.
+
 <!-- contents -->
 
 - [The results](#the-results)
@@ -858,13 +860,15 @@ About half of that code keeps the unfinished tree, and knows what changed while 
 
 ## What the extra size buys
 
+**Since batch 90, there's hardly any extra size left without hydration.** A small app that only calls `createRoot` has 67.4 KB of React, and 67.1 with React today, bundled with Vite 8 and gzipped. With `hydrateRoot`, it's 73.4 and 67.2 KB. The rest of this part is from before that, when it was 76.6 and 82.5 KB.
+
 **Conditions:** release 18 against React’s `main` at b8346a2. A small app that only calls `createRoot`, bundled and minified with esbuild and gzipped.
 
 **Where it is.** Gzip makes everything smaller together, so each part gets its share by its length:
 
 | Part of React | React today | This branch | Difference | |
 | --- | --- | --- | --- | --- |
-| Updates without fibers | 1.0 KB | 9.0 KB | 🔴 +7.9 KB | Only what changed is compared and updated |
+| Updates without fibers | 1.0 KB | 9.0 KB | 🔴 +7.9 KB | Only what changed is compared and updated. [Gone since](BRANCH.md#-lessons-and-dead-ends) |
 | Scheduling and the render loop | 9.1 KB | 14.0 KB | 🔴 +4.8 KB | Also goes on after a pause, and has a short way for the update of one component |
 | Pausing renders | 0 | 3.9 KB | 🔴 +3.9 KB | An interrupted render goes on later instead of starting over |
 | Elements without fibers | 0 | 1.4 KB | 🔴 +1.4 KB | Plain elements need less memory. [Gone since](BRANCH.md#-lessons-and-dead-ends) |
@@ -884,7 +888,7 @@ About half of that code keeps the unfinished tree, and knows what changed while 
 
 | Part | Size | Without it |
 | --- | --- | --- |
-| **Updates without fibers.** Most updates change the page directly, without copying React's internal tree first | 5.3 KB | 25 to 48% more work if all rows of a list update. In a realistic app, 9% more to change the theme, and 3% to type |
+| **Updates without fibers.** Most updates change the page directly, without copying React's internal tree first. [Gone since](BRANCH.md#-lessons-and-dead-ends) | 5.3 KB | 25 to 48% more work if all rows of a list update. In a realistic app, 9% more to change the theme, and 3% to type |
 | **Paused renders.** A render that's interrupted continues later | 4.5 KB | A page doesn't open until someone stops typing, 5.9 s instead of 1.0 |
 | **Plain elements.** Elements with only elements and text in them get no fibers. [Gone since](BRANCH.md#-lessons-and-dead-ends), because it was worth the least | 2.0 KB | 10,000 rows need 11.6 MB instead of 8.8. In an ordinary app, it makes no clear difference |
 | **Comparing children where they are,** and leaving out those that have nothing to do | 1.0 KB | 10 to 60% more work for nearly all rows |
