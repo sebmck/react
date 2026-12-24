@@ -241,6 +241,35 @@ describe('useSyncExternalStore', () => {
     },
   );
 
+  it('checks all stores read by a component before layout', async () => {
+    const first = createExternalStore('A');
+    const second = createExternalStore('B');
+    const third = createExternalStore('C');
+    const committed = [];
+
+    function App() {
+      const a = useSyncExternalStore(first.subscribe, first.getState);
+      const b = useSyncExternalStore(second.subscribe, second.getState);
+      const c = useSyncExternalStore(third.subscribe, third.getState);
+      useLayoutEffect(() => {
+        committed.push(a + b + c);
+      });
+      Scheduler.log(a + b + c);
+      return <span>{a + b + c}</span>;
+    }
+
+    const root = ReactNoop.createRoot();
+    await act(async () => {
+      startTransition(() => root.render(<App />));
+      await waitFor(['ABC']);
+      // The third snapshot changed before the subscription was installed.
+      third.set('D');
+    });
+    assertLog(['ABD']);
+    expect(committed).toEqual(['ABD']);
+    expect(root).toMatchRenderedOutput(<span>ABD</span>);
+  });
+
   it('checks the snapshot in effect order without resubscribing on each change', async () => {
     const store = createExternalStore('initial');
     let betweenEffects = false;

@@ -11,6 +11,7 @@ import type {Fiber} from './ReactInternalTypes';
 import type {FunctionComponentUpdateQueue} from './ReactFiberHooks';
 
 import is from 'shared/objectIs';
+import isArray from 'shared/isArray';
 
 import {NoFlags, StoreConsistency} from './ReactFiberFlags';
 import {
@@ -38,10 +39,19 @@ export function readsChangedStore(fiber: Fiber): boolean {
   const updateQueue: FunctionComponentUpdateQueue | null =
     fiber.updateQueue as any;
   const checks = updateQueue !== null ? updateQueue.stores : null;
-  return checks !== null && checks.some(checkIfSnapshotChanged);
+  if (checks === null) {
+    return false;
+  }
+  return isArray(checks)
+    ? checks.some(checkIfSnapshotChanged)
+    : checkIfSnapshotChanged(checks);
 }
 
-export function checkIfSnapshotChanged<T>(inst: StoreSnapshot<T>): boolean {
+export function checkIfSnapshotChanged<T>(inst: {
+  value: T,
+  getSnapshot: () => T,
+  ...
+}): boolean {
   const latestGetSnapshot = inst.getSnapshot;
   const prevValue = inst.value;
   try {

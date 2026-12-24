@@ -259,7 +259,7 @@ type EventFunctionPayload<Args, Return, F: (...Array<Args>) => Return> = {
 export type FunctionComponentUpdateQueue = {
   lastEffect: Effect | null,
   events: Array<EventFunctionPayload<any, any, any>> | null,
-  stores: Array<StoreSnapshot<any>> | null,
+  stores: StoreEffect | Array<StoreEffect> | null,
   memoCache: MemoCache | null,
   // What a component that uses forwardRef got, if its ref had to be left out.
   propsWithoutRef: {[string]: any} | null,
@@ -1551,28 +1551,25 @@ function useSyncExternalStore<T>(
     (currentHook === null ||
       !includesBlockingLane(getWorkInProgressRootRenderLanes()))
   ) {
-    pushStoreConsistencyCheck(fiber, getSnapshot, nextSnapshot);
+    pushStoreConsistencyCheck(fiber, effect);
   }
 
   return nextSnapshot;
 }
 
-function pushStoreConsistencyCheck<T>(
-  fiber: Fiber,
-  getSnapshot: () => T,
-  renderedSnapshot: T,
-): void {
+function pushStoreConsistencyCheck(fiber: Fiber, effect: StoreEffect): void {
   fiber.flags |= StoreConsistency;
   markDidReadStore();
-  const check: StoreSnapshot<T> = {
-    getSnapshot,
-    value: renderedSnapshot,
-  };
-  const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
-  if (updateQueue.stores === null) {
-    updateQueue.stores = [check];
+  // The effect already holds this render's snapshot, independently of
+  // the mutable subscription. Only allocate a list for multiple reads.
+  const updateQueue = getComponentUpdateQueue(fiber);
+  const stores = updateQueue.stores;
+  if (stores === null) {
+    updateQueue.stores = effect;
+  } else if (isArray(stores)) {
+    stores.push(effect);
   } else {
-    updateQueue.stores.push(check);
+    updateQueue.stores = [stores, effect];
   }
 }
 
