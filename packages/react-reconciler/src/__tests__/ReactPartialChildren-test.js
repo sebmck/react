@@ -801,6 +801,37 @@ describe('ReactPartialChildren', () => {
       ]);
     });
 
+    it('updates every reader when a tracked row contains many consumers', async () => {
+      const Theme = React.createContext(0);
+      const Reader = React.memo(function Reader() {
+        return <span prop={React.useContext(Theme)} />;
+      });
+      const readers = Array.from({length: 40}, (_, i) => <Reader key={i} />);
+      const rows = Array.from({length: 40}, (_, i) =>
+        i === 10 ? (
+          <section key={i}>{readers}</section>
+        ) : (
+          <State key={i} name={'row' + i + ':'} />
+        ),
+      );
+      const list = <div>{rows}</div>;
+      function App() {
+        const [theme, update] = useState(0);
+        set.theme = update;
+        return <Theme value={theme}>{list}</Theme>;
+      }
+      const root = await render(<App />);
+      await act(() => {
+        set['row35:'](1);
+        set.theme(1);
+      });
+      const children = root.getChildrenAsJSX().props.children;
+      expect(children[35].props.prop).toBe('row35:1');
+      expect(
+        children[10].props.children.map(child => child.props.prop),
+      ).toEqual(Array(40).fill(1));
+    });
+
     it('finds a reader below a row that stops reading the context', async () => {
       const Theme = React.createContext(0);
       function Reader() {

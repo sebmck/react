@@ -43,6 +43,7 @@ import {
   NeedsPropagation,
 } from './ReactFiberFlags';
 
+import {NoMode, TrackedChildrenMode} from './ReactTypeOfMode';
 import is from 'shared/objectIs';
 import {getHostTransitionProvider} from './ReactFiberHostContext';
 
@@ -359,6 +360,7 @@ function propagateContextChanges(
     // Set the return pointer of the child to the work-in-progress fiber.
     fiber.return = parent;
   }
+  let lastParent: Fiber | null = null;
   // Nearby consumers often read the same context. Keep the last match local
   // to this traversal because nested providers can change the list.
   let lastMatch: ReactContext<mixed> = contexts[contexts.length - 1];
@@ -394,14 +396,25 @@ function propagateContextChanges(
           if (work !== null && hasReadNewValues(work, contexts)) {
             // Only the permanent one, in case that this work is given up.
             permanent.lanes = mergeLanes(permanent.lanes, renderLanes);
+          } else {
+            addLanesToNode(consumer, renderLanes);
+          }
+          // Siblings share the path we just marked. Only a tracked list
+          // needs to record each additional child with work.
+          const owner = consumer.return;
+          if (
+            owner !== lastParent ||
+            owner === null ||
+            !isPermanent ||
+            (owner.mode & TrackedChildrenMode) !== NoMode
+          ) {
             scheduleContextWorkOnParentPath(
-              consumer.return,
+              owner,
               renderLanes,
               parent,
               consumer,
             );
-          } else {
-            scheduleContextWorkOnFiber(consumer, renderLanes, parent);
+            lastParent = owner;
           }
 
           if (!forcePropagateEntireTree) {
