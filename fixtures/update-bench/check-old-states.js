@@ -11,8 +11,11 @@
  *
  * It updates a list many times, and counts how many of the states are still in memory: after
  * the updates, after two other ones, and after the list is gone. It exits with 1 if the build
- * keeps more of them than React today. That one keeps 2. If it keeps many, the browser didn't
- * collect them, and nobody can tell anything.
+ * keeps more of them than React today, or if a case doesn't work. React today keeps 2. If it
+ * keeps many, the browser didn't collect them, and nobody can tell anything.
+ *
+ * What it can't see: states that are kept until something else happens than these updates, and
+ * how much each of them weighs. src/old-states-app.js says what one case leaves out.
  */
 
 const {findBuilds, bundleWithBuild, launchBrowser} = require('./builds');
@@ -97,10 +100,20 @@ async function main() {
       await page.close();
       for (const name of names) {
         for (const updates of UPDATES) {
-          const [today, ours] = [
-            await runCase(browser, scripts[0], name, updates),
-            await runCase(browser, scripts[1], name, updates),
-          ];
+          let today;
+          let ours;
+          try {
+            today = await runCase(browser, scripts[0], name, updates);
+            ours = await runCase(browser, scripts[1], name, updates);
+          } catch (error) {
+            // The others can still say something.
+            hasFailed = true;
+            const version = today === undefined ? 'React today' : 'The build';
+            console.log(
+              `FAILED ${name}, ${updates} updates. ${version}: ${error.message}`
+            );
+            continue;
+          }
           const canTell = today.every(count => count <= ALLOWED);
           const isRight =
             canTell && ours.every((count, i) => count <= today[i] + ALLOWED);

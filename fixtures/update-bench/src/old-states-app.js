@@ -60,6 +60,9 @@ const inElements = List =>
 
 const showRows = ({ids}) => ids.map(id => <MemoRow key={id} id={id} />);
 
+// Gives the state to what's inside of something, and not only what it shows of it.
+const RowsOfState = ({state}) => showRows(state);
+
 const StateContext = createContext(null);
 const RowWithContext = memo(({id}) => (
   <p>
@@ -162,6 +165,12 @@ function createListWithStore() {
   };
 }
 
+// In development, React keeps a stack trace of each element. In Chromium that keeps the
+// functions in it, and so what they know, also in React today. Here that's the whole state, so
+// this case has no traces. It can't see if one of our versions keeps the traces of more elements
+// than React today. All other cases have traces, but their functions don't know a state.
+const WITHOUT_TRACES = 'refs and handlers that know the state';
+
 const cases = {
   'the app keeps the element of each row': createCachedList,
   'the same, deeper in the page': () => inElements(createCachedList()),
@@ -179,7 +188,7 @@ const cases = {
     )),
   'a class': () => inElements(ClassList),
   'effects that know the state': () => inElements(ListWithEffects),
-  'refs and handlers that know the state': () => inElements(ListWithRefs),
+  [WITHOUT_TRACES]: () => inElements(ListWithRefs),
   'a reducer that updates while it renders': () => inElements(ListWithReducer),
   'a store': () => inElements(createListWithStore()),
   'a deferred value': () =>
@@ -190,25 +199,30 @@ const cases = {
   'a list that is hidden every other time': () =>
     inElements(({state}) => (
       <Activity mode={state.ids.length % 2 === 0 ? 'hidden' : 'visible'}>
-        {showRows(state)}
+        <RowsOfState state={state} />
       </Activity>
     )),
   'a portal': () =>
     inElements(({state}) =>
-      createPortal(showRows(state), document.querySelector('#root'))
+      createPortal(
+        <RowsOfState state={state} />,
+        document.querySelector('#root')
+      )
     ),
   'a list that mounts again each time': () =>
     inElements(({state}) => (
-      <section key={state.ids.length}>{showRows(state)}</section>
+      <section key={state.ids.length}>
+        <RowsOfState state={state} />
+      </section>
     )),
 };
 window.caseNames = Object.keys(cases);
 
-// In development, React keeps a stack trace of each element. In Chromium that keeps the
-// functions in it, and so what they know. React sets the limit itself, so this ignores that.
-Object.defineProperty(Error, 'stackTraceLimit', {get: () => 0, set() {}});
-
 window.start = name => {
+  if (name === WITHOUT_TRACES) {
+    // React sets the limit itself, so this ignores that.
+    Object.defineProperty(Error, 'stackTraceLimit', {get: () => 0, set() {}});
+  }
   const List = cases[name]();
   const states = [];
   const createState = count => {
