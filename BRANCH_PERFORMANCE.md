@@ -848,6 +848,12 @@ The first row is what kind of work it is, and the second which function it was f
 - **What we do about the two losses:** we're looking for their causes. The box is probably the first click while a page still starts, and [a fix for that](BRANCH.md#slower-than-today-and-what-we-do-about-it) comes with the next batch.
 - **What this can't say:** we compared whole versions, so other changes can be behind each of these numbers.
 
+### What keeping interrupted work is for
+
+About half of that code keeps the unfinished tree, and knows what changed while it waited: updates, contexts and stores. The rest is for cases where that's not enough: a component above the page renders again, new content has to keep its state, data arrives next to something that's finished, and someone types again before a deferred list is done. We turned off each part in 17 pages, most of which open in 0.6 s while someone types. Without any of it, 14 of them take 5.6 s or never open, because each key makes React start over. The part for the React Compiler matters as much: if the text is in the component around a compiled page, it opens in 0.6 s instead of 5.5.
+
+**Most of what people do never needs it.** In two realistic apps with a processor that's 6 times slower, it saved fewer than 60 calls of components in 13 of 16 things that someone does, and mostly none. Whoever waits for a result gets it just as fast without. It helps if someone goes on while React still works: deleting a search right after typing it calls 637 components instead of 831, and picking a filter and typing right after it 676 instead of 913. The 17 pages are made to need it, so they show what it can do, and not what an ordinary app gains.
+
 ## What the extra size buys
 
 **Conditions:** release 18 against React’s `main` at b8346a2. A small app that only calls `createRoot`, bundled and minified with esbuild and gzipped.
