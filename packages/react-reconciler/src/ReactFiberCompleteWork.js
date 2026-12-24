@@ -912,6 +912,15 @@ function getLanesOfOtherChildren(current: Fiber, completedWork: Fiber): Lanes {
 
 function bubbleProperties(completedWork: Fiber) {
   const current = completedWork.alternate;
+  if (
+    current === null &&
+    completedWork.child === null &&
+    (!enableProfilerTimer || (completedWork.mode & ProfileMode) === NoMode)
+  ) {
+    // On mount a leaf has no previous tree or children to collect lanes from.
+    completedWork.childLanes = NoLanes;
+    return false;
+  }
   const didBailout = current !== null && current.child === completedWork.child;
   const isPartial = hasPartialChildren(completedWork);
   // If it shares its children, there's no need to go through them.
@@ -919,8 +928,14 @@ function bubbleProperties(completedWork: Fiber) {
   let lanes: Lanes = NoLanes;
   let flags: Flags = NoFlags;
 
+  // Unvisited children keep their static effects and pending lanes. If
+  // there are no other lanes, the alternates can't affect the result.
+  let otherLanes: Lanes = NoLanes;
+  if (current !== null && (isPartial || isShared)) {
+    flags = current.subtreeFlags & StaticMask;
+    otherLanes = removeLanes(current.childLanes, renderLanesOfCompletedWork);
+  }
   let previousLanes: Lanes = NoLanes;
-
   if (!isShared) {
     // "Static" flags share the lifetime of the fiber/hook they belong to,
     // so we should bubble those up even during a bailout. All the other
@@ -935,29 +950,22 @@ function bubbleProperties(completedWork: Fiber) {
         // Update the return pointer so the tree is consistent.
         child.return = completedWork;
       }
-      if (isPartial && child.alternate !== null) {
+      if (otherLanes !== NoLanes && child.alternate !== null) {
         previousLanes |= child.alternate.lanes | child.alternate.childLanes;
       }
       child = child.sibling;
     }
   }
-  if (current !== null && (isPartial || isShared)) {
-    // Add what's known about the other children. Everything that had an update in this
-    // render has a fiber. If that isn't true, it was for something that never mounted.
-    flags |= current.subtreeFlags & StaticMask;
-    let otherLanes = removeLanes(
-      current.childLanes,
+  if (
+    current !== null &&
+    includesSomeLane(otherLanes, removeLanes(previousLanes, lanes))
+  ) {
+    // For example, a boundary that tried to show its content doesn't need
+    // its other retries anymore. Check who else still has those lanes.
+    otherLanes = removeLanes(
+      getLanesOfOtherChildren(current, completedWork),
       renderLanesOfCompletedWork,
     );
-    if (includesSomeLane(otherLanes, removeLanes(previousLanes, lanes))) {
-      // For example, a boundary that tried to show its content doesn't need its other
-      // retries anymore. Find out if something else has the same lanes.
-      otherLanes = removeLanes(
-        getLanesOfOtherChildren(current, completedWork),
-        renderLanesOfCompletedWork,
-      );
-    }
-    lanes = mergeLanes(lanes, otherLanes);
   }
   if (enableProfilerTimer && (completedWork.mode & ProfileMode) !== NoMode) {
     if (current !== null && (isPartial || isShared)) {
@@ -967,7 +975,7 @@ function bubbleProperties(completedWork: Fiber) {
     }
   }
   completedWork.subtreeFlags |= flags;
-  completedWork.childLanes = lanes;
+  completedWork.childLanes = mergeLanes(lanes, otherLanes);
   return didBailout;
 }
 
