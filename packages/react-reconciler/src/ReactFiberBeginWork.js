@@ -3260,6 +3260,8 @@ function didContextOfDehydratedBoundaryChange(
   return includesSomeLane(renderLanes, workInProgress.childLanes);
 }
 
+// A first mount doesn't need to compile the bailout cases in beginWork.
+/** @noinline */
 function attemptEarlyBailoutIfNoScheduledUpdate(
   current: Fiber,
   workInProgress: Fiber,

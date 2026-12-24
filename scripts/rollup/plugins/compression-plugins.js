@@ -2,12 +2,13 @@
 
 /* eslint-disable no-for-of-loops/no-for-of-loops */
 
-// These rewrite the ES modules for apps so that gzip and Brotli make them smaller.
-// They don't change what the code does or how fast it is.
+// Group similar code in the ES modules for gzip and Brotli. Keep the
+// initializers that run on startup cheap to compile and execute.
 
 const path = require('path');
 const {parse} = require('@babel/parser');
 const traverse = require('@babel/traverse').default;
+const {isStartFunction} = require('./start-functions-plugin');
 
 // gzip only finds repeated code in the last 32 KB, and react-dom/client is much
 // larger than that. So this keeps code together that looks alike: everything that
@@ -195,21 +196,43 @@ function declareVariablesOnce(isDOMClient) {
       const identifiers = new Set();
       const nulls = [];
       const undefineds = [];
+      // Keep literals and initializers local on the startup path. Still
+      // collect identifiers there so we don't shadow an existing binding.
+      let startFunction = null;
       traverse(parse(code, {sourceType: 'module'}), {
-        Function(functionPath) {
-          moveDeclarations(functionPath, code, edits);
+        Function: {
+          enter(functionPath) {
+            if (startFunction !== null) {
+              return;
+            }
+            if (
+              isDOMClient &&
+              functionPath.parentPath.isProgram() &&
+              isStartFunction(functionPath.node)
+            ) {
+              startFunction = functionPath.node;
+            } else {
+              moveDeclarations(functionPath, code, edits);
+            }
+          },
+          exit({node}) {
+            if (startFunction === node) {
+              startFunction = null;
+            }
+          },
         },
         Identifier({node}) {
           identifiers.add(node.name);
         },
         NullLiteral({node, parent}) {
           // Deleting a bare identifier is a syntax error in a module.
-          if (parent.operator !== 'delete') {
+          if (startFunction === null && parent.operator !== 'delete') {
             nulls.push(node);
           }
         },
         UnaryExpression({node, parent}) {
           if (
+            startFunction === null &&
             node.operator === 'void' &&
             parent.operator !== 'delete' &&
             node.argument.type === 'NumericLiteral' &&

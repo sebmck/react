@@ -517,8 +517,9 @@ function getPlugins(
           trailingComma: 'none',
           bracketSpacing: true,
         }),
-      // Prettier would remove the parentheses.
-      isBundleOfESModules(bundle, bundleType) &&
+      // Prettier would remove the parentheses. Fast builds keep declarations
+      // so the coverage tools can identify each function.
+      needsCompression &&
         require('./plugins/start-functions-plugin').compileStartFunctionsEarly(),
       isBundleOfESModules(bundle, bundleType) && {
         name: 'exports-of-es-modules',

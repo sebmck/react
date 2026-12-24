@@ -1721,7 +1721,8 @@ function hasChildrenInSamePlaces(
 
 // If the children are the same nodes in the same order, only the ones that
 // changed have to be worked on, and the list can stay as it is. Returns false if
-// they aren't.
+// they aren't. Keep this update-only path out of the code compiled on mount.
+/** @noinline */
 export function reconcileChildrenInPlace(
   current: Fiber,
   workInProgress: Fiber,

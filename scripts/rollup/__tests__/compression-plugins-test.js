@@ -6,13 +6,49 @@
  */
 'use strict';
 
+jest.mock('../startFunctions.json', () => ({start: ['mount']}));
+
 const {declareVariablesOnce} = require('../plugins/compression-plugins');
+const {
+  compileStartFunctionsEarly,
+} = require('../plugins/start-functions-plugin');
 
 function rewrite(code, isDOMClient = true) {
   return declareVariablesOnce(isDOMClient).renderChunk(code).code;
 }
 
 describe('production ES module compression', () => {
+  it('keeps literals local in startup functions, including nested callbacks', () => {
+    const code = rewrite(`
+      function mount() {
+        var root = null;
+        return function read() { return root === null ? void 0 : root; };
+      }
+      function later() { return [null, void 0]; }
+    `);
+    expect(code).toContain('var root = null;');
+    expect(code).toContain('root === null ? void 0 : root');
+    expect(code).toMatch(/return \[nil\s*, undef\s*\]/);
+  });
+
+  it('still checks for conflicting names in startup functions', () => {
+    const code =
+      'function mount() { return nil; } function later() { return null; }';
+    expect(rewrite(code)).toBe(code);
+  });
+
+  it('initializes startup functions before use and leaves other declarations intact', () => {
+    const {code} = compileStartFunctionsEarly().renderChunk(`
+      const result = mount(4);
+      function mount(n) { return later(n); }
+      function later(n) { return n + 1; }
+    `);
+    expect(code).toContain('var mount = (function ');
+    expect(code).toContain('function later(n)');
+    // eslint-disable-next-line no-new-func
+    expect(new Function(code + '\nreturn result;')()).toBe(5);
+  });
+
   it('shares null and void 0 without changing keys, strings or numbers', () => {
     const code = rewrite(`
       const obj = {null: 'null', [null]: 1, value: null};
