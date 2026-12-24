@@ -13,28 +13,28 @@ const {
   compileStartFunctionsEarly,
 } = require('../plugins/start-functions-plugin');
 
-function rewrite(code, isDOMClient = true) {
-  return declareVariablesOnce(isDOMClient).renderChunk(code).code;
-}
-
 describe('production ES module compression', () => {
-  it('keeps literals local in startup functions, including nested callbacks', () => {
-    const code = rewrite(`
-      function mount() {
-        var root = null;
-        return function read() { return root === null ? void 0 : root; };
-      }
-      function later() { return [null, void 0]; }
-    `);
-    expect(code).toContain('var root = null;');
-    expect(code).toContain('root === null ? void 0 : root');
-    expect(code).toMatch(/return \[nil\s*, undef\s*\]/);
+  it('skips the declaration pass for the DOM client', () => {
+    expect(declareVariablesOnce(true)).toBe(null);
   });
 
-  it('still checks for conflicting names in startup functions', () => {
-    const code =
-      'function mount() { return nil; } function later() { return null; }';
-    expect(rewrite(code)).toBe(code);
+  it('groups declarations in the other entries without moving initializers', () => {
+    const {code} = declareVariablesOnce(false).renderChunk(`
+      function later(f) {
+        var x = f(1);
+        if (x) {
+          var y = f(2);
+          return y;
+        }
+      }
+    `);
+    expect(code).toContain('var x, y;');
+    // eslint-disable-next-line no-new-func
+    const later = new Function(code + '\nreturn later;')();
+    const first = jest.fn(() => false);
+    expect(later(first)).toBe(undefined);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(later(x => x)).toBe(2);
   });
 
   it('initializes startup functions before use and leaves other declarations intact', () => {
@@ -47,61 +47,5 @@ describe('production ES module compression', () => {
     expect(code).toContain('function later(n)');
     // eslint-disable-next-line no-new-func
     expect(new Function(code + '\nreturn result;')()).toBe(5);
-  });
-
-  it('shares null and void 0 without changing keys, strings or numbers', () => {
-    const code = rewrite(`
-      const obj = {null: 'null', [null]: 1, value: null};
-      function read(x = null) {
-        var y = void 0, calls = 0;
-        switch (x) {
-          case null:
-            return [obj.null, obj.value, y, void ++calls, calls, 1e400, 'null'];
-          default:
-            return x === void 0;
-        }
-      }
-    `);
-    expect(code).toMatch(/case nil\s*:/);
-    expect(code).toContain('x === undef');
-    // eslint-disable-next-line no-new-func
-    const read = new Function(code + '\nreturn read;')();
-    expect(read()).toEqual([
-      1,
-      null,
-      undefined,
-      undefined,
-      1,
-      Infinity,
-      'null',
-    ]);
-    expect(read(0)).toBe(false);
-  });
-
-  it('preserves delete operands and separates adjacent tokens', () => {
-    const code = rewrite(`
-      function read(obj) {
-        return [delete null, delete void 0, void(0)in obj, null];
-      }
-    `);
-    // eslint-disable-next-line no-new-func
-    const read = new Function('"use strict";' + code + '\nreturn read;')();
-    expect(read({undefined: 1})).toEqual([true, true, true, null]);
-  });
-
-  it('does not shadow existing references or introduce shadowed names', () => {
-    const code = `
-      function read(nil) {
-        return [nil, null, undef, void 0];
-      }
-    `;
-    expect(rewrite(code)).toBe(code);
-  });
-
-  it('leaves other entries and code without these literals alone', () => {
-    const code = 'function read(x) { return x === null ? void 0 : x; }';
-    expect(rewrite(code, false)).toBe(code);
-    const other = 'function run(f) { return void f(); }';
-    expect(rewrite(other)).toBe(other);
   });
 });

@@ -65,4 +65,4 @@ function compileStartFunctionsEarly() {
   };
 }
 
-module.exports = {compileStartFunctionsEarly, isStartFunction};
+module.exports = {compileStartFunctionsEarly};
