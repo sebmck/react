@@ -29,7 +29,7 @@ Every performance number of [this branch](BRANCH.md), compared with React today,
 
 ## The results
 
-🟢 is faster than with React today, 🔴 is slower, and ⚪ is about the same or unclear. Each cell counts apps, actions or cases. "Release" is the one that was measured, and the newest is [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67).
+🟢 is faster than with React today, 🔴 is slower, and ⚪ is about the same or unclear. Each cell counts apps, actions or cases. "Release" is the one that was measured, and the newest is [release 26](https://github.com/sebmck/react/releases/tag/one-update-path-978b3e0fff).
 
 | Benchmark | What it is | Release | Chrome's engine | Firefox | Safari's engine |
 | --- | --- | --- | --- | --- | --- |
@@ -41,7 +41,7 @@ Every performance number of [this branch](BRANCH.md), compared with React today,
 | [Memory](#memory-and-size) | 10,000 rows, and an ordinary page | 25 | 🟢 9 to 42% less with 10,000 rows, 🔴 4% more in an ordinary page | Not measured | Not measured |
 | [Size](#memory-and-size) | `react-dom/client` in a small app, gzipped | 25 | 🔴 13% larger with `createRoot`, 🔴 22% with `hydrateRoot` | The same file | The same file |
 
-**In short:** small updates and long lists are mostly faster. An ordinary app is mostly slower the first time that something happens: opening it, the first click and going to another page take 7 to 18% longer until React is done, which is 1 to 3 ms on a fast Mac. React is larger, so [a first visit takes longer too](#does-the-larger-bundle-matter).
+**In short:** small updates and long lists are mostly faster. An ordinary app is mostly slower the first time that something happens: opening it, the first click and going to another page take about 3 to 14% longer until React is done, which is 1 to 3 ms on a fast Mac. React is larger, so [a first visit takes longer too](#does-the-larger-bundle-matter).
 
 **Not measured at all:** Safari itself, phones, and any graphics card or screen. "Safari's engine" is always Playwright's build of WebKit.
 
@@ -223,7 +223,7 @@ Of the 76 steps in Firefox, 29 are clearly faster. One is slower, scrolling in t
 
 ### Speedometer in Safari’s engine
 
-There’s no clear difference overall. 4 of 8 apps are faster, and the chat room is slower.
+There’s no clear difference overall. 4 of 8 apps are faster. The chat room takes longer, but one of its steps [doesn’t do the same work in both versions](#loading-older-messages-isnt-comparable-there).
 
 | App | React today | This branch | Difference in time | React today with itself |
 | --- | --- | --- | --- | --- |
@@ -237,10 +237,18 @@ There’s no clear difference overall. 4 of 8 apps are faster, and the chat room
 | TodoMVC with React | 82.8 ms | 76.3 ms | 🟢 7.9% less (2.6 to 13.0) | 2.5% |
 | **All of them** | **294 ms** | **285 ms** | **⚪ 2.8% less (-0.1 to 5.7)** | **2.1%** |
 
-Of the 76 steps there, 12 are clearly faster and 13 clearly slower. The largest losses are loading older messages in the chat room (73.4 to 84.2 ms, 15% more), changing the order of comments (87.3 to 96.7, 11% more), searching while typing (114 to 125, 9% more) and opening a dialog in the social network (57.8 to 62.9, 9% more). We thought that creating many elements is slow there, because nearly all of these steps do that, but it's faster: with release 25, creating 1,000 rows takes 14% less time than with React today, and 5,000 rows 46% less. Only the first 100 may take a bit longer, and deleting 5,000 rows takes 5 to 7% longer. So we don't know the reason yet. It also isn't what React does to the page: in the chat room's three slower steps, it makes the same changes in the same order as React today. So it's our JavaScript, or what the browser does around it.
+Of the 76 steps there, 12 are clearly faster and 13 clearly slower. The largest losses are changing the order of comments (87.3 to 96.7 ms, 11% more), searching while typing (114 to 125, 9% more) and opening a dialog in the social network (57.8 to 62.9, 9% more). These do the same work in both versions, and we don't know the reason yet. **We measured the social network again with [release 26](https://github.com/sebmck/react/releases/tag/one-update-path-978b3e0fff),** with 18 rounds. The whole app takes 1.3% less time than with React today (0.1 to 2.4). Changing the order of comments isn't clearly slower anymore: 2.3% more, but it could be anything from 0.3% less to 4.9% more. The other two still are: searching while typing takes 115 ms instead of 106, 9% more (5 to 13), and opening the dialog 57 instead of 53, 9% more (5 to 12). We thought that creating many elements is slow there, but it's faster: with release 25, creating 1,000 rows takes 14% less time than with React today, and 5,000 rows 46% less. Only the first 100 may take a bit longer, and deleting 5,000 rows takes 5 to 7% longer.
+
+#### Loading older messages isn’t comparable there
+
+We listed this step of the chat room as our largest loss in Safari’s engine, 15% more with release 23 and 11% with releases 25 and 26. That was wrong. The step scrolls to the top five times and then waits for the browser, not for React. By the time that it ends, this branch has rendered one more page of messages: it makes 5,988 changes to the page, and React today 4,630. So it does 29% more in 11% more time. In Chrome’s engine and Firefox, both make the same number of changes.
+
+The time of the whole chat room contains this step. With release 26, it’s 1.9% more (0.2 to 3.8), and scrolling and switching rooms show no clear difference anymore. Speedometer doesn’t check whether two versions do the same work in a step, so our next benchmarks count it for each one.
 
 ### What to know about Speedometer
 
+- **Both versions do the same work in all other steps.** We counted the changes to the page in all 38 steps of these 8 apps with release 26, in three browsers. Loading older messages in Safari’s engine is the only one where they differ every time.
+- **The news site and Stormbox vary by themselves.** Their steps don’t wait for the app, so how much happens within one changes from run to run, by up to 45% with the same version. Small differences there mean nothing.
 - **React-Stockcharts is missing.** Its library needs an API that React 19 removed, so it doesn’t run with React today either.
 - **react-redux was slower before:** with release 19, its two apps took 12 and 9% longer than with React today.
 - **You can’t compare the score with others.** It’s 6.07 in Chrome’s engine, 4.08 in Firefox and 3.52 in Safari’s engine, and 5.81, 3.71 and 3.42 with React today. That’s only for these eight apps, on a server without a screen.
@@ -358,21 +366,33 @@ A shop’s admin app that we wrote for this, with the kinds of pages that most a
 
 ### The first time is slower
 
-**The first click while a page opens and going to another page take longer than with React today.** The browser has more of our code to compile, and that happens the first time that something is used. This is until React is done, with release 23 next to it:
+**The first click while a page opens and going to another page take longer than with React today.** The browser has more of our code to compile, and that happens the first time that something is used.
 
-| From React today to this branch | Slowed down 6 times | Full speed | The release before |
+These are the surest numbers that we have, for the three things that happen when a page opens. They come from our server, with [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e) and 63 to 126 rounds for each job. The range is where the real difference is with 95% certainty. React today against its own copy stays within 2%.
+
+| Longer than with React today | Chrome’s engine | Firefox | Safari’s engine |
 | --- | --- | --- | --- |
-| First click while a page opens | ⚪ 87.3 → 97.0 ms | 🔴 20.0 → 21.7 ms | 12% and 12% slower |
-| Go to another page | ⚪ 34.8 → 39.0 ms | ⚪ 5.45 → 5.84 ms | 13% and 11% slower |
-| Go to another page, in a transition | ⚪ 40.6 → 46.2 ms | ⚪ 5.25 → 5.80 ms | 17% and 14% slower |
-| Open a page from a server | ⚪ 87.8 → 92.4 ms | ⚪ 18.7 → 20.3 ms | 3% and 10% slower |
-| Open a page | ⚪ 81.6 → 84.4 ms | ⚪ 19.7 → 20.5 ms | 4% and 3% slower |
-| 6 parts of a page get their data | ⚪ 15.3 → 16.7 ms | ⚪ 1.98 → 2.11 ms | 4% and 11% slower |
-| Open a dialog | ⚪ 6.69 → 6.99 ms | ⚪ 1.17 → 1.19 ms | 6% and 10% slower |
-| Go back | ⚪ 25.7 → 22.3 ms | ⚪ 3.84 → 3.62 ms | 1% faster and 3% slower |
-| Sort a table of 1,000 rows | ⚪ 88.3 → 84.2 ms | ⚪ 11.6 → 10.7 ms | 8% and 11% faster |
-| Check a box in a table of 1,000 rows | 🟢 5.64 → 4.25 ms | 🟢 0.88 → 0.70 ms | 23% and 20% faster |
-| Keep typing while a page opens, until it’s open | 🟢 5,150 → 368 ms | 🟢 53.1 → 45.2 ms | 17 times faster and 18% faster |
+| Open a page | 🔴 7% (6 to 8) | 🔴 3% (2 to 5) | 🔴 4% (2 to 6) |
+| Open a page from a server | 🔴 6% (5 to 7) | 🔴 7% (5 to 9) | 🔴 5% (3 to 7) |
+| First click while a page opens | 🔴 12% (11 to 13) | 🔴 8% (6 to 10) | 🔴 10% (8 to 12) |
+
+**Later visits don’t help in Safari’s engine,** because it reads React’s whole file again each time, although it’s cached. In four visits to the same page with [release 26](https://github.com/sebmck/react/releases/tag/one-update-path-978b3e0fff), our script started about 5 ms later in each of them, after 25 instead of 20 ms. In Chrome’s engine, a page opens 8 to 9 ms sooner from the third visit on, with both versions, because the browser keeps the compiled code then. If our loss gets smaller with that, 25 rounds couldn’t show it.
+
+We said other percentages here before. Some were from release 23, in which Firefox took 12 to 14% longer, and some from 9 rounds on a Mac that wasn’t quiet, which isn’t enough to be sure of less than about 10%. The table below is from that Mac. Only its red and green marks are sure:
+
+| From React today to this branch | Slowed down 6 times | Full speed |
+| --- | --- | --- |
+| First click while a page opens | ⚪ 87.3 → 97.0 ms | 🔴 20.0 → 21.7 ms |
+| Go to another page | ⚪ 34.8 → 39.0 ms | ⚪ 5.45 → 5.84 ms |
+| Go to another page, in a transition | ⚪ 40.6 → 46.2 ms | ⚪ 5.25 → 5.80 ms |
+| Open a page from a server | ⚪ 87.8 → 92.4 ms | ⚪ 18.7 → 20.3 ms |
+| Open a page | ⚪ 81.6 → 84.4 ms | ⚪ 19.7 → 20.5 ms |
+| 6 parts of a page get their data | ⚪ 15.3 → 16.7 ms | ⚪ 1.98 → 2.11 ms |
+| Open a dialog | ⚪ 6.69 → 6.99 ms | ⚪ 1.17 → 1.19 ms |
+| Go back | ⚪ 25.7 → 22.3 ms | ⚪ 3.84 → 3.62 ms |
+| Sort a table of 1,000 rows | ⚪ 88.3 → 84.2 ms | ⚪ 11.6 → 10.7 ms |
+| Check a box in a table of 1,000 rows | 🟢 5.64 → 4.25 ms | 🟢 0.88 → 0.70 ms |
+| Keep typing while a page opens, until it’s open | 🟢 5,150 → 368 ms | 🟢 53.1 → 45.2 ms |
 
 In the last row, React today starts over with each key. How much longer going to another page takes [depends on the computer](BRANCH.md#known-gaps). With webpack, we only have release 19: the first click took 10 to 11% longer until React was done.
 
@@ -1041,12 +1061,14 @@ This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-pat
 | Change a row in a portal. Like in a dialog | 1.40 µs | 0.80 µs | 🟢 75% faster |
 | Update 1 row with own comparison. memo(Row, compare), 4,000 rows | 455 µs | 260 µs | 🟢 75% faster |
 | Change the selection in a page with 100 rows. Nothing in it listens | 0.35 µs | 0.15 µs | 🟢 2.3x faster |
-| Move the mouse in a page with 20 rows. With a handler | 15.3 µs | 5.45 µs | 🟢 2.8x faster |
-| Move the mouse in a page with 200 rows. With a handler | 17.1 µs | 5.85 µs | 🟢 2.9x faster |
+| Move the mouse in a page with 20 rows. Only React’s own part of it | 15.3 µs | 5.45 µs | 🟢 2.8x faster |
+| Move the mouse in a page with 200 rows. Only React’s own part of it | 17.1 µs | 5.85 µs | 🟢 2.9x faster |
 | An error in a transition. That was interrupted | 114 µs | 31.2 µs | 🟢 3.7x faster |
 | Change an unread context. Above 100 rows | 2.55 µs | 0.60 µs | 🟢 4.3x faster |
 
 This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f) against React’s `main` at b8346a2.
+
+**Moving the mouse takes much more than React's part.** The two rows above leave out what the browser needs, and a script sends the events. With a real mouse and the browser's work, each new element under it takes 105 to 132 µs in Chromium with release 26, and 153 to 161 with React today. So that's 1.2 to 1.5 times as fast, not 2.8. In Firefox, it's 171 to 205 instead of 216 to 225. If a script sends the events there and every element has `onMouseEnter`, release 26 is about 20% slower than React today. In Safari's engine, a real mouse takes 105 to 131 µs instead of 150 to 161, so it's 1.2 to 1.5 times as fast there too. That's from 15 rounds in Chromium and WebKit, and 9 in Firefox, on our server.
 
 **An ordinary app on a slow processor: until people see it**
 
