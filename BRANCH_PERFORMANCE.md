@@ -895,6 +895,8 @@ Without the first three, an app would be 0.7 KB larger than with React today. So
 
 **Conditions:** [release 18](https://github.com/sebmck/react/releases/tag/one-update-path-3e6c119b69) against React’s `main` at b8346a2, on the server, in Chromium 161 without a window. It counts the instructions of all of the page’s work, and not only React’s.
 
+**These apps were bundled with esbuild, and part of the gain comes from that.** Our packages are ES modules, and React today is CommonJS. For CommonJS, esbuild makes an object for each file that imports React, 468 in react-admin, and reading `useState` through those takes longer. In a newer count of react-admin with [release 27](https://github.com/sebmck/react/releases/tag/one-update-path-3e18c04463), that was 13.4 of the 17.6 million instructions that an action saves. Rolldown, which is in Vite 8, only makes 2 such objects for the whole app. We’re counting all of these apps again with Rolldown.
+
 This is how many more or fewer instructions an action takes than with React today, in the same apps as [above](#the-apps). "The first times" is the first 80 in a new browser, added up. "After many times" is what one takes after 320, because V8 isn't done before that:
 
 | | The first times | After many times |
