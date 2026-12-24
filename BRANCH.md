@@ -956,6 +956,7 @@ These come from having one fiber per node, or from keeping unfinished work. Each
 | [#37610](https://github.com/react/react/issues/37610), [#38252](https://github.com/react/react/issues/38252) | A Fragment's ref gives another answer after every other render, or finds what a suspended transition had rendered |
 | [#38232](https://github.com/react/react/issues/38232) | Filling a list takes time quadratic to its length |
 | [#38322](https://github.com/react/react/issues/38322) | Error 390 while HTML streams over a slow connection |
+| [#38394](https://github.com/react/react/issues/38394) | With the `importMap` option, hydration takes the import map that React added [for the app's first inline script](https://github.com/sebmck/react/commit/c19b785d50). The page renders again, or the wrong script stays or gets removed |
 | [#35056](https://github.com/react/react/issues/35056) | The script that shows streamed content throws |
 | [#22214](https://github.com/react/react/issues/22214), [#16416](https://github.com/react/react/issues/16416) | Hooks fail after a nested `renderToString` |
 | [#37288](https://github.com/react/react/issues/37288) | Server Components keep finished renders in memory |
