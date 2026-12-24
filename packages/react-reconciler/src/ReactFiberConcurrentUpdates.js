@@ -51,8 +51,7 @@ type WaitingUpdate = {
 // The updates of a root are added to their queues when the next render of that
 // root starts, or when a render of that root commits. That is when we check
 // whether an update was made to a hidden tree, so it has to be checked against
-// the tree that the next render of its root starts from. The updates of other
-// roots stay in the list.
+// the tree that the next render of its root starts from.
 let firstWaitingUpdate: WaitingUpdate | null = null;
 let lastWaitingUpdate: WaitingUpdate | null = null;
 
@@ -63,6 +62,28 @@ function addWaitingUpdate(waitingUpdate: WaitingUpdate): void {
     lastWaitingUpdate.next = waitingUpdate;
   }
   lastWaitingUpdate = waitingUpdate;
+}
+
+// When a batch updates several roots, keep each skipped update with its
+// root. Otherwise every root would walk all the remaining updates again.
+let updatesForOtherRoots: WeakMap<
+  FiberRoot,
+  {first: WaitingUpdate, last: WaitingUpdate},
+> | null = null;
+
+function deferUpdate(root: FiberRoot, update: WaitingUpdate): void {
+  let queues = updatesForOtherRoots;
+  if (queues === null) {
+    queues = updatesForOtherRoots = new WeakMap();
+  }
+  const queue = queues.get(root);
+  update.next = null;
+  if (queue === undefined) {
+    queues.set(root, {first: update, last: update});
+  } else {
+    queue.last.next = update;
+    queue.last = update;
+  }
 }
 
 // A class that updates something while it renders adds that to the queue right away, so it
@@ -96,6 +117,17 @@ function forgetMarkedParents(): void {
 export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
   let next = firstWaitingUpdate;
   firstWaitingUpdate = lastWaitingUpdate = null;
+  const queues = updatesForOtherRoots;
+  if (queues !== null) {
+    const queue = queues.get(root);
+    if (queue !== undefined) {
+      // Skipped updates precede everything newly queued, including
+      // updates with no root, which still run at the next flush.
+      queues.delete(root);
+      queue.last.next = next;
+      next = queue.first;
+    }
+  }
   let previousParent: Fiber | null = null;
   let previousLane: Lane = NoLane;
   let updatesWithLane = 0;
@@ -105,8 +137,7 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
     const {fiber, queue, update, lane} = waitingUpdate;
     next = waitingUpdate.next;
     if (waitingUpdate.root !== null && waitingUpdate.root !== root) {
-      waitingUpdate.next = null;
-      addWaitingUpdate(waitingUpdate);
+      deferUpdate(waitingUpdate.root, waitingUpdate);
       continue;
     }
     if (!isStillWaiting(waitingUpdate)) {
@@ -163,8 +194,17 @@ export function finishQueueingConcurrentUpdates(root: FiberRoot): void {
 // The lanes of the updates of this root that are waiting to be added to their
 // queues.
 export function getConcurrentlyUpdatedLanesForRoot(root: FiberRoot): Lanes {
+  const queues = updatesForOtherRoots;
+  const queue = queues === null ? undefined : queues.get(root);
+  const lanes = getWaitingLanes(root, firstWaitingUpdate);
+  return queue === undefined
+    ? lanes
+    : mergeLanes(lanes, getWaitingLanes(root, queue.first));
+}
+
+function getWaitingLanes(root: FiberRoot, first: WaitingUpdate | null): Lanes {
   let lanes = NoLanes;
-  let waitingUpdate = firstWaitingUpdate;
+  let waitingUpdate = first;
   while (waitingUpdate !== null) {
     if (
       (waitingUpdate.root === null || waitingUpdate.root === root) &&

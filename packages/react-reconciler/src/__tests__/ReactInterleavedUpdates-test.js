@@ -32,6 +32,76 @@ describe('ReactInterleavedUpdates', () => {
     return text;
   }
 
+  it('keeps updates in order when other roots flush at a higher priority', async () => {
+    const a = ReactNoop.createRoot();
+    const b = ReactNoop.createRoot();
+    const c = ReactNoop.createRoot();
+    const set = {};
+    function Log({name}) {
+      const [text, setText] = useState(name);
+      set[name] = setText;
+      return text;
+    }
+    await act(() => {
+      a.render(<Log name="A" />);
+      b.render(<Log name="B" />);
+      c.render(<Log name="C" />);
+    });
+
+    await act(async () => {
+      startTransition(() => {
+        set.A(text => text + '1');
+        set.B(text => text + '1');
+        set.A(text => text + '2');
+        set.C(text => text + '1');
+        set.B(text => text + '2');
+      });
+
+      // Flush the last root first, leaving both other queues pending.
+      ReactNoop.flushSync(() => set.C(text => text + '!'));
+      expect(a).toMatchRenderedOutput('A');
+      expect(b).toMatchRenderedOutput('B');
+      expect(c).toMatchRenderedOutput('C!');
+
+      // Append to queues that were skipped by the first flush.
+      ReactNoop.flushSync(() => {
+        set.B(text => text + '!');
+        set.A(text => text + '!');
+      });
+      expect(a).toMatchRenderedOutput('A!');
+      expect(b).toMatchRenderedOutput('B!');
+    });
+    expect(a).toMatchRenderedOutput('A12!');
+    expect(b).toMatchRenderedOutput('B12!');
+    expect(c).toMatchRenderedOutput('C1!');
+  });
+
+  it('keeps root renders queued around an update to a detached component', async () => {
+    const a = ReactNoop.createRoot();
+    const b = ReactNoop.createRoot();
+    const c = ReactNoop.createRoot();
+    let updateDetached;
+    function Child() {
+      const [text, setText] = useState('old');
+      updateDetached = setText;
+      return text;
+    }
+    await act(() => c.render(<Child />));
+    await act(() => c.render(null));
+
+    await act(() => {
+      a.render('A1');
+      b.render('B1');
+      updateDetached('detached');
+      a.render('A2');
+      c.render('C1');
+      b.render('B2');
+    });
+    expect(a).toMatchRenderedOutput('A2');
+    expect(b).toMatchRenderedOutput('B2');
+    expect(c).toMatchRenderedOutput('C1');
+  });
+
   it('update during an interleaved event is not processed during the current render', async () => {
     const updaters = [];
 
