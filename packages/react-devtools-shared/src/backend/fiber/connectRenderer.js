@@ -224,8 +224,7 @@ function isFromOtherRelease(version: string): boolean {
 // of React that have fibers like the backend expects them, and for another release of ours,
 // because its fields can have other names. DevTools say that they don't support that one.
 export function readTreeOfFibers(internals: any): TreeOfFibers | null {
-  const {dispatcherRef, hasPermanentFibers, forEachDirectUpdate, ...rest} =
-    internals;
+  const {dispatcherRef, hasPermanentFibers, ...rest} = internals;
   if (!hasPermanentFibers || isFromOtherRelease(internals.version)) {
     return null;
   }
@@ -234,7 +233,6 @@ export function readTreeOfFibers(internals: any): TreeOfFibers | null {
   const nodes: Map<Fiber, DevToolsNode> = new Map();
   const rootNodes: WeakMap<Fiber, DevToolsNode> = new WeakMap();
   const {getNode, getFiber, readTree, readParents} = createDevToolsReader(
-    forEachDirectUpdate,
     {
       get: fiber => (fiber.tag === HostRoot ? rootNodes : nodes).get(fiber),
       set: (fiber, node) =>

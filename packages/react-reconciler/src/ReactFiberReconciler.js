@@ -825,7 +825,6 @@ type DevToolsEdit = {
 // What DevTools get in development. They never see a fiber.
 function createDevToolsRenderer(internals: any): Object {
   const {getNode, getFiber, readTree, readParents} = createDevToolsReader(
-    () => {},
     {
       get: fiber => fiber._debugNode,
       set: (fiber, node) => {

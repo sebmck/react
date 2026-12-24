@@ -26,7 +26,6 @@ import {
   ForwardRef,
   FunctionComponent,
   HostRoot,
-  MemoComponent,
   SimpleMemoComponent,
 } from './ReactWorkTags';
 
@@ -115,11 +114,9 @@ export type DevToolsNodes = {
   ...
 };
 
-// These are the same as in ReactFiberFlags and ReactFiberDirectUpdates, which need more of
-// the reconciler.
+// These are the same as in ReactFiberFlags, which needs more of the reconciler.
 const PerformedWork = 0b1;
 const DidCapture = 0b10000000;
-const Added = 1;
 
 const NoChildren: Array<DevToolsNode> = [];
 
@@ -152,15 +149,6 @@ export const longFieldNames: DevToolsFieldNames = {
 };
 
 export function createDevToolsReader(
-  forEachDirectUpdate: (
-    fiber: Fiber,
-    callback: (
-      fiber: Fiber,
-      previousPropsOrParent: any,
-      work: Fiber | null,
-      change: number | null,
-    ) => void,
-  ) => void,
   nodes: DevToolsNodes,
   fieldNames: DevToolsFieldNames,
 ): DevToolsReader {
@@ -194,15 +182,6 @@ export function createDevToolsReader(
       nodes.set(permanent, newNode);
     }
     return node as any;
-  }
-
-  // The closest node around something that DevTools know already.
-  function getKnownParent(parent: Fiber, isKnown: IsKnown): Fiber {
-    let known = getPermanentFiber(parent);
-    while (!isKnown(getNode(known)) && known.return !== null) {
-      known = getPermanentFiber(known.return);
-    }
-    return known;
   }
 
   function getFiber(node: DevToolsNode): Fiber {
@@ -359,7 +338,7 @@ export function createDevToolsReader(
     return children;
   }
 
-  // Calls back with a fiber that was worked on, and with what's in its list of changes.
+  // Calls back with a fiber that was worked on.
   // What's inside of it and was worked on too is added to `pending`.
   function readWork(
     fiber: Fiber,
@@ -389,63 +368,6 @@ export function createDevToolsReader(
         }
       }
       child = child.sibling;
-    }
-
-    let changedParents: Set<Fiber> | null = null;
-    const addChangedParent = (parent: Fiber) => {
-      const known = getKnownParent(parent, isKnown);
-      if (known === permanent) {
-        didOwnChildrenChange = true;
-      } else {
-        changedParents = changedParents || new Set();
-        changedParents.add(known);
-      }
-    };
-    forEachDirectUpdate(fiber, (updated, previousProps, work, change) => {
-      if (change !== null) {
-        addChangedParent(previousProps);
-        if (change === Added) {
-          selfDuration -= (updated as any)[actualDurationName] as any;
-          readAll(updated, true, callback);
-        }
-        return;
-      }
-      if (work !== null) {
-        selfDuration -= (work as any)[actualDurationName] as any;
-      }
-      if (!isKnown(getNode(updated))) {
-        addChangedParent(updated);
-        return;
-      }
-      callback(
-        describe(
-          getNode(updated),
-          updated,
-          changedParents !== null && changedParents.delete(updated)
-            ? readChildren(updated, isKnown, callback)
-            : null,
-          work !== null
-            ? // It's the one that has the previous state now, but not other flags.
-              ((work as any)[flagsName] & PerformedWork) !== 0
-            : // It's not in the list if its component didn't render.
-              updated.tag === MemoComponent,
-          work !== null ? (work as any)[actualDurationName] : 0,
-        ),
-      );
-    });
-    if (changedParents !== null) {
-      // Nothing else about these changed.
-      (changedParents as Set<Fiber>).forEach(parent => {
-        callback(
-          describe(
-            getNode(parent),
-            parent,
-            readChildren(parent, isKnown, callback),
-            false,
-            0,
-          ),
-        );
-      });
     }
 
     callback(
