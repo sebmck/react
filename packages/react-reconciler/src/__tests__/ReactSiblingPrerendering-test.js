@@ -806,6 +806,61 @@ describe('ReactSiblingPrerendering', () => {
       expect(getRequests()).toEqual(['final', 'initial', 'next']);
     });
 
+    ['mounts', 'updates', 'gets a new deferred value'].forEach(how => {
+      it(`requests what a store says after the fallback appears if the content ${how}`, async () => {
+        let storeValue = 'old';
+        let changeStore = null;
+        const Waits = ({number}) => {
+          const value = React.useSyncExternalStore(
+            () => () => {},
+            () => storeValue,
+          );
+          return React.use(request(`${value} ${number}`));
+        };
+        const Page = ({number}) => {
+          React.useLayoutEffect(() => {
+            if (number === 1) {
+              // The fallback is on the page, and nothing in the boundary has subscribed.
+              changeStore();
+            }
+          }, [number]);
+          return (
+            <Suspense fallback="Loading">
+              {number === 0 && how !== 'gets a new deferred value' ? (
+                'Nothing'
+              ) : (
+                <Waits number={number} />
+              )}
+            </Suspense>
+          );
+        };
+        let setNumber;
+        const App = () => {
+          const [number, _setNumber] = React.useState(how === 'mounts' ? 1 : 0);
+          setNumber = _setNumber;
+          const deferred = React.useDeferredValue(number);
+          return (
+            <Page
+              number={how === 'gets a new deferred value' ? deferred : number}
+            />
+          );
+        };
+        changeStore = () => {
+          storeValue = 'new';
+        };
+        const root = ReactNoop.createRoot();
+        ReactNoop.flushSync(() => root.render(<App />));
+        await finish();
+        await letTimePass();
+        if (how !== 'mounts') {
+          ReactNoop.flushSync(() => setNumber(1));
+          await finish();
+          await letTimePass();
+        }
+        expect(getRequests()).toContain('new 1');
+      });
+    });
+
     it('requests what a transition adds to a boundary that waits', async () => {
       const App = ({isNew}) => (
         <Suspense fallback="Loading">
