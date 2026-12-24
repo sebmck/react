@@ -11,9 +11,9 @@ const PARSER_OPTIONS = {
   sourceType: 'unambiguous',
   allowReturnOutsideFunction: true,
 };
-// Bundlers add these.
+// Bundlers and Babel add these. Closure removes what isn't used.
 const HELPERS =
-  /^(__copyProps|__export|__toCommonJS|__commonJS|__toESM|__require|__getOwn)/;
+  /^(__copyProps|__export|__toCommonJS|__commonJS|__toESM|__require|__getOwn|_AsyncGenerator|_OverloadYield)/;
 
 const removeSpaces = text => text.replace(/\/\*[^]*?\*\/|\/\/.*|\s+/g, '');
 
