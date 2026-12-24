@@ -49,7 +49,7 @@ const LIST = path.join(__dirname, '../../scripts/rollup/startFunctions.json');
 const MAX_MISSING = 0.05;
 // How much longer the joined functions can make the file, before Closure makes them shorter.
 // With 5,000, joining costs half as much again with gzip, and saves only a sixth more.
-const MAX_ADDED_CHARACTERS = 3500;
+const MAX_ADDED_CHARACTERS = 2200;
 const UPDATES = [
   'attribute',
   'text',
@@ -224,7 +224,9 @@ function findCalls(script, coverage, functionsOfReact) {
 // Runs each kind of update, and returns their coverage with the script it belongs to.
 async function runUpdates(build) {
   const {text} = await bundleWithBuild(build, 'src/update-app.js');
-  const browser = await launchBrowser();
+  // Keep V8 from JIT-inlining tiny hot helpers before the second pass so precise
+  // coverage still sees every function called on cold updates.
+  const browser = await launchBrowser(undefined, '--no-maglev --no-turbofan');
   try {
     const coverage = await getCoverage(browser, text, '', [
       'mount',

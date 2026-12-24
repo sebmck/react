@@ -38,16 +38,20 @@ export const NotStartedMode = /*                 */ 0b00000001000000000;
 // Only a wide list with a few updates has an entry in childrenWithWork.
 export const TrackedChildrenMode = /*            */ 0b00000010000000000;
 // Inline/external side-storage markers so Fiber stays <= 16 inline slots.
-export const HasInlineRefMode = /*               */ 0b00000100000000000;
-export const HasExternalRefMode = /*             */ 0b00001000000000000;
-export const HasUpdateQueueMode = /*             */ 0b00010000000000000;
-export const HasDependenciesMode = /*            */ 0b00100000000000000;
-export const HasResolvedTypeMode = /*            */ 0b01000000000000000;
-export const HasDeletionsMode = /*               */ 0b10000000000000000;
+export const HasInlineRefMode = /*               */ 0b000000100000000000;
+export const HasExternalRefMode = /*             */ 0b000001000000000000;
+export const HasAnyRefMode: TypeOfMode = HasInlineRefMode | HasExternalRefMode;
+export const HasUpdateQueueMode = /*             */ 0b000010000000000000;
+export const HasDependenciesMode = /*            */ 0b000100000000000000;
+export const HasResolvedTypeMode = /*            */ 0b001000000000000000;
+export const HasDeletionsMode = /*               */ 0b010000000000000000;
+// Set only when this fiber has an entry in an external WeakMap (resolved type,
+// external ref, or external updateQueue/dependencies).
+export const HasExternalStorageMode = /*         */ 0b100000000000000000;
 
-// Render slot packed into bits 17..29 (0 = permanent fiber, 1..8191 = work fiber).
-export const RenderIdShift = 17;
-export const MaxRenderSlot = 8191;
+// Render slot packed into bits 18..29 (0 = permanent fiber, 1..4095 = work fiber).
+export const RenderIdShift = 18;
+export const MaxRenderSlot = 4095;
 export const RenderIdMask: TypeOfMode = MaxRenderSlot << RenderIdShift;
 
 export const ModesOfOneFiber: TypeOfMode =
@@ -62,6 +66,7 @@ export const ModesOfOneFiber: TypeOfMode =
   HasDependenciesMode |
   HasResolvedTypeMode |
   HasDeletionsMode |
+  HasExternalStorageMode |
   RenderIdMask;
 
 export const SettledModeMask: TypeOfMode =
@@ -69,4 +74,5 @@ export const SettledModeMask: TypeOfMode =
   HasExternalRefMode |
   HasUpdateQueueMode |
   HasDependenciesMode |
-  HasResolvedTypeMode;
+  HasResolvedTypeMode |
+  HasExternalStorageMode;

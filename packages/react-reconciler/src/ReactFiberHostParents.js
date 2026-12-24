@@ -13,7 +13,7 @@ import {REACT_ELEMENT_TYPE, isOptimisticKey} from 'shared/ReactSymbols';
 import {enableOptimisticKey} from 'shared/ReactFeatureFlags';
 import {canReuseHostParent, setInstanceProps} from './ReactFiberConfig';
 import {hasSameAttributes} from './ReactFiberHostUpdate';
-import {hasSameFiberRef} from './ReactFiberPermanentFiber';
+import {NoMode, HasAnyRefMode} from './ReactTypeOfMode';
 import {HostComponent} from './ReactWorkTags';
 
 function isHostElement(child: any): boolean {
@@ -41,7 +41,7 @@ export function tryReuseHostParents(mount: Fiber, props: any): boolean {
     if (
       node.stateNode === null ||
       node.alternate !== null ||
-      !hasSameFiberRef(node, null) ||
+      (node.mode & HasAnyRefMode) !== NoMode ||
       prev === null ||
       !canReuseHostParent(node.elementType, next) ||
       !hasSameAttributes(prev, next)

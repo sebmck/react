@@ -236,14 +236,14 @@ let changeOfInstances: number = 0;
 
 // The render in progress.
 export let currentRenderId: number = 0;
-// Pre-shifted 13-bit render slot stored inside fiber.mode (0 = permanent).
+// Pre-shifted 12-bit render slot stored inside fiber.mode (0 = permanent).
 export let currentRenderSlotBits: number = 0;
 let lastRenderSlot: number = 0;
 let canReuseLastSlot: boolean = false;
 let currentRenderHadDirtyWork: boolean = false;
 let activePausedRenderCount: number = 0;
-const rootsWithDirtySlots: Set<any> = new Set();
-const registeredRoots: WeakSet<FiberRoot> = new WeakSet();
+const rootsWithDirtySlots: Array<any> = [];
+const hasWeakRef = typeof WeakRef === 'function';
 
 export function markRenderSlotDirty(): void {
   currentRenderHadDirtyWork = true;
@@ -255,102 +255,67 @@ export function onPermanentTreeSettled(): void {
   }
 }
 
-function registerRootForSlotSweep(root: FiberRoot): void {
-  if (!registeredRoots.has(root)) {
-    registeredRoots.add(root);
-    rootsWithDirtySlots.add(
-      typeof WeakRef === 'function' ? new WeakRef(root) : root,
-    );
-  }
-}
-
-function forEachLiveRoot(callback: (root: FiberRoot) => void): void {
-  rootsWithDirtySlots.forEach(entry => {
-    const root: FiberRoot | void =
-      typeof WeakRef === 'function' ? entry.deref() : entry;
-    if (root === undefined) {
-      rootsWithDirtySlots.delete(entry);
-    } else {
-      callback(root);
-    }
-  });
+export function registerRootForSlotSweep(root: FiberRoot): void {
+  rootsWithDirtySlots.push(hasWeakRef ? new WeakRef(root) : root);
 }
 
 /** @noinline */
-function isSlotInUse(slotBits: number): boolean {
-  if (activePausedRenderCount === 0) {
-    return false;
-  }
-  let inUse = false;
-  forEachLiveRoot(root => {
-    const paused = root.pausedRenders;
-    if (paused !== null) {
-      for (let i = 0; i < paused.length; i++) {
-        if (paused[i].slotBits === slotBits) {
-          inUse = true;
+function allocateRenderSlotBitsSlow(reuse: boolean): number {
+  let pausedSlots: Set<number> | null = null;
+  const liveRoots: Array<FiberRoot> = [];
+  let write = 0;
+  for (let i = 0; i < rootsWithDirtySlots.length; i++) {
+    const entry = rootsWithDirtySlots[i];
+    const root: FiberRoot | void = hasWeakRef ? entry.deref() : entry;
+    if (root !== undefined) {
+      rootsWithDirtySlots[write++] = entry;
+      liveRoots.push(root);
+      const paused = root.pausedRenders;
+      if (paused !== null) {
+        if (pausedSlots === null) {
+          pausedSlots = new Set();
+        }
+        for (let j = 0; j < paused.length; j++) {
+          pausedSlots.add(paused[j].slotBits);
         }
       }
     }
-  });
-  return inUse;
-}
-
-/** @noinline */
-function sweepRenderSlots(): void {
-  const activePausedSlots: Set<number> = new Set();
-  const liveRoots: Array<FiberRoot> = [];
-  forEachLiveRoot(root => {
-    liveRoots.push(root);
-    const paused = root.pausedRenders;
-    if (paused !== null) {
-      for (let i = 0; i < paused.length; i++) {
-        activePausedSlots.add(paused[i].slotBits);
-      }
-    }
-  });
-  for (let i = 0; i < liveRoots.length; i++) {
-    const rootFiber = liveRoots[i].current;
-    if (rootFiber == null) {
-      continue;
-    }
-    const stack: Array<Fiber> = [rootFiber];
-    while (stack.length > 0) {
-      const node: Fiber = stack.pop() as any;
-      node.mode &= ~RenderIdMask;
-      const alt = node.alternate;
-      if (alt !== null && !activePausedSlots.has(alt.mode & RenderIdMask)) {
-        node.alternate = null;
-      }
-      let child = node.child;
-      while (child !== null) {
-        stack.push(child);
-        child = child.sibling;
-      }
-    }
   }
-  lastRenderSlot = 0;
-}
-
-function allocateRenderSlotBits(root: FiberRoot): number {
-  registerRootForSlotSweep(root);
+  rootsWithDirtySlots.length = write;
   if (
-    canReuseLastSlot &&
-    currentRenderSlotBits !== 0 &&
-    !isSlotInUse(currentRenderSlotBits)
+    reuse &&
+    (pausedSlots === null || !pausedSlots.has(currentRenderSlotBits))
   ) {
-    canReuseLastSlot = false;
-    currentRenderHadDirtyWork = false;
     return currentRenderSlotBits;
   }
-  canReuseLastSlot = false;
-  currentRenderHadDirtyWork = false;
   let slotBits: number;
   do {
     if (lastRenderSlot >= MaxRenderSlot) {
-      sweepRenderSlots();
+      for (let i = 0; i < liveRoots.length; i++) {
+        const rootFiber = liveRoots[i].current;
+        if (rootFiber != null) {
+          const stack: Array<Fiber> = [rootFiber];
+          while (stack.length > 0) {
+            const node: Fiber = stack.pop() as any;
+            node.mode &= ~RenderIdMask;
+            const alt = node.alternate;
+            if (
+              alt !== null &&
+              (pausedSlots === null ||
+                !pausedSlots.has(alt.mode & RenderIdMask))
+            ) {
+              node.alternate = null;
+            }
+            for (let c = node.child; c !== null; c = c.sibling) {
+              stack.push(c);
+            }
+          }
+        }
+      }
+      lastRenderSlot = 0;
     }
     slotBits = ++lastRenderSlot << RenderIdShift;
-  } while (isSlotInUse(slotBits));
+  } while (pausedSlots !== null && pausedSlots.has(slotBits));
   return slotBits;
 }
 // The last render that didn't commit, or didn't yet. What rendered after it is what's on
@@ -419,8 +384,11 @@ function canContinueInside(fiber: Fiber): boolean {
 // The current render if it's paused or finished. Most renders commit right after that, and
 // most can't pause, also if something in them suspended. So its collections are only created
 // once they're needed, by getAttempt or pauseRender.
+let hasAttemptData: boolean = false;
+
 export function getAttemptToKeep(): PausedRender {
   if (attempt === null) {
+    hasAttemptData = true;
     // The type is for what it has after that.
     attempt = {
       id: currentRenderId,
@@ -1381,7 +1349,9 @@ function clearIfNotEmpty(collection: Map<any, any> | Set<any>): void {
   }
 }
 
-function forgetAttempt(): void {
+/** @noinline */
+function clearAttemptData(): void {
+  hasAttemptData = false;
   resumedRender = null;
   attempt = null;
   nextKeptSibling = null;
@@ -1389,6 +1359,12 @@ function forgetAttempt(): void {
   clearIfNotEmpty(childrenToReuse);
   clearIfNotEmpty(mountsToReuse);
   clearIfNotEmpty(mountsBehindFallback);
+}
+
+function forgetAttempt(): void {
+  if (hasAttemptData) {
+    clearAttemptData();
+  }
 }
 
 // The last time that a memo component called its own comparison. It stays on the permanent
@@ -1460,7 +1436,15 @@ export function startRender(
 ): PausedRender | null {
   forgetComparisons();
   currentRenderId = ++lastRenderId;
-  currentRenderSlotBits = allocateRenderSlotBits(root);
+  const reuse = canReuseLastSlot;
+  canReuseLastSlot = false;
+  currentRenderHadDirtyWork = false;
+  currentRenderSlotBits =
+    activePausedRenderCount === 0 && (reuse || lastRenderSlot < MaxRenderSlot)
+      ? reuse
+        ? currentRenderSlotBits
+        : ++lastRenderSlot << RenderIdShift
+      : allocateRenderSlotBitsSlow(reuse);
   changeOfInstances = ++lastChange;
   currentRootRenderLanes = lanes;
   currentRoot = root;
@@ -1500,6 +1484,7 @@ function resumePausedRender(
   activePausedRenderCount -= pausedRenders.length - remaining.length;
   root.pausedRenders = remaining.length > 0 ? remaining : null;
   if (resumed !== null) {
+    hasAttemptData = true;
     resumedRender = attempt = resumed;
     currentRenderId = resumed.id;
     currentRenderSlotBits = resumed.slotBits;
@@ -2203,6 +2188,7 @@ function continueBehindFallback(boundary: Fiber): void {
     return;
   }
   kept.mounts.forEach((mounted, parent) => {
+    hasAttemptData = true;
     mountsBehindFallback.set(parent, mounted);
   });
 }
@@ -2348,8 +2334,8 @@ function continueWithMounts(
 // with those that had already been mounting. Returns the first one.
 export function mayReuseMountedChildren(returnFiber: Fiber): boolean {
   return (
-    mountsToReuse.size !== 0 ||
-    mountsBehindFallback.size !== 0 ||
+    (hasAttemptData &&
+      (mountsToReuse.size !== 0 || mountsBehindFallback.size !== 0)) ||
     // The content of a boundary can come from behind its last fallback.
     returnFiber.tag === OffscreenComponent
   );

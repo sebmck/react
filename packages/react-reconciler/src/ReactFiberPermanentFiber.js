@@ -9,20 +9,20 @@
 
 import type {Dependencies, Fiber, FiberRef} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
-import type {TypeOfMode} from './ReactTypeOfMode';
 import type {WorkTag} from './ReactWorkTags';
 
 import {
+  HasAnyRefMode,
   HasDeletionsMode,
   HasDependenciesMode,
   HasExternalRefMode,
+  HasExternalStorageMode,
   HasInlineRefMode,
   HasResolvedTypeMode,
   HasUpdateQueueMode,
   NoMode,
   PartialChildrenMode,
   RenderIdMask,
-  SettledModeMask,
   TrackedChildrenMode,
 } from './ReactTypeOfMode';
 import {
@@ -32,6 +32,7 @@ import {
   Fragment,
   FunctionComponent,
   HostComponent,
+  HostRoot,
   HostSingleton,
   SimpleMemoComponent,
 } from './ReactWorkTags';
@@ -51,40 +52,36 @@ export function setFiberRenderId(fiber: Fiber, renderIdBits: number): void {
   fiber.mode = (fiber.mode & ~RenderIdMask) | renderIdBits;
 }
 
-function setMapField<T>(
-  map: WeakMap<Fiber, T>,
-  fiber: Fiber,
-  bit: TypeOfMode,
-  value: T | null,
-): void {
-  if (value === null) {
-    if ((fiber.mode & bit) !== NoMode) {
-      fiber.mode &= ~bit;
-      map.delete(fiber);
-    }
-  } else {
-    fiber.mode |= bit;
-    map.set(fiber, value);
+type ExternalSideStorage = {
+  type: any,
+  ref: FiberRef,
+  queue: any,
+  deps: Dependencies | null,
+};
+
+// Only fibers needing out-of-band storage (LazyComponent/DEV Fast Refresh type,
+// non-inline refs, or updateQueue/dependencies on non-function/non-permanent-HostRoot tags)
+// have an entry here, marked by `HasExternalStorageMode` in `mode`.
+const externalSideStorage: WeakMap<Fiber, ExternalSideStorage> = new WeakMap();
+
+function getOrCreateExternal(fiber: Fiber): ExternalSideStorage {
+  let s = externalSideStorage.get(fiber);
+  if (s === undefined) {
+    s = {type: undefined, ref: null, queue: null, deps: null};
+    externalSideStorage.set(fiber, s);
+    fiber.mode |= HasExternalStorageMode;
   }
+  return s;
 }
 
-function syncMapField<T>(
-  map: WeakMap<Fiber, T>,
-  work: Fiber,
-  permanent: Fiber,
-  workMode: TypeOfMode,
-  combined: TypeOfMode,
-  bit: TypeOfMode,
-): void {
-  if ((combined & bit) !== NoMode) {
-    if ((workMode & bit) !== NoMode) {
-      const value = map.get(work);
-      if (value !== undefined) {
-        map.set(permanent, value);
-      }
-    } else {
-      map.delete(permanent);
-    }
+function maybeReleaseExternal(fiber: Fiber, s: ExternalSideStorage): void {
+  if (
+    (fiber.mode & (HasResolvedTypeMode | HasExternalRefMode)) === NoMode &&
+    s.queue === null &&
+    s.deps === null
+  ) {
+    fiber.mode &= ~HasExternalStorageMode;
+    externalSideStorage.delete(fiber);
   }
 }
 
@@ -103,7 +100,15 @@ export function setFiberDeletions(
   fiber: Fiber,
   deletions: Array<Fiber> | null,
 ): void {
-  setMapField(fiberDeletions, fiber, HasDeletionsMode, deletions);
+  if (deletions === null) {
+    if ((fiber.mode & HasDeletionsMode) !== NoMode) {
+      fiber.mode &= ~HasDeletionsMode;
+      fiberDeletions.delete(fiber);
+    }
+  } else {
+    fiber.mode |= HasDeletionsMode;
+    fiberDeletions.set(fiber, deletions);
+  }
 }
 
 /** @noinline */
@@ -117,14 +122,10 @@ export function addFiberDeletion(fiber: Fiber, childToDelete: Fiber): void {
   }
 }
 
-// Only fibers whose resolved `type` differs from `elementType` (LazyComponent
-// before/after resolution, and DEV Fast Refresh) have an entry here.
-// SimpleMemoComponent stores the memo wrapper in `elementType` and unwraps `.type`.
-const fiberResolvedTypes: WeakMap<Fiber, any> = new WeakMap();
-
 /** @noinline */
-function getResolvedFiberType(fiber: Fiber): any {
-  return fiberResolvedTypes.get(fiber);
+export function getResolvedFiberType(fiber: Fiber): any {
+  const s = externalSideStorage.get(fiber);
+  return s !== undefined ? s.type : undefined;
 }
 
 /** @noinline */
@@ -146,21 +147,16 @@ export function setFiberType(fiber: Fiber, type: any): void {
   if (type === defaultType) {
     if ((fiber.mode & HasResolvedTypeMode) !== NoMode) {
       fiber.mode &= ~HasResolvedTypeMode;
-      fiberResolvedTypes.delete(fiber);
+      const s = externalSideStorage.get(fiber);
+      if (s !== undefined) {
+        s.type = undefined;
+        maybeReleaseExternal(fiber, s);
+      }
     }
   } else {
     fiber.mode |= HasResolvedTypeMode;
-    fiberResolvedTypes.set(fiber, type);
+    getOrCreateExternal(fiber).type = type;
   }
-}
-
-// Only non-inline refs (forms, classes, forwardRefs, etc.) use this map.
-const HasAnyRefMode: TypeOfMode = HasInlineRefMode | HasExternalRefMode;
-const fiberRefs: WeakMap<Fiber, FiberRef> = new WeakMap();
-
-/** @noinline */
-function getExternalFiberRef(fiber: Fiber): FiberRef {
-  return fiberRefs.get(fiber) || null;
 }
 
 export function canStoreRefInline(fiber: Fiber): boolean {
@@ -178,9 +174,11 @@ export function getFiberRef(fiber: Fiber): FiberRef {
   if ((mode & HasInlineRefMode) !== NoMode) {
     return fiber.memoizedState;
   }
-  return (mode & HasExternalRefMode) !== NoMode
-    ? getExternalFiberRef(fiber)
-    : null;
+  if ((mode & HasExternalRefMode) !== NoMode) {
+    const s = externalSideStorage.get(fiber);
+    return s !== undefined ? s.ref : null;
+  }
+  return null;
 }
 
 /** @noinline */
@@ -189,44 +187,40 @@ export function hasSameFiberRef(fiber: Fiber, nextRef: FiberRef): boolean {
   if (nextRef === null) {
     return (mode & HasAnyRefMode) === NoMode;
   }
-  if ((mode & HasInlineRefMode) !== NoMode) {
-    return fiber.memoizedState === nextRef;
-  }
-  return (
-    (mode & HasExternalRefMode) !== NoMode &&
-    getExternalFiberRef(fiber) === nextRef
-  );
+  return (mode & HasAnyRefMode) !== NoMode && getFiberRef(fiber) === nextRef;
 }
 
 /** @noinline */
 export function setFiberRef(fiber: Fiber, ref: FiberRef): void {
   const mode = fiber.mode;
+  const isInline = ref !== null && canStoreRefInline(fiber);
+  if ((mode & HasExternalRefMode) !== NoMode && (ref === null || isInline)) {
+    fiber.mode &= ~HasExternalRefMode;
+    const s = externalSideStorage.get(fiber);
+    if (s !== undefined) {
+      s.ref = null;
+      maybeReleaseExternal(fiber, s);
+    }
+  }
   if (ref === null) {
     if ((mode & HasInlineRefMode) !== NoMode) {
-      fiber.mode = mode & ~HasInlineRefMode;
+      fiber.mode &= ~HasInlineRefMode;
       fiber.memoizedState = null;
-    } else if ((mode & HasExternalRefMode) !== NoMode) {
-      fiber.mode = mode & ~HasExternalRefMode;
-      fiberRefs.delete(fiber);
     }
-    return;
-  }
-  if (canStoreRefInline(fiber)) {
-    fiber.mode = (mode & ~HasExternalRefMode) | HasInlineRefMode;
+  } else if (isInline) {
+    fiber.mode |= HasInlineRefMode;
     fiber.memoizedState = ref;
   } else {
     fiber.mode = (mode & ~HasInlineRefMode) | HasExternalRefMode;
-    fiberRefs.set(fiber, ref);
+    getOrCreateExternal(fiber).ref = ref;
   }
 }
 
 // FunctionComponent, SimpleMemoComponent, ForwardRef and ContextConsumer store
 // updateQueue and/or dependencies inline on `stateNode` (never using WeakMaps).
-// Other tags (HostRoot, ClassComponent, Suspense, Offscreen, Activity, etc.)
-// store them here only when present.
-const fiberUpdateQueues: WeakMap<Fiber, any> = new WeakMap();
-const fiberDependencies: WeakMap<Fiber, Dependencies> = new WeakMap();
-
+// Permanent HostRoot stores its updateQueue on `FiberRoot.rootUpdateQueue`.
+// Other tags (ClassComponent, Suspense, Offscreen, Activity, etc.) store them
+// in `externalSideStorage` only when present.
 const FunctionQueueTagsMask =
   (1 << FunctionComponent) | (1 << SimpleMemoComponent) | (1 << ForwardRef);
 const FunctionDepTagsMask = FunctionQueueTagsMask | (1 << ContextConsumer);
@@ -239,42 +233,64 @@ export function usesStateNodeForDependencies(tag: WorkTag): boolean {
   return ((1 << tag) & FunctionDepTagsMask) !== 0;
 }
 
-/** @noinline */
-function getExternalUpdateQueue(fiber: Fiber): any {
-  return fiberUpdateQueues.get(fiber) || null;
-}
-
-/** @noinline */
-function getExternalDependencies(fiber: Fiber): Dependencies | null {
-  return fiberDependencies.get(fiber) || null;
-}
-
-/** @noinline */
-function cloneFunctionQueueWithDeps(prev: any, deps: Dependencies): any {
-  return {
-    lastEffect: prev.lastEffect,
-    events: prev.events,
-    stores: prev.stores,
-    memoCache: prev.memoCache,
-    propsWithoutRef: prev.propsWithoutRef,
-    dependencies: deps,
-  };
+function setQueueDepsOnFunction(
+  fiber: Fiber,
+  queue: any,
+  deps: Dependencies | null,
+): any {
+  if (
+    fiber.alternate !== null &&
+    queue === fiber.alternate.stateNode &&
+    queue.dependencies !== deps
+  ) {
+    return {
+      lastEffect: queue.lastEffect,
+      events: queue.events,
+      stores: queue.stores,
+      memoCache: queue.memoCache,
+      propsWithoutRef: queue.propsWithoutRef,
+      dependencies: deps,
+    };
+  }
+  queue.dependencies = deps;
+  return queue;
 }
 
 /** @noinline */
 export function getFiberUpdateQueue(fiber: Fiber): any {
-  if ((fiber.mode & HasUpdateQueueMode) === NoMode) {
+  const mode = fiber.mode;
+  if ((mode & HasUpdateQueueMode) === NoMode) {
     return null;
   }
-  return usesStateNodeForUpdateQueue(fiber.tag)
-    ? fiber.stateNode
-    : getExternalUpdateQueue(fiber);
+  const tag = fiber.tag;
+  if (usesStateNodeForUpdateQueue(tag)) {
+    return fiber.stateNode;
+  }
+  if ((mode & HasExternalStorageMode) !== NoMode) {
+    const s = externalSideStorage.get(fiber);
+    if (s !== undefined && s.queue !== null) {
+      return s.queue;
+    }
+  }
+  return tag === HostRoot && fiber.stateNode !== null
+    ? fiber.stateNode.rootUpdateQueue
+    : null;
 }
 
 /** @noinline */
-function setComplexUpdateQueue(fiber: Fiber, queue: any): void {
+export function setFiberUpdateQueue(fiber: Fiber, queue: any): void {
   const mode = fiber.mode;
-  if (usesStateNodeForUpdateQueue(fiber.tag)) {
+  if (queue === null && (mode & HasUpdateQueueMode) === NoMode) {
+    return;
+  }
+  const tag = fiber.tag;
+  if (usesStateNodeForUpdateQueue(tag)) {
+    if ((mode & HasDependenciesMode) === NoMode) {
+      fiber.mode =
+        queue === null ? mode & ~HasUpdateQueueMode : mode | HasUpdateQueueMode;
+      fiber.stateNode = queue;
+      return;
+    }
     if (queue === null) {
       fiber.mode = mode & ~HasUpdateQueueMode;
       fiber.stateNode =
@@ -285,38 +301,29 @@ function setComplexUpdateQueue(fiber: Fiber, queue: any): void {
       (mode & HasUpdateQueueMode) !== NoMode
         ? fiber.stateNode.dependencies
         : fiber.stateNode;
-    if (
-      fiber.alternate !== null &&
-      queue === fiber.alternate.stateNode &&
-      queue.dependencies !== deps
-    ) {
-      queue = cloneFunctionQueueWithDeps(queue, deps);
-    } else {
-      queue.dependencies = deps;
-    }
     fiber.mode = mode | HasUpdateQueueMode;
-    fiber.stateNode = queue;
+    fiber.stateNode = setQueueDepsOnFunction(fiber, queue, deps);
     return;
   }
-  setMapField(fiberUpdateQueues, fiber, HasUpdateQueueMode, queue);
-}
-
-/** @noinline */
-export function setFiberUpdateQueue(fiber: Fiber, queue: any): void {
-  const mode = fiber.mode;
-  if (queue === null && (mode & HasUpdateQueueMode) === NoMode) {
-    return;
-  }
-  if (
-    (mode & HasDependenciesMode) === NoMode &&
-    usesStateNodeForUpdateQueue(fiber.tag)
-  ) {
+  if (tag === HostRoot && (mode & RenderIdMask) === PermanentFiberId) {
+    if (fiber.stateNode !== null) {
+      fiber.stateNode.rootUpdateQueue = queue;
+    }
     fiber.mode =
       queue === null ? mode & ~HasUpdateQueueMode : mode | HasUpdateQueueMode;
-    fiber.stateNode = queue;
     return;
   }
-  setComplexUpdateQueue(fiber, queue);
+  if (queue === null) {
+    fiber.mode = mode & ~HasUpdateQueueMode;
+    const s = externalSideStorage.get(fiber);
+    if (s !== undefined) {
+      s.queue = null;
+      maybeReleaseExternal(fiber, s);
+    }
+  } else {
+    fiber.mode = mode | HasUpdateQueueMode;
+    getOrCreateExternal(fiber).queue = queue;
+  }
 }
 
 /** @noinline */
@@ -330,13 +337,28 @@ export function getFiberDependencies(fiber: Fiber): Dependencies | null {
       ? fiber.stateNode.dependencies
       : fiber.stateNode;
   }
-  return getExternalDependencies(fiber);
+  const s = externalSideStorage.get(fiber);
+  return s !== undefined ? s.deps : null;
 }
 
 /** @noinline */
-function setComplexDependencies(fiber: Fiber, deps: Dependencies | null): void {
+export function setFiberDependencies(
+  fiber: Fiber,
+  deps: Dependencies | null,
+): void {
   const mode = fiber.mode;
+  if (deps === null && (mode & HasDependenciesMode) === NoMode) {
+    return;
+  }
   if (usesStateNodeForDependencies(fiber.tag)) {
+    if ((mode & HasUpdateQueueMode) === NoMode) {
+      fiber.mode =
+        deps === null
+          ? mode & ~HasDependenciesMode
+          : mode | HasDependenciesMode;
+      fiber.stateNode = deps;
+      return;
+    }
     if (deps === null) {
       fiber.mode = mode & ~HasDependenciesMode;
       if (
@@ -349,98 +371,76 @@ function setComplexDependencies(fiber: Fiber, deps: Dependencies | null): void {
       return;
     }
     fiber.mode = mode | HasDependenciesMode;
-    if (
-      fiber.alternate !== null &&
-      fiber.stateNode === fiber.alternate.stateNode &&
-      fiber.stateNode.dependencies !== deps
-    ) {
-      fiber.stateNode = cloneFunctionQueueWithDeps(fiber.stateNode, deps);
-    } else {
-      fiber.stateNode.dependencies = deps;
+    fiber.stateNode = setQueueDepsOnFunction(fiber, fiber.stateNode, deps);
+    return;
+  }
+  if (deps === null) {
+    fiber.mode = mode & ~HasDependenciesMode;
+    const s = externalSideStorage.get(fiber);
+    if (s !== undefined) {
+      s.deps = null;
+      maybeReleaseExternal(fiber, s);
     }
-    return;
+  } else {
+    fiber.mode = mode | HasDependenciesMode;
+    getOrCreateExternal(fiber).deps = deps;
   }
-  setMapField(fiberDependencies, fiber, HasDependenciesMode, deps);
 }
 
 /** @noinline */
-export function setFiberDependencies(
-  fiber: Fiber,
-  deps: Dependencies | null,
+export function copyExternalSideStorage(
+  from: Fiber,
+  to: Fiber,
+  externalRef: FiberRef,
 ): void {
-  const mode = fiber.mode;
-  if (deps === null && (mode & HasDependenciesMode) === NoMode) {
+  const s = externalSideStorage.get(from);
+  if (s !== undefined) {
+    const copy: ExternalSideStorage = {
+      type: s.type,
+      ref: externalRef,
+      queue: s.queue,
+      deps: s.deps,
+    };
+    if (
+      (to.mode & (HasResolvedTypeMode | HasExternalRefMode)) !== NoMode ||
+      copy.queue !== null ||
+      copy.deps !== null
+    ) {
+      to.mode |= HasExternalStorageMode;
+      externalSideStorage.set(to, copy);
+      return;
+    }
+  } else if (externalRef !== null) {
+    to.mode |= HasExternalStorageMode;
+    externalSideStorage.set(to, {
+      type: undefined,
+      ref: externalRef,
+      queue: null,
+      deps: null,
+    });
     return;
   }
-  if (
-    (mode & HasUpdateQueueMode) === NoMode &&
-    usesStateNodeForDependencies(fiber.tag)
-  ) {
-    fiber.mode =
-      deps === null ? mode & ~HasDependenciesMode : mode | HasDependenciesMode;
-    fiber.stateNode = deps;
-    return;
-  }
-  setComplexDependencies(fiber, deps);
-}
-
-/** @noinline */
-export function copyExternalSideStorage(from: Fiber, to: Fiber): void {
-  const mode = from.mode;
-  if ((mode & HasResolvedTypeMode) !== NoMode) {
-    fiberResolvedTypes.set(to, fiberResolvedTypes.get(from));
-  }
-  if (!usesStateNodeForUpdateQueue(from.tag)) {
-    syncMapField(fiberUpdateQueues, from, to, mode, mode, HasUpdateQueueMode);
-  }
-  if (!usesStateNodeForDependencies(from.tag)) {
-    syncMapField(fiberDependencies, from, to, mode, mode, HasDependenciesMode);
-  }
+  to.mode &= ~HasExternalStorageMode;
+  externalSideStorage.delete(to);
 }
 
 /** @noinline */
 export function settleExternalSideStorage(work: Fiber, permanent: Fiber): void {
-  const combined = (work.mode | permanent.mode) & SettledModeMask;
-  if (combined === NoMode) {
+  const s = externalSideStorage.get(work);
+  if (permanent.tag === HostRoot && permanent.stateNode !== null) {
+    if ((work.mode & HasUpdateQueueMode) === NoMode) {
+      permanent.stateNode.rootUpdateQueue = null;
+    } else if (s !== undefined && s.queue !== null) {
+      permanent.stateNode.rootUpdateQueue = s.queue;
+    }
+    externalSideStorage.delete(permanent);
+    permanent.mode &= ~HasExternalStorageMode;
     return;
   }
-  const workMode = work.mode;
-  permanent.mode =
-    (permanent.mode & ~SettledModeMask) | (workMode & SettledModeMask);
-  if ((combined & HasResolvedTypeMode) !== NoMode) {
-    if ((workMode & HasResolvedTypeMode) !== NoMode) {
-      fiberResolvedTypes.set(permanent, fiberResolvedTypes.get(work));
-    } else {
-      fiberResolvedTypes.delete(permanent);
-    }
-  }
-  syncMapField(
-    fiberRefs,
-    work,
-    permanent,
-    workMode,
-    combined,
-    HasExternalRefMode,
-  );
-  if (!usesStateNodeForUpdateQueue(permanent.tag)) {
-    syncMapField(
-      fiberUpdateQueues,
-      work,
-      permanent,
-      workMode,
-      combined,
-      HasUpdateQueueMode,
-    );
-  }
-  if (!usesStateNodeForDependencies(permanent.tag)) {
-    syncMapField(
-      fiberDependencies,
-      work,
-      permanent,
-      workMode,
-      combined,
-      HasDependenciesMode,
-    );
+  if (s !== undefined) {
+    externalSideStorage.set(permanent, s);
+  } else {
+    externalSideStorage.delete(permanent);
   }
 }
 

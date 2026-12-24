@@ -70,7 +70,13 @@ import {
   keepDroppedRowPromises,
   resumedRender,
 } from './ReactFiberPausedRender';
-import {NoMode, ProfileMode, SuspenseyImagesMode} from './ReactTypeOfMode';
+import {
+  HasResolvedTypeMode,
+  NoMode,
+  PartialChildrenMode,
+  ProfileMode,
+  SuspenseyImagesMode,
+} from './ReactTypeOfMode';
 import {
   Placement,
   Update,
@@ -178,10 +184,9 @@ import {
 import {canHavePartialChildren} from './ReactFiberPermanentTree';
 import {
   getFiberRenderId,
-  getFiberType,
   getFiberUpdateQueue,
   getParentOfChildren,
-  hasPartialChildren,
+  getResolvedFiberType,
   setFiberUpdateQueue,
 } from './ReactFiberPermanentFiber';
 import {popTreeContext} from './ReactFiberTreeContext';
@@ -926,7 +931,7 @@ function bubbleProperties(completedWork: Fiber) {
     return false;
   }
   const didBailout = current !== null && current.child === completedWork.child;
-  const isPartial = hasPartialChildren(completedWork);
+  const isPartial = (completedWork.mode & PartialChildrenMode) !== NoMode;
   // If it shares its children, there's no need to go through them.
   const isShared = didBailout && canHavePartialChildren(completedWork);
   let lanes: Lanes = NoLanes;
@@ -1878,7 +1883,10 @@ function completeWork(
     }
     case ContextProvider:
       // Pop provider fiber
-      const context: ReactContext<any> = getFiberType(workInProgress);
+      const context: ReactContext<any> =
+        (workInProgress.mode & HasResolvedTypeMode) !== NoMode
+          ? getResolvedFiberType(workInProgress)
+          : workInProgress.elementType;
       popProvider(context, workInProgress);
       bubbleProperties(workInProgress);
       return null;

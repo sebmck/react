@@ -83,6 +83,7 @@ import {
   setFiberRef,
 } from './ReactFiberPermanentFiber';
 import {
+  HasAnyRefMode,
   HasInlineRefMode,
   NoMode,
   PartialChildrenMode,
@@ -326,7 +327,9 @@ function coerceRef(workInProgress: Fiber, element: ReactElement): void {
   const refProp = element.props.ref;
   // TODO: With enableRefAsProp now rolled out, we shouldn't use the `ref` field. We
   // should always read the ref from the prop.
-  setFiberRef(workInProgress, refProp !== undefined ? refProp : null);
+  if (refProp != null || (workInProgress.mode & HasAnyRefMode) !== NoMode) {
+    setFiberRef(workInProgress, refProp !== undefined ? refProp : null);
+  }
 }
 
 function throwOnInvalidObjectTypeImpl(returnFiber: Fiber, newChild: Object) {
@@ -1119,7 +1122,10 @@ function reconcileChildFibersImpl(
       child.$$typeof === REACT_ELEMENT_TYPE
     ) {
       const fiber = createFiberFromElement(child, returnFiber.mode, lanes);
-      coerceRef(fiber, child);
+      const refProp = child.props.ref;
+      if (refProp != null) {
+        setFiberRef(fiber, refProp);
+      }
       fiber.return = returnFiber;
       return fiber;
     }
@@ -1717,6 +1723,7 @@ function hasChildrenInSamePlaces(
 
 // A host leaf whose primitive/empty children and attributes are unchanged does
 // not need a temporary work fiber, render pass, commit or settle.
+/** @noinline */
 function isUnchangedHostLeaf(
   child: Fiber,
   nextChild: any,
@@ -1745,80 +1752,15 @@ function isUnchangedHostLeaf(
   const nextChildren = nextProps.children;
   if (
     nextChildren !== prevProps.children ||
-    (nextChildren != null &&
-      typeof nextChildren !== 'string' &&
-      typeof nextChildren !== 'number' &&
-      typeof nextChildren !== 'bigint' &&
-      typeof nextChildren !== 'boolean') ||
-    hasOwn(prevProps, 'children') !== hasOwn(nextProps, 'children')
+    (nextChildren !== null &&
+      (typeof nextChildren === 'object' ||
+        typeof nextChildren === 'function')) ||
+    (nextChildren === undefined &&
+      hasOwn(prevProps, 'children') !== hasOwn(nextProps, 'children'))
   ) {
     return false;
   }
   return hasSameAttributes(prevProps, nextProps);
-}
-
-// Compares one matched child against its incoming props and either skips it
-// or creates/reuses its temporary work fiber.
-function reconcileMatchedChildInPlace(
-  child: Fiber,
-  nextChild: any,
-  nextProps: any,
-  nextRef: any,
-  workInProgress: Fiber,
-  lanes: Lanes,
-  mayHaveContextChange: boolean,
-): Fiber | null {
-  const tag = child.tag;
-  const sameProps = child.memoizedProps === nextProps;
-  let comparison: 0 | 1 | 2 = NeedsWork;
-  if (tag === HostText) {
-    comparison = sameProps ? Unchanged : NeedsWork;
-  } else if (
-    (sameProps ||
-      tag === SimpleMemoComponent ||
-      tag === MemoComponent ||
-      (tag === HostComponent && child.child === null)) &&
-    hasSameFiberRef(child, nextRef) &&
-    !includesSomeLane(child.lanes | child.childLanes, lanes) &&
-    !(mayHaveContextChange && mayReadContext(child))
-  ) {
-    comparison = sameProps
-      ? Unchanged
-      : tag === HostComponent
-        ? isUnchangedHostLeaf(child, nextChild, nextProps)
-          ? Unchanged
-          : NeedsWork
-        : compareMemoProps(child, nextProps);
-  }
-  if (comparison === Unchanged) {
-    disconnectUnusedWork(child, workInProgress);
-    return null;
-  }
-  let work = resumedRender !== null ? reuseChild(child, nextProps) : null;
-  if (work === null) {
-    work = createWorkInProgressWithLinks(
-      child,
-      nextProps,
-      workInProgress,
-      null,
-      nextRef,
-    );
-  } else {
-    work.return = workInProgress;
-    work.sibling = null;
-    setFiberRef(work, nextRef);
-  }
-  if (comparison === HasDifferentProps) {
-    // So that it isn't compared again.
-    work.flags |= PerformedWork;
-  }
-  if (__DEV__) {
-    work._debugInfo = nextChild._debugInfo;
-    if (nextChild.$$typeof === REACT_ELEMENT_TYPE) {
-      work._debugOwner = nextChild._owner;
-    }
-  }
-  return work;
 }
 
 // If the children are the same nodes in the same order, only the ones that
@@ -1832,6 +1774,9 @@ export function reconcileChildrenInPlace(
   lanes: Lanes,
 ): boolean {
   const firstChild = current.child;
+  let nextChildren = children;
+  let isList = false;
+  let count = 1;
   // Most components return a single non-fragment element.
   if (
     typeof children === 'object' &&
@@ -1850,35 +1795,22 @@ export function reconcileChildrenInPlace(
     ) {
       return false;
     }
-    const nextProps = children.props;
-    const work = reconcileMatchedChildInPlace(
-      firstChild,
-      children,
-      nextProps,
-      nextProps.ref !== undefined ? nextProps.ref : null,
-      workInProgress,
-      lanes,
-      hasChangedProvider(),
-    );
-    if (work !== null) {
-      workInProgress.child = work;
-      workInProgress.mode |= PartialChildrenMode;
+  } else {
+    nextChildren = unwrapTopLevelFragment(children);
+    if (typeof nextChildren !== 'object' || nextChildren === null) {
+      return false;
     }
-    return true;
-  }
-
-  const nextChildren = unwrapTopLevelFragment(children);
-  if (typeof nextChildren !== 'object' || nextChildren === null) {
-    return false;
-  }
-  const isList = isArray(nextChildren);
-  const count = isList ? nextChildren.length : 1;
-  if (__DEV__ && hasDuplicateKeys(nextChildren)) {
-    // The normal way warns about it, each time.
-    return false;
-  }
-  if (isList && !hasChildrenInSamePlaces(firstChild, nextChildren as any)) {
-    return false;
+    isList = isArray(nextChildren);
+    if (__DEV__ && hasDuplicateKeys(nextChildren)) {
+      // The normal way warns about it, each time.
+      return false;
+    }
+    if (isList) {
+      count = nextChildren.length;
+      if (!hasChildrenInSamePlaces(firstChild, nextChildren as any)) {
+        return false;
+      }
+    }
   }
   // Something in the children may read a context that changed.
   const mayHaveContextChange = hasChangedProvider();
@@ -1922,16 +1854,58 @@ export function reconcileChildrenInPlace(
         break;
       }
     }
-    const work = reconcileMatchedChildInPlace(
-      child,
-      nextChild,
-      nextProps,
-      nextRef,
-      workInProgress,
-      lanes,
-      mayHaveContextChange,
-    );
-    if (work !== null) {
+    const sameProps = child.memoizedProps === nextProps;
+    let comparison: 0 | 1 | 2 = NeedsWork;
+    if (tag === HostText) {
+      comparison = sameProps ? Unchanged : NeedsWork;
+    } else if (
+      (sameProps ||
+        tag === SimpleMemoComponent ||
+        tag === MemoComponent ||
+        (tag === HostComponent && child.child === null)) &&
+      (nextRef === null
+        ? (child.mode & HasAnyRefMode) === NoMode
+        : hasSameFiberRef(child, nextRef)) &&
+      !includesSomeLane(child.lanes | child.childLanes, lanes) &&
+      !(mayHaveContextChange && mayReadContext(child))
+    ) {
+      comparison = sameProps
+        ? Unchanged
+        : tag === HostComponent
+          ? isUnchangedHostLeaf(child, nextChild, nextProps)
+            ? Unchanged
+            : NeedsWork
+          : compareMemoProps(child, nextProps);
+    }
+    if (comparison === Unchanged) {
+      disconnectUnusedWork(child, workInProgress);
+    } else {
+      let work = resumedRender !== null ? reuseChild(child, nextProps) : null;
+      if (work === null) {
+        work = createWorkInProgressWithLinks(
+          child,
+          nextProps,
+          workInProgress,
+          null,
+          nextRef,
+        );
+      } else {
+        work.return = workInProgress;
+        work.sibling = null;
+        if (nextRef !== null || (work.mode & HasAnyRefMode) !== NoMode) {
+          setFiberRef(work, nextRef);
+        }
+      }
+      if (comparison === HasDifferentProps) {
+        // So that it isn't compared again.
+        work.flags |= PerformedWork;
+      }
+      if (__DEV__) {
+        work._debugInfo = nextChild._debugInfo;
+        if (nextChild.$$typeof === REACT_ELEMENT_TYPE) {
+          work._debugOwner = nextChild._owner;
+        }
+      }
       if (previous === null) {
         workInProgress.child = work;
       } else {

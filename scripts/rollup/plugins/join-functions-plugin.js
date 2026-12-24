@@ -250,6 +250,83 @@ function dependsOnReference({node, parent}) {
   );
 }
 
+const PURE_BUILTIN_CALLEES = new Set([
+  'Array.isArray',
+  'Object.is',
+  'Math.clz32',
+  'Object.prototype.hasOwnProperty.call',
+]);
+
+function isPureBuiltinCallee(path, paramCount) {
+  if (path.isMemberExpression() && PURE_BUILTIN_CALLEES.has(path.toString())) {
+    return true;
+  }
+  return paramCount <= 1 && isConstant(path);
+}
+
+// Whether a single-return expression evaluates its parameters at most once,
+// unconditionally, in left-to-right order, with no side effects before or
+// between them, so non-constant arguments can be substituted directly.
+function canSubstituteLinearExpression(exprPath, params, callArguments) {
+  if (callArguments.length > params.length) {
+    return false;
+  }
+  const paramIndex = new Map(params.map((p, i) => [p.name, i]));
+  let nextParam = 0;
+  const seen = new Set();
+  const isUnusedOk = index =>
+    callArguments[index] === undefined || isConstant(callArguments[index]);
+  function walk(path) {
+    const {node} = path;
+    if (
+      t.isLiteral(node) &&
+      !t.isTemplateLiteral(node) &&
+      !t.isRegExpLiteral(node)
+    ) {
+      return true;
+    }
+    if (node.type === 'Identifier') {
+      const idx = paramIndex.get(node.name);
+      if (idx !== undefined) {
+        if (idx < nextParam || seen.has(idx)) {
+          return false;
+        }
+        for (let j = nextParam; j < idx; j++) {
+          if (!isUnusedOk(j)) {
+            return false;
+          }
+        }
+        seen.add(idx);
+        nextParam = idx + 1;
+        return true;
+      }
+      return isConstant(path);
+    }
+    if (node.type === 'UnaryExpression') {
+      return node.operator !== 'delete' && walk(path.get('argument'));
+    }
+    if (node.type === 'BinaryExpression') {
+      return walk(path.get('left')) && walk(path.get('right'));
+    }
+    if (node.type === 'CallExpression') {
+      return (
+        isPureBuiltinCallee(path.get('callee'), params.length) &&
+        path.get('arguments').every(arg => !arg.isSpreadElement() && walk(arg))
+      );
+    }
+    return false;
+  }
+  if (!walk(exprPath)) {
+    return false;
+  }
+  for (let j = nextParam; j < params.length; j++) {
+    if (!isUnusedOk(j)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 class FunctionJoiner {
   constructor(code) {
     this.ast = parseSync(code, {...BABEL_OPTIONS, sourceType: 'module'});
@@ -395,7 +472,7 @@ class FunctionJoiner {
 
   // Copies a function for a call. All variables and labels get new names, so that none of them means
   // something else there.
-  copyFunction(name, call) {
+  copyFunction(name, call, directSubstitute = false) {
     const {node} = this.functions.get(name);
     let copy = null;
     traverse(t.file(t.program([t.cloneNode(node)])), {
@@ -437,9 +514,16 @@ class FunctionJoiner {
     const {params} = copy.node;
     parameters.forEach(({constant, referencePaths}, i) => {
       const argument = callArguments[i];
-      if (argument !== undefined && constant && isConstant(argument)) {
+      if (
+        constant &&
+        (directSubstitute || (argument !== undefined && isConstant(argument)))
+      ) {
         for (const reference of referencePaths) {
-          reference.replaceWith(t.cloneNode(argument.node));
+          reference.replaceWith(
+            argument === undefined
+              ? createIdentifier('undefined')
+              : t.cloneNode(argument.node)
+          );
         }
         return;
       }
@@ -475,7 +559,17 @@ class FunctionJoiner {
       body[0].argument &&
       !dependsOnReference(call)
     ) {
-      const {declarations, statements} = this.copyFunction(name, call);
+      const fnPath = this.functions.get(name);
+      const isLinear = canSubstituteLinearExpression(
+        fnPath.get('body.body.0.argument'),
+        fnPath.node.params,
+        call.get('arguments')
+      );
+      const {declarations, statements} = this.copyFunction(
+        name,
+        call,
+        isLinear
+      );
       if (declarations.length === 0) {
         call.replaceWith(statements[0].argument);
         return true;
@@ -661,6 +755,20 @@ function isRecursive(name, calls) {
   return seen.has(name);
 }
 
+// Net characters added per joined call site: the body that replaces the call,
+// minus the call itself.
+function getJoinedCopyLength(functionPath) {
+  const {body} = functionPath.node.body;
+  const callLength = 3 + Math.max(0, functionPath.node.params.length * 2 - 1);
+  const bodyLength =
+    body.length === 1 &&
+    body[0].type === 'ReturnStatement' &&
+    body[0].argument !== null
+      ? getMinifiedLength(functionPath.get('body.body.0.argument'))
+      : getMinifiedLength(functionPath.get('body')) - 2;
+  return Math.max(1, bodyLength - callLength);
+}
+
 // The functions that updates call and that can be put into their callers, with those calls and
 // about how much longer that makes the file. And why it isn't possible for others.
 function findJoinableFunctions({functions, references}, updates) {
@@ -691,7 +799,7 @@ function findJoinableFunctions({functions, references}, updates) {
         inUpdates.length - (inUpdates.length === all.length ? 1 : 0);
       joinable.set(name, {
         inUpdates,
-        added: getMinifiedLength(functions.get(name)) * copies,
+        added: getJoinedCopyLength(functions.get(name)) * copies,
       });
     }
   }

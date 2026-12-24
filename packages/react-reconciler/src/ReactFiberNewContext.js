@@ -47,7 +47,12 @@ import {
   NeedsPropagation,
 } from './ReactFiberFlags';
 
-import {HasInlineRefMode, NoMode, TrackedChildrenMode} from './ReactTypeOfMode';
+import {
+  HasDependenciesMode,
+  HasInlineRefMode,
+  NoMode,
+  TrackedChildrenMode,
+} from './ReactTypeOfMode';
 import is from 'shared/objectIs';
 import {getHostTransitionProvider} from './ReactFiberHostContext';
 
@@ -711,22 +716,20 @@ export function prepareToReadContext(
   currentlyRenderingFiber = workInProgress;
   lastContextDependency = null;
   lastReconciledDependencies = null;
-  setFiberDependencies(workInProgress, null);
+  if ((workInProgress.mode & HasDependenciesMode) !== NoMode) {
+    setFiberDependencies(workInProgress, null);
+  }
 }
 
 // The same for a component with hooks. Those know which one renders, so this doesn't have to
 // remember it as well.
 export function prepareHooksToReadContext(workInProgress: Fiber): void {
-  if (currentlyRenderingFiber !== null) {
-    currentlyRenderingFiber = null;
+  currentlyRenderingFiber = null;
+  lastReconciledDependencies = null;
+  lastContextDependency = null;
+  if ((workInProgress.mode & HasDependenciesMode) !== NoMode) {
+    setFiberDependencies(workInProgress, null);
   }
-  if (lastReconciledDependencies !== null) {
-    lastReconciledDependencies = null;
-  }
-  if (lastContextDependency !== null) {
-    lastContextDependency = null;
-  }
-  setFiberDependencies(workInProgress, null);
 }
 
 // Called if a component has rendered before, and only its children are missing.

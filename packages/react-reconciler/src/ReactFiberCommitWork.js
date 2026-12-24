@@ -150,10 +150,13 @@ import {
   popDeepEquality,
 } from './ReactFiberPerformanceTrack';
 import {
+  HasAnyRefMode,
   HasDeletionsMode,
+  HasDependenciesMode,
   HasUpdateQueueMode,
   NoMode,
   ProfileMode,
+  RenderIdMask,
 } from './ReactTypeOfMode';
 import {deferHiddenCallbacks} from './ReactFiberClassUpdateQueue';
 import {
@@ -968,7 +971,9 @@ function detachFiberAfterEffects(fiber: Fiber) {
   // the fiber tree via a single link at the root. So if this level alone is
   // sufficient to fix memory issues, that bodes well for our plans.
   fiber.child = null;
-  setFiberDeletions(fiber, null);
+  if ((fiber.mode & HasDeletionsMode) !== NoMode) {
+    setFiberDeletions(fiber, null);
+  }
   fiber.sibling = null;
 
   // The `stateNode` is cyclical because on host nodes it points to the host
@@ -999,9 +1004,15 @@ function detachFiberAfterEffects(fiber: Fiber) {
       cache.boundary = cache.wakeables = null;
     }
   }
-  setFiberDependencies(fiber, null);
-  setFiberUpdateQueue(fiber, null);
-  setFiberRef(fiber, null);
+  if ((fiber.mode & HasDependenciesMode) !== NoMode) {
+    setFiberDependencies(fiber, null);
+  }
+  if ((fiber.mode & HasUpdateQueueMode) !== NoMode) {
+    setFiberUpdateQueue(fiber, null);
+  }
+  if ((fiber.mode & HasAnyRefMode) !== NoMode) {
+    setFiberRef(fiber, null);
+  }
   fiber.stateNode = null;
 
   if (__DEV__) {
@@ -1494,7 +1505,7 @@ function skipToEffect(fiber: Fiber, mask: Flags): Fiber {
       if (
         child === null ||
         child.sibling !== null ||
-        getFiberRenderId(child) !== getFiberRenderId(fiber)
+        (child.mode & RenderIdMask) !== (fiber.mode & RenderIdMask)
       ) {
         break;
       }
@@ -1511,11 +1522,13 @@ function recursivelyTraverseMutationEffects(
 ) {
   // Deletions effects can be scheduled on any fiber type. They need to happen
   // before the children effects have fired.
-  const deletions = getFiberDeletions(parentFiber);
-  if (deletions !== null) {
-    for (let i = 0; i < deletions.length; i++) {
-      const childToDelete = deletions[i];
-      commitDeletionEffects(parentFiber, childToDelete);
+  if ((parentFiber.mode & HasDeletionsMode) !== NoMode) {
+    const deletions = getFiberDeletions(parentFiber);
+    if (deletions !== null) {
+      for (let i = 0; i < deletions.length; i++) {
+        const childToDelete = deletions[i];
+        commitDeletionEffects(parentFiber, childToDelete);
+      }
     }
   }
 
@@ -3914,33 +3927,35 @@ function accumulateSuspenseyCommitOnFiber(
 function commitPassiveUnmountDeletions(parentFiber: Fiber): void {
   // Deletion effects can be scheduled on any fiber type. They need to happen
   // before the effects of the remaining children.
-  const deletions = getFiberDeletions(parentFiber);
-  if (deletions !== null) {
-    for (let i = 0; i < deletions.length; i++) {
-      const childToDelete = deletions[i];
-      const prevEffectStart = pushComponentEffectStart();
-      // TODO: Convert this to use recursion
-      nextEffect = childToDelete;
-      commitPassiveUnmountEffectsInsideOfDeletedTree_begin(
-        childToDelete,
-        parentFiber,
-      );
-      if (
-        enableProfilerTimer &&
-        enableProfilerCommitHooks &&
-        enableComponentPerformanceTrack &&
-        (childToDelete.mode & ProfileMode) !== NoMode &&
-        componentEffectStartTime >= 0 &&
-        componentEffectEndTime >= 0 &&
-        componentEffectEndTime - componentEffectStartTime > 0.05
-      ) {
-        logComponentUnmount(
+  if ((parentFiber.mode & HasDeletionsMode) !== NoMode) {
+    const deletions = getFiberDeletions(parentFiber);
+    if (deletions !== null) {
+      for (let i = 0; i < deletions.length; i++) {
+        const childToDelete = deletions[i];
+        const prevEffectStart = pushComponentEffectStart();
+        // TODO: Convert this to use recursion
+        nextEffect = childToDelete;
+        commitPassiveUnmountEffectsInsideOfDeletedTree_begin(
           childToDelete,
-          componentEffectStartTime,
-          componentEffectEndTime,
+          parentFiber,
         );
+        if (
+          enableProfilerTimer &&
+          enableProfilerCommitHooks &&
+          enableComponentPerformanceTrack &&
+          (childToDelete.mode & ProfileMode) !== NoMode &&
+          componentEffectStartTime >= 0 &&
+          componentEffectEndTime >= 0 &&
+          componentEffectEndTime - componentEffectStartTime > 0.05
+        ) {
+          logComponentUnmount(
+            childToDelete,
+            componentEffectStartTime,
+            componentEffectEndTime,
+          );
+        }
+        popComponentEffectStart(prevEffectStart);
       }
-      popComponentEffectStart(prevEffectStart);
     }
   }
 }

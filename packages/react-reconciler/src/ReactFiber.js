@@ -75,16 +75,12 @@ import {
 import {
   canStoreRefInline,
   copyExternalSideStorage,
-  getFiberDependencies,
   getFiberRef,
   getFiberType,
-  getFiberUpdateQueue,
   setFiberDeletions,
   setFiberDependencies,
-  setFiberRef,
   setFiberType,
   setFiberUpdateQueue,
-  usesStateNodeForDependencies,
 } from './ReactFiberPermanentFiber';
 import {clearClassRenderedProps} from './ReactFiberClassComponent';
 import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
@@ -98,9 +94,11 @@ import {
   SuspenseyImagesMode,
   InsideViewTransitionMode,
   InheritedModeMask,
+  HasAnyRefMode,
   HasDeletionsMode,
   HasDependenciesMode,
   HasExternalRefMode,
+  HasExternalStorageMode,
   HasInlineRefMode,
   HasResolvedTypeMode,
   HasUpdateQueueMode,
@@ -251,9 +249,6 @@ function copyCurrent(workInProgress: Fiber, current: Fiber): void {
   // If this began before a pause, something may have committed since then in which the
   // component read a context for the first time.
   workInProgress.flags |= current.flags & StaticMask;
-  if (((workInProgress.mode | current.mode) & HasResolvedTypeMode) !== NoMode) {
-    setFiberType(workInProgress, getFiberType(current));
-  }
   workInProgress.stateNode = current.stateNode;
   workInProgress.childLanes = current.childLanes;
   workInProgress.lanes = current.lanes;
@@ -264,19 +259,21 @@ function copyCurrent(workInProgress: Fiber, current: Fiber): void {
         ? null
         : current.memoizedState;
   }
+  const copyMask =
+    HasResolvedTypeMode | HasUpdateQueueMode | HasDependenciesMode;
+  workInProgress.mode =
+    (workInProgress.mode & ~copyMask) | (current.mode & copyMask);
   if (
-    ((workInProgress.mode | current.mode) &
-      (HasUpdateQueueMode | HasDependenciesMode)) !==
+    ((workInProgress.mode | current.mode) & HasExternalStorageMode) !==
     NoMode
   ) {
-    if (usesStateNodeForDependencies(workInProgress.tag)) {
-      workInProgress.mode =
-        (workInProgress.mode & ~(HasUpdateQueueMode | HasDependenciesMode)) |
-        (current.mode & (HasUpdateQueueMode | HasDependenciesMode));
-    } else {
-      setFiberUpdateQueue(workInProgress, getFiberUpdateQueue(current));
-      setFiberDependencies(workInProgress, getFiberDependencies(current));
-    }
+    copyExternalSideStorage(
+      current,
+      workInProgress,
+      (workInProgress.mode & HasExternalRefMode) !== NoMode
+        ? getFiberRef(workInProgress)
+        : null,
+    );
   }
   if (workInProgress.tag === ClassComponent) {
     clearClassRenderedProps(workInProgress);
@@ -296,7 +293,7 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
     pendingProps,
     current.return,
     current.sibling,
-    getFiberRef(current),
+    (current.mode & HasAnyRefMode) !== NoMode ? getFiberRef(current) : null,
   );
 }
 
@@ -318,6 +315,7 @@ export function createWorkInProgressWithLinks(
         HasDeletionsMode |
         HasInlineRefMode |
         HasExternalRefMode |
+        HasExternalStorageMode |
         RenderIdMask
       )) |
     currentRenderSlotBits;
@@ -329,7 +327,7 @@ export function createWorkInProgressWithLinks(
       nextMode |= HasInlineRefMode;
       nextMemoizedState = ref;
     } else {
-      nextMode |= HasExternalRefMode;
+      nextMode |= HasExternalRefMode | HasExternalStorageMode;
       hasExternalRef = true;
     }
   }
@@ -355,15 +353,12 @@ export function createWorkInProgressWithLinks(
     index: current.index,
     memoizedState: nextMemoizedState,
   };
-  if (hasExternalRef) {
-    setFiberRef(workInProgress, ref);
-  }
-  if (
-    (currentMode & HasResolvedTypeMode) !== NoMode ||
-    ((currentMode & (HasUpdateQueueMode | HasDependenciesMode)) !== NoMode &&
-      !usesStateNodeForDependencies(current.tag))
-  ) {
-    copyExternalSideStorage(current, workInProgress);
+  if (hasExternalRef || (currentMode & HasExternalStorageMode) !== NoMode) {
+    copyExternalSideStorage(
+      current,
+      workInProgress,
+      hasExternalRef ? ref : null,
+    );
   }
   addDevelopmentFields(workInProgress);
   markFiberOwner(current);
@@ -422,7 +417,9 @@ export function resetWorkInProgress(
 
   // The effects are no longer valid.
   workInProgress.subtreeFlags = NoFlags;
-  setFiberDeletions(workInProgress, null);
+  if ((workInProgress.mode & HasDeletionsMode) !== NoMode) {
+    setFiberDeletions(workInProgress, null);
+  }
 
   const current = workInProgress.alternate;
   if (current === null) {
@@ -434,8 +431,12 @@ export function resetWorkInProgress(
     if ((workInProgress.mode & HasInlineRefMode) === NoMode) {
       workInProgress.memoizedState = null;
     }
-    setFiberUpdateQueue(workInProgress, null);
-    setFiberDependencies(workInProgress, null);
+    if ((workInProgress.mode & HasUpdateQueueMode) !== NoMode) {
+      setFiberUpdateQueue(workInProgress, null);
+    }
+    if ((workInProgress.mode & HasDependenciesMode) !== NoMode) {
+      setFiberDependencies(workInProgress, null);
+    }
     if (workInProgress.tag === ClassComponent) {
       clearClassRenderedProps(workInProgress);
     }
@@ -474,7 +475,9 @@ export function createHostRootFiber(isStrictMode: boolean): Fiber {
     mode |= ProfileMode;
   }
 
-  return createFiber(HostRoot, null, null, mode, NoLanes, null, null);
+  const fiber = createFiber(HostRoot, null, null, mode, NoLanes, null, null);
+  fiber.mode &= ~RenderIdMask;
+  return fiber;
 }
 
 // TODO: Get rid of this helper. Only createFiberFromElement should exist.

@@ -124,6 +124,7 @@ import {
   hydration,
 } from './ReactFiberHydrationContext';
 import {
+  HasAnyRefMode,
   NoMode,
   ProfileMode,
   SuspenseyImagesMode,
@@ -432,7 +433,6 @@ import {
   getFiberUpdateQueue,
   getParentOfChildren,
   getPermanentFiber,
-  hasSameFiberRef,
   markTreeUnsettled,
   setFiberDeletions,
   setFiberUpdateQueue,
@@ -3281,8 +3281,7 @@ function tryUpdateTextLeaf(current: Fiber, unitOfWork: Fiber): boolean {
     current.child !== null ||
     current.subtreeFlags !== NoFlags ||
     current.childLanes !== NoLanes ||
-    !hasSameFiberRef(current, null) ||
-    !hasSameFiberRef(unitOfWork, null) ||
+    ((current.mode | unitOfWork.mode) & HasAnyRefMode) !== NoMode ||
     unitOfWork.memoizedState !== null ||
     unitOfWork.stateNode === null ||
     unitOfWork.memoizedProps === current.memoizedProps ||

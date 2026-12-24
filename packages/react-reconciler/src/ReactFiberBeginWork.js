@@ -149,11 +149,14 @@ import {
   lanesOfRunningActions,
 } from './ReactFiberLane';
 import {
+  HasAnyRefMode,
+  HasDependenciesMode,
+  HasInlineRefMode,
+  HasResolvedTypeMode,
   NoMode,
   PartialChildrenMode,
   StrictLegacyMode,
   TrackedChildrenMode,
-  HasInlineRefMode,
 } from './ReactTypeOfMode';
 import {
   shouldSetTextContent,
@@ -184,6 +187,7 @@ import {
   getFiberRef,
   getFiberType,
   getFiberUpdateQueue,
+  getResolvedFiberType,
   hasSameFiberRef,
   setFiberDeletions,
   setFiberDependencies,
@@ -436,7 +440,9 @@ function updateMemoComponent(
       // and with only the default shallow comparison, we upgrade it
       // to a SimpleMemoComponent to allow fast path updates.
       workInProgress.tag = SimpleMemoComponent;
-      setFiberType(workInProgress, resolvedType);
+      if (resolvedType !== workInProgress.elementType.type) {
+        setFiberType(workInProgress, resolvedType);
+      }
       if (__DEV__) {
         validateFunctionComponentInDev(workInProgress, type);
       }
@@ -456,7 +462,9 @@ function updateMemoComponent(
       workInProgress.mode,
       renderLanes,
     );
-    setFiberRef(child, getFiberRef(workInProgress));
+    if ((workInProgress.mode & HasAnyRefMode) !== NoMode) {
+      setFiberRef(child, getFiberRef(workInProgress));
+    }
     child.return = workInProgress;
     workInProgress.child = child;
     return child;
@@ -475,7 +483,8 @@ function updateMemoComponent(
       (compare !== null
         ? compareMemo(current, compare, nextProps)
         : shallowEqual(prevProps, nextProps)) &&
-      hasSameFiberRef(current, getFiberRef(workInProgress))
+      (((current.mode | workInProgress.mode) & HasAnyRefMode) === NoMode ||
+        hasSameFiberRef(current, getFiberRef(workInProgress)))
     ) {
       return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
     }
@@ -484,7 +493,9 @@ function updateMemoComponent(
   workInProgress.flags |= PerformedWork;
   // It may have rendered already, before something in it needed a fiber.
   const newChild = reuseOrCreateWork(currentChild, nextProps);
-  setFiberRef(newChild, getFiberRef(workInProgress));
+  if (((newChild.mode | workInProgress.mode) & HasAnyRefMode) !== NoMode) {
+    setFiberRef(newChild, getFiberRef(workInProgress));
+  }
   newChild.return = workInProgress;
   workInProgress.child = newChild;
   return newChild;
@@ -510,7 +521,8 @@ function updateSimpleMemoComponent(
     const prevProps = current.memoizedProps;
     if (
       shallowEqual(prevProps, nextProps) &&
-      hasSameFiberRef(current, getFiberRef(workInProgress)) &&
+      (((current.mode | workInProgress.mode) & HasAnyRefMode) === NoMode ||
+        hasSameFiberRef(current, getFiberRef(workInProgress))) &&
       // Prevent bailout if the implementation changed due to hot reload.
       (__DEV__ ? getFiberType(workInProgress) === getFiberType(current) : true)
     ) {
@@ -1054,10 +1066,17 @@ function updateProfiler(
 }
 
 function markRef(current: Fiber | null, workInProgress: Fiber) {
+  if (
+    ((workInProgress.mode | (current !== null ? current.mode : NoMode)) &
+      HasAnyRefMode) ===
+    NoMode
+  ) {
+    return;
+  }
   // TODO: Check props.ref instead of fiber.ref when enableRefAsProp is on.
   const ref = getFiberRef(workInProgress);
   if (ref === null) {
-    if (current !== null && !hasSameFiberRef(current, null)) {
+    if (current !== null && (current.mode & HasAnyRefMode) !== NoMode) {
       // Schedule a Ref effect
       workInProgress.flags |= Ref | RefStatic;
     }
@@ -1098,7 +1117,10 @@ export function renderFunctionComponent(
       }
     }
     Component = render;
-    ref = getFiberRef(workInProgress);
+    ref =
+      (workInProgress.mode & HasAnyRefMode) !== NoMode
+        ? getFiberRef(workInProgress)
+        : null;
 
     // `ref` is just a prop now, but `forwardRef` expects it to not appear in the props
     // object. This used to happen in the JSX runtime, but now we do it here.
@@ -1694,9 +1716,9 @@ function updateHostSingleton(
       // Text in a singleton always has its own fiber. So without children, this
       // is content that only the host knows about.
       prevProps.children == null &&
-      shouldSetTextContent(getFiberType(workInProgress), prevProps) &&
+      shouldSetTextContent(workInProgress.elementType, prevProps) &&
       (nextChildren != null ||
-        !shouldSetTextContent(getFiberType(workInProgress), nextProps))
+        !shouldSetTextContent(workInProgress.elementType, nextProps))
     ) {
       workInProgress.flags |= ContentReset;
     }
@@ -2985,7 +3007,10 @@ function updateContextProvider(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ) {
-  const context: ReactContext<any> = getFiberType(workInProgress);
+  const context: ReactContext<any> =
+    (workInProgress.mode & HasResolvedTypeMode) !== NoMode
+      ? getResolvedFiberType(workInProgress)
+      : workInProgress.elementType;
   const newProps = workInProgress.memoizedProps;
 
   if (__DEV__) {
@@ -3078,7 +3103,10 @@ function bailoutOnAlreadyFinishedWork(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ): Fiber | null {
-  if (current !== null) {
+  if (
+    current !== null &&
+    ((current.mode | workInProgress.mode) & HasDependenciesMode) !== NoMode
+  ) {
     const dependencies = getFiberDependencies(current);
     if (
       dependencies !== null &&
@@ -3207,9 +3235,11 @@ function checkScheduledUpdateOrContext(
   }
   // No pending update, but because context is propagated lazily, we need
   // to check for a context change before we bail out.
-  const dependencies = getFiberDependencies(current);
-  if (dependencies !== null && checkIfContextChanged(dependencies)) {
-    return true;
+  if ((current.mode & HasDependenciesMode) !== NoMode) {
+    const dependencies = getFiberDependencies(current);
+    if (dependencies !== null && checkIfContextChanged(dependencies)) {
+      return true;
+    }
   }
   return false;
 }
@@ -3306,7 +3336,10 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
       pushHostContainer(workInProgress, workInProgress.stateNode.containerInfo);
       break;
     case ContextProvider: {
-      const context: ReactContext<any> = getFiberType(workInProgress);
+      const context: ReactContext<any> =
+        (workInProgress.mode & HasResolvedTypeMode) !== NoMode
+          ? getResolvedFiberType(workInProgress)
+          : workInProgress.elementType;
       pushProvider(workInProgress, context, workInProgress.memoizedProps);
       break;
     }
@@ -3567,6 +3600,7 @@ function beginWork(
       oldProps !== newProps ||
       // Fragment's pendingProps is its children, so a ref change doesn't change props.
       (workInProgress.tag === Fragment &&
+        ((current.mode | workInProgress.mode) & HasAnyRefMode) !== NoMode &&
         !hasSameFiberRef(current, getFiberRef(workInProgress))) ||
       // Force a re-render if the implementation changed due to hot reload:
       (__DEV__ ? getFiberType(workInProgress) !== getFiberType(current) : false)
@@ -3634,7 +3668,10 @@ function beginWork(
     }
     case ForwardRef:
     case FunctionComponent: {
-      const Component = getFiberType(workInProgress);
+      const Component =
+        (workInProgress.mode & HasResolvedTypeMode) !== NoMode
+          ? getResolvedFiberType(workInProgress)
+          : workInProgress.elementType;
       return updateFunctionComponent(
         current,
         workInProgress,
@@ -3644,10 +3681,14 @@ function beginWork(
       );
     }
     case ClassComponent: {
+      const Component =
+        (workInProgress.mode & HasResolvedTypeMode) !== NoMode
+          ? getResolvedFiberType(workInProgress)
+          : workInProgress.elementType;
       return updateClassComponent(
         current,
         workInProgress,
-        getFiberType(workInProgress),
+        Component,
         renderLanes,
       );
     }
@@ -3682,19 +3723,27 @@ function beginWork(
     case ContextConsumer:
       return updateContextConsumer(current, workInProgress, renderLanes);
     case MemoComponent: {
+      const Component =
+        (workInProgress.mode & HasResolvedTypeMode) !== NoMode
+          ? getResolvedFiberType(workInProgress)
+          : workInProgress.elementType;
       return updateMemoComponent(
         current,
         workInProgress,
-        getFiberType(workInProgress),
+        Component,
         workInProgress.memoizedProps,
         renderLanes,
       );
     }
     case SimpleMemoComponent: {
+      const Component =
+        (workInProgress.mode & HasResolvedTypeMode) !== NoMode
+          ? getResolvedFiberType(workInProgress)
+          : workInProgress.elementType.type;
       return updateSimpleMemoComponent(
         current,
         workInProgress,
-        getFiberType(workInProgress),
+        Component,
         workInProgress.memoizedProps,
         renderLanes,
       );

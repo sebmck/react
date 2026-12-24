@@ -51,7 +51,13 @@ import {
   REACT_MEMO_CACHE_SENTINEL,
 } from 'shared/ReactSymbols';
 
-import {NoMode, StrictEffectsMode, StrictLegacyMode} from './ReactTypeOfMode';
+import {
+  HasDependenciesMode,
+  HasUpdateQueueMode,
+  NoMode,
+  StrictEffectsMode,
+  StrictLegacyMode,
+} from './ReactTypeOfMode';
 import {
   NoLane,
   SyncLane,
@@ -622,7 +628,9 @@ export function renderWithHooks<Props, SecondArg>(
     if (workInProgress.memoizedState !== null) {
       workInProgress.memoizedState = null;
     }
-    setFiberUpdateQueue(workInProgress, null);
+    if ((workInProgress.mode & HasUpdateQueueMode) !== NoMode) {
+      setFiberUpdateQueue(workInProgress, null);
+    }
   } else {
     const keptQueue = getFiberUpdateQueue(workInProgress);
     if (keptQueue !== null) {
@@ -779,12 +787,8 @@ function finishRenderingHooks<Props, SecondArg>(
   isRendering = false;
   hooksNeedReset = false;
 
-  if (currentHook !== null) {
-    currentHook = null;
-  }
-  if (workInProgressHook !== null) {
-    workInProgressHook = null;
-  }
+  currentHook = null;
+  workInProgressHook = null;
 
   if (__DEV__) {
     currentHookNameInDev = null;
@@ -792,9 +796,7 @@ function finishRenderingHooks<Props, SecondArg>(
     hookTypesUpdateIndexDev = -1;
   }
 
-  if (didScheduleRenderPhaseUpdate) {
-    didScheduleRenderPhaseUpdate = false;
-  }
+  didScheduleRenderPhaseUpdate = false;
   // This is reset by checkDidRenderIdHook
   // localIdCounter = 0;
 
@@ -812,7 +814,10 @@ function finishRenderingHooks<Props, SecondArg>(
   }
 
   if (current !== null) {
-    if (!checkIfWorkInProgressReceivedUpdate()) {
+    if (
+      !checkIfWorkInProgressReceivedUpdate() &&
+      (current.mode & HasDependenciesMode) !== NoMode
+    ) {
       // If there were no changes to props or state, we need to check if there
       // was a context change. We didn't already do this because there's no
       // 1:1 correspondence between dependencies and hooks. Although, because
@@ -1219,7 +1224,7 @@ export function keepPropsWithoutRef(
   // Without these, it only renders again if it gets other props.
   if (
     workInProgress.memoizedState !== null ||
-    getFiberDependencies(workInProgress) !== null
+    (workInProgress.mode & HasDependenciesMode) !== NoMode
   ) {
     getComponentUpdateQueue(workInProgress).propsWithoutRef = propsWithoutRef;
   }

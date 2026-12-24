@@ -271,6 +271,8 @@ type BaseFiberRootProperties = {
   finishedRender: null | PausedRender,
   // What changed since, by permanent fiber.
   changedNodes: null | WeakMap<Fiber, NodeChanges>,
+  // Update queue of the permanent HostRoot fiber (kept off WeakMaps).
+  rootUpdateQueue: any,
 };
 
 // The following attributes are only used by DevTools and are only present in DEV builds.

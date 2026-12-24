@@ -20,7 +20,6 @@ import {
   onPermanentTreeSettled,
 } from './ReactFiberPausedRender';
 import {
-  hasPartialChildren,
   forgetChildrenWithWork,
   markTreeSettled,
   settleExternalSideStorage,
@@ -50,9 +49,11 @@ import {
 import {Forked, NoFlags, StaticMask} from './ReactFiberFlags';
 import {isInRevealedTree} from './ReactFiberHiddenContext';
 import {
+  HasExternalStorageMode,
   HasViewTransitionMode,
   InsideViewTransitionMode,
   NoMode,
+  PartialChildrenMode,
   SettledModeMask,
 } from './ReactTypeOfMode';
 // Every node has one permanent fiber. A render creates temporary work fibers, and
@@ -150,7 +151,10 @@ function moveContent(work: Fiber, permanent: Fiber): void {
   }
   permanent.stateNode = work.stateNode;
   permanent.memoizedState = work.memoizedState;
-  if (((work.mode | permanent.mode) & SettledModeMask) !== NoMode) {
+  const workMode = work.mode;
+  const prevMode = permanent.mode;
+  permanent.mode = (prevMode & ~SettledModeMask) | (workMode & SettledModeMask);
+  if (((workMode | prevMode) & HasExternalStorageMode) !== NoMode) {
     settleExternalSideStorage(work, permanent);
   }
 }
@@ -172,32 +176,28 @@ function settle(work: Fiber, permanent: Fiber, depth: number): void {
       // It bailed out.
       return;
     }
+    const isPartial = (work.mode & PartialChildrenMode) !== NoMode;
     if (firstChild === null) {
-      if (!hasPartialChildren(work)) {
+      if (!isPartial) {
         permanent.child = null;
       }
       return;
     }
     if (firstChild.sibling === null) {
-      if (hasPartialChildren(work)) {
-        work = firstChild;
-        permanent = firstChild.alternate as any;
-        continue;
-      }
       const childPermanent = firstChild.alternate;
-      if (childPermanent !== null) {
+      if (!isPartial) {
+        const kept = childPermanent !== null ? childPermanent : firstChild;
+        kept.return = permanent;
+        permanent.child = kept;
+        kept.sibling = null;
+        if (childPermanent === null) {
+          return;
+        }
         childPermanent.index = firstChild.index;
-        childPermanent.return = permanent;
-        permanent.child = childPermanent;
-        childPermanent.sibling = null;
-        work = firstChild;
-        permanent = childPermanent;
-        continue;
       }
-      firstChild.return = permanent;
-      permanent.child = firstChild;
-      firstChild.sibling = null;
-      return;
+      work = firstChild;
+      permanent = childPermanent as any;
+      continue;
     }
     if (depth > MAX_DEPTH) {
       deepWork.push(work, permanent);
@@ -215,7 +215,7 @@ function settleChildren(
   depth: number,
 ): void {
   let child = firstChild;
-  if (hasPartialChildren(work)) {
+  if ((work.mode & PartialChildrenMode) !== NoMode) {
     // The list of children stays as it is, and so does their index.
     while (child !== null) {
       const childPermanent: Fiber = child.alternate as any;
