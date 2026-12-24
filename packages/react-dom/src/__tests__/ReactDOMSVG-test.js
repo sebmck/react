@@ -113,6 +113,32 @@ describe('ReactDOMSVG', () => {
     });
   });
 
+  it('uses the child namespace when a leaf gains descendants', async () => {
+    const container = document.createElement('div');
+    const root = ReactDOMClient.createRoot(container);
+    const ref = React.createRef();
+    const render = child =>
+      act(() =>
+        root.render(
+          <svg>
+            <foreignObject ref={ref}>{child}</foreignObject>
+            <text>Label</text>
+          </svg>,
+        ),
+      );
+
+    await render(undefined);
+    const node = ref.current;
+    expect(node.namespaceURI).toBe('http://www.w3.org/2000/svg');
+    expect(node.nextSibling.namespaceURI).toBe(node.namespaceURI);
+    await render('Text');
+    expect(node.textContent).toBe('Text');
+    await render(<div />);
+    expect(ref.current).toBe(node);
+    expect(node.firstChild.namespaceURI).toBe('http://www.w3.org/1999/xhtml');
+    expect(node.nextSibling.namespaceURI).toBe(node.namespaceURI);
+  });
+
   it('creates elements with SVG namespace inside SVG tag during update', async () => {
     let inst,
       div,

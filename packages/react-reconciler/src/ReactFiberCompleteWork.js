@@ -1894,7 +1894,9 @@ function createOwnInstance(
     markCloned(fiber);
     // TODO: For persistent renderers, we should pass children as part
     // of the initial instance creation
-    appendAllChildren(instance, fiber, false, false);
+    if (fiber.child !== null) {
+      appendAllChildren(instance, fiber, false, false);
+    }
     // Certain renderers require commit-time effects for initial mount.
     // (eg DOM renderer supports auto-focus for certain elements).
     // Make sure such renderers get scheduled for later work.

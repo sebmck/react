@@ -1566,12 +1566,13 @@ function updateHostComponent(
 
   const memoizedState = workInProgress.memoizedState;
   if (
-    nextChildren === null &&
     memoizedState === null &&
-    current !== null &&
-    current.child === null
+    (current === null
+      ? nextChildren == null
+      : nextChildren === null && current.child === null)
   ) {
-    // A text-only update has no descendants to receive a host context.
+    // An empty or text-only element has no children to receive a host context.
+    // Its own instance is created with the parent's context.
     markRef(current, workInProgress);
     workInProgress.child = null;
     return null;
@@ -1612,13 +1613,6 @@ function updateHostComponent(
   }
 
   markRef(current, workInProgress);
-  if (current === null) {
-    if (nextChildren == null) {
-      // Most elements only have text, or nothing.
-      workInProgress.child = null;
-      return null;
-    }
-  }
   reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   return workInProgress.child;
 }
