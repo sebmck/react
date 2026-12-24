@@ -276,16 +276,6 @@ import {getForksAtLevel, isForkedChild} from './ReactFiberTreeContext';
 import {callComponentInDEV, callRenderInDEV} from './ReactFiberCallUserSpace';
 import {resolveLazy} from './ReactFiberThenable';
 
-// A special exception that's used to unwind the stack when an update flows
-// into a dehydrated boundary.
-export const SelectiveHydrationException: mixed = forgetStack(
-  new Error(
-    "This is not a real error. It's an implementation detail of React's " +
-      "selective hydration feature. If this leaks into userspace, it's a bug in " +
-      'React. Please file an issue.',
-  ),
-);
-
 let didReceiveUpdate: boolean = false;
 
 // What a component returns if it has the same props and state as before.
@@ -2630,7 +2620,7 @@ export function updateDehydratedBoundary(
             scheduleUpdateOnFiber(root, current, lane);
             // The work loop knows this one. It's thrown so that the loop doesn't have to
             // check for it each time.
-            throw SelectiveHydrationException;
+            throw hydration.SelectiveHydrationException;
           }
           // That was tried already, and something suspended.
           if (!isPending) {
@@ -3510,7 +3500,7 @@ export function pushResumedWork(
 // What's in a boundary may read any context. If one changes before it has
 // hydrated, it has to hydrate first, with the values that the server had.
 /** @noinline */
-function didContextOfDehydratedBoundaryChange(
+export function didContextOfDehydratedBoundaryChange(
   current: Fiber,
   workInProgress: Fiber,
   renderLanes: Lanes,
@@ -3573,7 +3563,7 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
       const state: ActivityState | null = workInProgress.memoizedState;
       if (state !== null) {
         if (
-          didContextOfDehydratedBoundaryChange(
+          hydration.didContextOfDehydratedBoundaryChange(
             current,
             workInProgress,
             renderLanes,
@@ -3587,7 +3577,7 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
         // been unsuspended it has committed as a hydrated Activity component.
         // If it needs to be retried, it should have work scheduled on it.
         workInProgress.flags |= DidCapture;
-        pushDehydratedActivitySuspenseHandler(workInProgress);
+        hydration.pushDehydratedActivitySuspenseHandler(workInProgress);
         return null;
       }
       break;
@@ -3597,7 +3587,7 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
       if (state !== null) {
         if (state.dehydrated !== null) {
           if (
-            didContextOfDehydratedBoundaryChange(
+            hydration.didContextOfDehydratedBoundaryChange(
               current,
               workInProgress,
               renderLanes,

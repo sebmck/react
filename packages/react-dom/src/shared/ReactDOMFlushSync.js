@@ -7,7 +7,7 @@
  * @flow
  */
 
-import {DiscreteEventPriority} from 'react-reconciler/src/ReactEventPriorities';
+import {DiscreteEventPriority} from '../ReactDOMSharedInternals';
 
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 

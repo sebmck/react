@@ -7,6 +7,7 @@
  * @flow
  */
 
+import forgetStack from 'shared/forgetStack';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {SuspenseInstance} from './ReactFiberConfig';
 
@@ -14,13 +15,17 @@ import {
   clearSuspenseBoundary,
   clearSuspenseBoundaryFromContainer,
   flushHydrationEvents,
+  isSuspenseInstanceFallback,
+  isSuspenseInstancePending,
   registerSuspenseInstanceRetry,
 } from './ReactFiberConfig';
 import {
+  didContextOfDehydratedBoundaryChange,
   mountHydratingBoundary,
   updateDehydratedHostRoot,
   updateDehydratedBoundary,
 } from './ReactFiberBeginWork';
+import {pushDehydratedActivitySuspenseHandler} from './ReactFiberSuspenseContext';
 import {
   commitHostHydratedContainer,
   commitHostHydratedInstances,
@@ -144,7 +149,16 @@ function queueErrorsBeforePause(): void {
   }
 }
 
+function isDehydratedSuspenseSuspended(dehydrated: SuspenseInstance): boolean {
+  return (
+    isSuspenseInstancePending(dehydrated) ||
+    isSuspenseInstanceFallback(dehydrated)
+  );
+}
+
 export type HydrationImplementation = {
+  HydrationMismatchException: mixed,
+  SelectiveHydrationException: mixed,
   claimHydratableSingleton: typeof claimHydratableSingleton,
   commitDehydratedFragmentDeletion: typeof commitDehydratedFragmentDeletion,
   commitHostHydratedContainer: typeof commitHostHydratedContainer,
@@ -152,8 +166,10 @@ export type HydrationImplementation = {
   commitShowHideSuspenseBoundary: typeof commitShowHideSuspenseBoundary,
   commitHydrationCallbacks: typeof commitHydrationCallbacks,
   completeDehydratedBoundary: typeof completeDehydratedBoundary,
+  didContextOfDehydratedBoundaryChange: typeof didContextOfDehydratedBoundaryChange,
   flushHydrationEvents: typeof flushHydrationEvents,
   getTreeId: typeof getTreeId,
+  isDehydratedSuspenseSuspended: typeof isDehydratedSuspenseSuspended,
   mountHydratingBoundary: typeof mountHydratingBoundary,
   isStarved: typeof isStarved,
   markInterrupted: typeof markInterrupted,
@@ -161,6 +177,7 @@ export type HydrationImplementation = {
   popHydrationParentOnInterruptedWork: typeof popHydrationParentOnInterruptedWork,
   prepareToHydrateHostInstance: typeof prepareToHydrateHostInstance,
   prepareToHydrateHostTextInstance: typeof prepareToHydrateHostTextInstance,
+  pushDehydratedActivitySuspenseHandler: typeof pushDehydratedActivitySuspenseHandler,
   pushMaterializedTreeId: typeof pushMaterializedTreeId,
   pushTreeId: typeof pushTreeId,
   queueErrorsBeforePause: typeof queueErrorsBeforePause,
@@ -178,7 +195,22 @@ export type HydrationImplementation = {
 // This is a function because these modules import each other.
 /** @noinline */
 function createHydrationImplementation(): HydrationImplementation {
+  const HydrationMismatchException: mixed = forgetStack(
+    new Error(
+      'Hydration Mismatch Exception: This is not a real error, and should not leak into ' +
+        "userspace. If you're seeing this, it's likely a bug in React.",
+    ),
+  );
+  const SelectiveHydrationException: mixed = forgetStack(
+    new Error(
+      "This is not a real error. It's an implementation detail of React's " +
+        "selective hydration feature. If this leaks into userspace, it's a bug in " +
+        'React. Please file an issue.',
+    ),
+  );
   return {
+    HydrationMismatchException,
+    SelectiveHydrationException,
     claimHydratableSingleton,
     commitHydrationCallbacks,
     commitDehydratedFragmentDeletion,
@@ -186,8 +218,10 @@ function createHydrationImplementation(): HydrationImplementation {
     commitHostHydratedInstances,
     commitShowHideSuspenseBoundary,
     completeDehydratedBoundary,
+    didContextOfDehydratedBoundaryChange,
     flushHydrationEvents,
     getTreeId,
+    isDehydratedSuspenseSuspended,
     mountHydratingBoundary,
     isStarved,
     markInterrupted,
@@ -195,6 +229,7 @@ function createHydrationImplementation(): HydrationImplementation {
     popHydrationParentOnInterruptedWork,
     prepareToHydrateHostInstance,
     prepareToHydrateHostTextInstance,
+    pushDehydratedActivitySuspenseHandler,
     pushMaterializedTreeId,
     pushTreeId,
     queueErrorsBeforePause,
@@ -213,6 +248,12 @@ function createHydrationImplementation(): HydrationImplementation {
 // Called before the first root that hydrates is created. It must be the only
 // place that refers to the implementation, so that a bundler can remove it from
 // an app that never hydrates.
+let didEnableHydration = false;
+
 export function enableHydration(): void {
-  setHydrationImplementation(createHydrationImplementation());
+  // Once is enough. The exceptions in it are compared by identity.
+  if (!didEnableHydration) {
+    didEnableHydration = true;
+    setHydrationImplementation(createHydrationImplementation());
+  }
 }

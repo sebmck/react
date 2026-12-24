@@ -94,7 +94,6 @@ import {
   resolveSingletonInstance,
   appendInitialChild,
   finalizeInitialChildren,
-  finalizeHydratedChildren,
   supportsMutation,
   supportsPersistence,
   supportsResources,
@@ -1751,16 +1750,6 @@ function completeWork(
             workInProgress,
             currentHostContext,
           );
-          if (
-            finalizeHydratedChildren(
-              workInProgress.stateNode,
-              type,
-              newProps,
-              currentHostContext,
-            )
-          ) {
-            workInProgress.flags |= Hydrating;
-          }
         } else {
           createOwnInstance(
             workInProgress,

@@ -12,7 +12,15 @@
 
 import type {HintCode, HintModel} from '../server/ReactFlightServerConfigDOM';
 
-import ReactDOMSharedInternals from 'shared/ReactDOMSharedInternals';
+import {
+  dispatchPrefetchDNS,
+  dispatchPreconnect,
+  dispatchPreload,
+  dispatchPreloadModule,
+  dispatchPreinitStyle,
+  dispatchPreinitScript,
+  dispatchPreinitModuleScript,
+} from './ReactDOMClientFloat';
 
 import {getCrossOriginString} from './crossOriginStrings';
 
@@ -20,23 +28,22 @@ export function dispatchHint<Code: HintCode>(
   code: Code,
   model: HintModel<Code>,
 ): void {
-  const dispatcher = ReactDOMSharedInternals.d; /* ReactDOMCurrentDispatcher */
   switch (code) {
     case 'D': {
       const refined = refineModel(code, model);
       const href = refined;
-      dispatcher.D(/* prefetchDNS */ href);
+      dispatchPrefetchDNS(href);
       return;
     }
     case 'C': {
       const refined = refineModel(code, model);
       if (typeof refined === 'string') {
         const href = refined;
-        dispatcher.C(/* preconnect */ href);
+        dispatchPreconnect(href);
       } else {
         const href = refined[0];
         const crossOrigin = refined[1];
-        dispatcher.C(/* preconnect */ href, crossOrigin);
+        dispatchPreconnect(href, crossOrigin);
       }
       return;
     }
@@ -46,9 +53,9 @@ export function dispatchHint<Code: HintCode>(
       const as = refined[1];
       if (refined.length === 3) {
         const options = refined[2];
-        dispatcher.L(/* preload */ href, as, options);
+        dispatchPreload(href, as, options);
       } else {
-        dispatcher.L(/* preload */ href, as);
+        dispatchPreload(href, as);
       }
       return;
     }
@@ -56,11 +63,11 @@ export function dispatchHint<Code: HintCode>(
       const refined = refineModel(code, model);
       if (typeof refined === 'string') {
         const href = refined;
-        dispatcher.m(/* preloadModule */ href);
+        dispatchPreloadModule(href);
       } else {
         const href = refined[0];
         const options = refined[1];
-        dispatcher.m(/* preloadModule */ href, options);
+        dispatchPreloadModule(href, options);
       }
       return;
     }
@@ -68,11 +75,11 @@ export function dispatchHint<Code: HintCode>(
       const refined = refineModel(code, model);
       if (typeof refined === 'string') {
         const href = refined;
-        dispatcher.X(/* preinitScript */ href);
+        dispatchPreinitScript(href);
       } else {
         const href = refined[0];
         const options = refined[1];
-        dispatcher.X(/* preinitScript */ href, options);
+        dispatchPreinitScript(href, options);
       }
       return;
     }
@@ -80,12 +87,12 @@ export function dispatchHint<Code: HintCode>(
       const refined = refineModel(code, model);
       if (typeof refined === 'string') {
         const href = refined;
-        dispatcher.S(/* preinitStyle */ href);
+        dispatchPreinitStyle(href);
       } else {
         const href = refined[0];
         const precedence = refined[1] === 0 ? undefined : refined[1];
         const options = refined.length === 3 ? refined[2] : undefined;
-        dispatcher.S(/* preinitStyle */ href, precedence, options);
+        dispatchPreinitStyle(href, precedence, options);
       }
       return;
     }
@@ -93,11 +100,11 @@ export function dispatchHint<Code: HintCode>(
       const refined = refineModel(code, model);
       if (typeof refined === 'string') {
         const href = refined;
-        dispatcher.M(/* preinitModuleScript */ href);
+        dispatchPreinitModuleScript(href);
       } else {
         const href = refined[0];
         const options = refined[1];
-        dispatcher.M(/* preinitModuleScript */ href, options);
+        dispatchPreinitModuleScript(href, options);
       }
       return;
     }
@@ -115,13 +122,12 @@ export function preinitModuleForSSR(
   nonce: ?string,
   crossOrigin: ?string,
 ) {
-  ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-    .M(/* preinitModuleScript */ href, {
-      crossOrigin: getCrossOriginString(crossOrigin),
-      integrity: undefined,
-      nonce,
-      fetchPriority: undefined,
-    });
+  dispatchPreinitModuleScript(href, {
+    crossOrigin: getCrossOriginString(crossOrigin),
+    integrity: undefined,
+    nonce,
+    fetchPriority: undefined,
+  });
 }
 
 export function preinitScriptForSSR(
@@ -129,11 +135,10 @@ export function preinitScriptForSSR(
   nonce: ?string,
   crossOrigin: ?string,
 ) {
-  ReactDOMSharedInternals.d /* ReactDOMCurrentDispatcher */
-    .X(/* preinitScript */ href, {
-      crossOrigin: getCrossOriginString(crossOrigin),
-      integrity: undefined,
-      fetchPriority: undefined,
-      nonce,
-    });
+  dispatchPreinitScript(href, {
+    crossOrigin: getCrossOriginString(crossOrigin),
+    integrity: undefined,
+    fetchPriority: undefined,
+    nonce,
+  });
 }

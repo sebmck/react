@@ -7,7 +7,6 @@
  * @flow
  */
 
-import forgetStack from 'shared/forgetStack';
 import type {Wakeable} from 'shared/ReactTypes';
 import type {Fiber} from './ReactInternalTypes';
 import type {
@@ -52,6 +51,7 @@ import {
   getFirstHydratableChildWithinSuspenseInstance,
   getFirstHydratableChildWithinSingleton,
   hydrateInstance,
+  finalizeHydratedChildren,
   diffHydratedPropsForDevWarnings,
   describeHydratableInstanceForDevWarnings,
   hydrateTextInstance,
@@ -72,6 +72,7 @@ import {
   validateHydratableInstance,
   validateHydratableTextInstance,
 } from './ReactFiberConfig';
+import {Hydrating} from './ReactFiberFlags';
 import {OffscreenLane} from './ReactFiberLane';
 import {getLaneStorageOfPosition} from './ReactFiberLaneStorage';
 import {
@@ -319,13 +320,6 @@ function tryHydrateText(fiber: Fiber, nextInstance: any) {
   return false;
 }
 
-export const HydrationMismatchException: mixed = forgetStack(
-  new Error(
-    'Hydration Mismatch Exception: This is not a real error, and should not leak into ' +
-      "userspace. If you're seeing this, it's likely a bug in React.",
-  ),
-);
-
 // Hydration can be faster than the HTML arrives. What's missing at the end of it isn't
 // a mismatch yet, so this suspends until there's more.
 function suspendIfHTMLIsLoading(fiber: Fiber, fromText: boolean): void {
@@ -362,7 +356,7 @@ function suspendIfHTMLIsLoading(fiber: Fiber, fromText: boolean): void {
 function throwOnHydrationMismatch(fiber: Fiber, fromText: boolean = false) {
   suspendIfHTMLIsLoading(fiber, fromText);
   queueHydrationMismatch(fiber, fromText);
-  throw HydrationMismatchException;
+  throw hydration.HydrationMismatchException;
 }
 
 function queueHydrationMismatch(fiber: Fiber, fromText: boolean): void {
@@ -559,6 +553,17 @@ function prepareToHydrateHostInstance(
   );
   if (!didHydrate) {
     throwOnHydrationMismatch(fiber, true);
+  }
+  if (
+    fiber.tag === HostComponent &&
+    finalizeHydratedChildren(
+      instance,
+      fiber.type,
+      fiber.memoizedProps,
+      hostContext,
+    )
+  ) {
+    fiber.flags |= Hydrating;
   }
 }
 

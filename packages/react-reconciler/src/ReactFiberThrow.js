@@ -68,7 +68,6 @@ import {
   getIsHydrating,
   markDidThrowWhileHydratingDEV,
   queueHydrationError,
-  HydrationMismatchException,
   hydration,
 } from './ReactFiberHydrationContext';
 import {noopSuspenseyCommitThenable} from './ReactFiberThenable';
@@ -278,7 +277,7 @@ export function throwWhileHydrating(
   const hydrationBoundary = getSuspenseHandler();
   // Even though the user may not be affected by this error, we should
   // still log it so it can be fixed.
-  if (value !== HydrationMismatchException) {
+  if (value !== hydration.HydrationMismatchException) {
     queueHydrationError(
       createCapturedValueAtFiber(
         hydrationBoundary !== null
