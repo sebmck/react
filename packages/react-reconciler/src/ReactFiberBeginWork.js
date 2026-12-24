@@ -2742,8 +2742,10 @@ export function updateDehydratedBoundary(
             lane !== NoLane &&
             // Some of its data arrived, so another attempt waits already. It has to go first,
             // or this would replace the content that it can keep. Sync updates render before
-            // that lane, although it's more urgent.
-            (isMoreUrgent || includesSomeLane(current.lanes, lane))
+            // that lane, although it's more urgent. If its commit threw, only the root knows
+            // that it's over.
+            (isMoreUrgent ||
+              includesSomeLane(current.lanes & root.pendingLanes, lane))
           ) {
             // This is one of the very rare times where we mutate the current tree during
             // the render phase. That's fine, because this interrupts the render.

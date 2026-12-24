@@ -4497,7 +4497,11 @@ function commitRoot(
 
   // Check which lanes no longer have any work scheduled on them, and mark
   // those as finished.
-  let remainingLanes = mergeLanes(finishedWork.lanes, finishedWork.childLanes);
+  root.failedLanes = removeLanes(root.failedLanes, lanes);
+  let remainingLanes = removeLanes(
+    mergeLanes(finishedWork.lanes, finishedWork.childLanes),
+    root.failedLanes,
+  );
 
   // Make sure to account for lanes that were updated by a concurrent event
   // during the render phase; don't mark them as finished.
@@ -4628,6 +4632,7 @@ function commitRoot(
       // This commit never gets to the mutations. Without this, the page would ignore all
       // events from now on.
       resetAfterCommit(root.containerInfo);
+      markCommitFailed(root, lanes);
       throw error;
     } finally {
       // Reset the priority to the previous non-sync value.
@@ -4762,6 +4767,13 @@ function flushAfterMutationEffects(): void {
   pendingEffectsStatus = PENDING_SPAWNED_WORK;
 }
 
+// The tree before it stays current, with the updates that it still has. If a later commit made
+// them pending again, for example a retry, they would fail again and again.
+function markCommitFailed(root: FiberRoot, lanes: Lanes): void {
+  root.failedLanes = mergeLanes(root.failedLanes, lanes);
+  releaseLanes(lanesHeldByCommit);
+}
+
 function flushMutationEffects(): void {
   if (pendingEffectsStatus !== PENDING_MUTATION_PHASE) {
     return;
@@ -4796,6 +4808,9 @@ function flushMutationEffects(): void {
       } finally {
         resetAfterCommit(root.containerInfo);
       }
+    } catch (error) {
+      markCommitFailed(root, lanes);
+      throw error;
     } finally {
       // Reset the priority to the previous non-sync value.
       executionContext = prevExecutionContext;

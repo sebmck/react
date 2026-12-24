@@ -66,6 +66,20 @@ describe('ReactDOMFailedCommit', () => {
     expect(otherContainer.textContent).toBe('Updated');
   }
 
+  // Removing a child fails in any way that there is. Returns how often that was tried.
+  function throwOnRemove(element) {
+    let attempts = 0;
+    const fail = () => {
+      // Without an end, the test would hang.
+      if (++attempts < 20) {
+        throwError();
+      }
+    };
+    element.removeChild = fail;
+    element.childNodes.forEach(node => (node.remove = fail));
+    return () => attempts;
+  }
+
   // Elements lose the focus when they move, but JSDOM keeps it.
   async function loseFocusOnMove(callback) {
     const insertBefore = Node.prototype.insertBefore;
@@ -219,4 +233,125 @@ describe('ReactDOMFailedCommit', () => {
     delete input.selectionStart;
     await expectThatThePageStillWorks();
   });
+
+  it('tries an urgent update only once if its commit throws', async () => {
+    let update;
+    const promise = new Promise(() => {});
+    function Late({version}) {
+      return React.use(promise);
+    }
+    function App() {
+      const [version, setVersion] = React.useState(0);
+      update = () => setVersion(1);
+      return (
+        <main>
+          <React.Suspense fallback="Waits">
+            <Late version={version} />
+          </React.Suspense>
+        </main>
+      );
+    }
+    const page = document.createElement('div');
+    page.innerHTML = '<main><!--$-->Late<!--/$--></main>';
+    await act(() => {
+      ReactDOMClient.hydrateRoot(page, <App />);
+    });
+    const getAttempts = throwOnRemove(page.firstChild);
+    await act(() => {
+      // This needs the fallback, so what came from the server has to go.
+      expect(() => ReactDOM.flushSync(update)).toThrow('Not today');
+    });
+    expect(getAttempts()).toBe(1);
+    await expectThatThePageStillWorks();
+  });
+
+  it('stops trying if a boundary that has to hydrate first throws', async () => {
+    let update;
+    let isLoaded = false;
+    const promise = new Promise(() => {});
+    function Late({version}) {
+      if (!isLoaded) {
+        React.use(promise);
+      }
+      // This isn't what the server rendered.
+      return <b>{version}</b>;
+    }
+    function App() {
+      const [version, setVersion] = React.useState(0);
+      update = () => setVersion(1);
+      return (
+        <main>
+          <React.Suspense fallback="Waits">
+            <Late version={version} />
+          </React.Suspense>
+        </main>
+      );
+    }
+    const page = document.createElement('div');
+    page.innerHTML = '<main><!--$--><i>Late</i><!--/$--></main>';
+    await act(() => {
+      ReactDOMClient.hydrateRoot(page, <App />, {onRecoverableError() {}});
+    });
+    const getAttempts = throwOnRemove(page.firstChild);
+    isLoaded = true;
+    await act(() => {
+      expect(() => ReactDOM.flushSync(update)).toThrow('Not today');
+    }).catch(error => expect(error.message).toBe('Not today'));
+    // Once to hydrate, and once for the update.
+    expect(getAttempts()).toBe(2);
+    await expectThatThePageStillWorks();
+  });
+
+  ['ref', 'layout effect', 'element'].forEach(kind =>
+    it(`tries an update only once if its ${kind} throws`, async () => {
+      let attempts = 0;
+      const fail = () => {
+        attempts++;
+        throwError();
+      };
+      function Child() {
+        React.useLayoutEffect(() => {
+          if (kind === 'layout effect') {
+            fail();
+          }
+        });
+        // It's called again with null, because the error removes everything.
+        const ref = element => {
+          if (kind === 'ref' && element !== null) {
+            fail();
+          }
+        };
+        return <p ref={ref} />;
+      }
+      const page = document.createElement('div');
+      const errors = [];
+      const onError = error => errors.push(error.message);
+      const pageRoot = ReactDOMClient.createRoot(page, {
+        onUncaughtError: onError,
+        onRecoverableError: onError,
+      });
+      await act(() =>
+        pageRoot.render(
+          <main>
+            <b />
+          </main>,
+        ),
+      );
+      if (kind === 'element') {
+        page.firstChild.removeChild = fail;
+      }
+      await act(() =>
+        ReactDOM.flushSync(() =>
+          pageRoot.render(
+            <main>
+              <Child />
+            </main>,
+          ),
+        ),
+      );
+      expect(attempts).toBe(1);
+      expect(errors).toEqual(['Not today']);
+      await expectThatThePageStillWorks();
+    }),
+  );
 });

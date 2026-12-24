@@ -1293,6 +1293,10 @@ export function getLaneStorage(index: number): LaneStorage {
 export function markRootUpdated(root: FiberRoot, updateLane: Lane) {
   holdRootLanes(root, updateLane);
   root.pendingLanes |= updateLane;
+  if ((updateLane & UpdateLanes) !== NoLanes) {
+    // An app updates something, so what failed is tried again after that.
+    root.failedLanes = NoLanes;
+  }
   if (enableDefaultTransitionIndicator) {
     // Mark that this lane might need a loading indicator to be shown.
     root.indicatorLanes |= updateLane & TransitionLanes;

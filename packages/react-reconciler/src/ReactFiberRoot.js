@@ -79,6 +79,7 @@ function FiberRootNode(
   this.expiredLanes = NoLanes;
   this.hydrationInterruptedAt = NoTimestamp;
   this.replacedLanes = NoLanes;
+  this.failedLanes = NoLanes;
   if (enableDefaultTransitionIndicator) {
     this.indicatorLanes = NoLanes;
   }

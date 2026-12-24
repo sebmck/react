@@ -255,6 +255,8 @@ type BaseFiberRootProperties = {
   hydrationInterruptedAt: number,
   // Transitions that a newer one has replaced while they were rendering.
   replacedLanes: Lanes,
+  // Those of commits that threw. Only another update of the app makes them pending again.
+  failedLanes: Lanes,
   indicatorLanes: Lanes, // enableDefaultTransitionIndicator only
   errorRecoveryDisabledLanes: Lanes,
   shellSuspendCounter: number,
