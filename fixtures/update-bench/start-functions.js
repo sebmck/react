@@ -260,7 +260,14 @@ async function withBuild(settings, list, callback) {
     fs.writeFileSync(listFile, JSON.stringify(list));
     execFileSync(process.execPath, [path.join(__dirname, 'build.js'), result], {
       stdio: 'inherit',
-      env: {...process.env, ...settings, START_FUNCTIONS: listFile},
+      // Coverage needs every declaration in the same file. Splitting happens
+      // after the list has already been applied to a production build.
+      env: {
+        ...process.env,
+        ...settings,
+        SPLIT_DOM_CLIENT: '0',
+        START_FUNCTIONS: listFile,
+      },
     });
     return await callback(findBuilds([result], {allowFastBuilds: true})[0]);
   } finally {

@@ -243,7 +243,19 @@ async function checkWhatBundlersLeaveOut(productionFile, entry) {
 
 function writeESModuleEntries(productionFile, entry) {
   const file = path.basename(productionFile);
-  const code = fs.readFileSync(productionFile, 'utf8');
+  let code = fs.readFileSync(productionFile, 'utf8');
+  if (entry === 'react-dom/client' && process.env.SPLIT_DOM_CLIENT === '1') {
+    const {splitDOMClient} = require('./plugins/split-dom-client');
+    const helpers = file.replace('.production.js', '.helpers.production.js');
+    const split = splitDOMClient(code, './' + helpers);
+    if (split !== null) {
+      fs.writeFileSync(
+        path.join(path.dirname(productionFile), helpers),
+        split.helpers
+      );
+      code = split.client;
+    }
+  }
   const fileWithoutMode = productionFile.replace('.production.js', '.js');
   const codeWithoutMode = getEntryWithoutMode(productionFile, code, entry);
   if (exportsItselfAsDefault(entry)) {
