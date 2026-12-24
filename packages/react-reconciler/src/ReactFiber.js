@@ -123,19 +123,23 @@ if (__DEV__) {
 
 // This creates a plain object with all fields at once, instead of a constructor that
 // adds them one by one. A fiber has more fields than SpiderMonkey keeps inside of an
-// object, so there each new fiber had to grow twice.
+// object, so there each new fiber had to grow twice. Pass the initial lanes
+// and types here so we only write those fields once for a new element.
 function createFiber(
   tag: WorkTag,
   pendingProps: mixed,
   key: ReactKey,
   mode: TypeOfMode,
+  lanes: Lanes,
+  elementType: any,
+  type: any,
 ): Fiber {
   const fiber: Fiber = {
     // Instance
     tag,
     key,
-    elementType: null,
-    type: null,
+    elementType,
+    type,
     stateNode: null,
 
     // Fiber
@@ -159,7 +163,7 @@ function createFiber(
     subtreeFlags: NoFlags,
     deletions: null,
 
-    lanes: NoLanes,
+    lanes: getLanesForFiber(lanes),
     childLanes: NoLanes,
 
     alternate: null,
@@ -393,7 +397,7 @@ export function createHostRootFiber(isStrictMode: boolean): Fiber {
     mode |= ProfileMode;
   }
 
-  return createFiber(HostRoot, null, null, mode);
+  return createFiber(HostRoot, null, null, mode, NoLanes, null, null);
 }
 
 // TODO: Get rid of this helper. Only createFiberFromElement should exist.
@@ -550,10 +554,15 @@ export function createFiberFromTypeAndProps(
     }
   }
 
-  const fiber = createFiber(fiberTag, pendingProps, key, mode);
-  fiber.elementType = type;
-  fiber.type = resolvedType;
-  fiber.lanes = getLanesForFiber(lanes);
+  const fiber = createFiber(
+    fiberTag,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    type,
+    resolvedType,
+  );
 
   if (__DEV__) {
     fiber._debugOwner = owner;
@@ -596,9 +605,7 @@ export function createFiberFromFragment(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  const fiber = createFiber(Fragment, elements, key, mode);
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(Fragment, elements, key, mode, lanes, null, null);
 }
 
 /** @noinline */
@@ -617,9 +624,15 @@ function createFiberFromProfiler(
     }
   }
 
-  const fiber = createFiber(Profiler, pendingProps, key, mode | ProfileMode);
-  fiber.elementType = REACT_PROFILER_TYPE;
-  fiber.lanes = getLanesForFiber(lanes);
+  const fiber = createFiber(
+    Profiler,
+    pendingProps,
+    key,
+    mode | ProfileMode,
+    lanes,
+    REACT_PROFILER_TYPE,
+    null,
+  );
 
   if (enableProfilerTimer) {
     fiber.stateNode = {
@@ -637,10 +650,15 @@ export function createFiberFromSuspense(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  const fiber = createFiber(SuspenseComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_SUSPENSE_TYPE;
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(
+    SuspenseComponent,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    REACT_SUSPENSE_TYPE,
+    null,
+  );
 }
 
 /** @noinline */
@@ -650,10 +668,15 @@ export function createFiberFromSuspenseList(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  const fiber = createFiber(SuspenseListComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_SUSPENSE_LIST_TYPE;
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(
+    SuspenseListComponent,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    REACT_SUSPENSE_LIST_TYPE,
+    null,
+  );
 }
 
 export function createFiberFromOffscreen(
@@ -662,10 +685,17 @@ export function createFiberFromOffscreen(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  const fiber = createFiber(OffscreenComponent, pendingProps, key, mode);
+  const fiber = createFiber(
+    OffscreenComponent,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    null,
+    null,
+  );
   // It has to know if everything around it is hidden, also without effects in it.
   fiber.flags = LayoutStatic | PassiveStatic;
-  fiber.lanes = getLanesForFiber(lanes);
   return fiber;
 }
 /** @noinline */
@@ -675,10 +705,15 @@ export function createFiberFromActivity(
   lanes: Lanes,
   key: ReactKey,
 ): Fiber {
-  const fiber = createFiber(ActivityComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_ACTIVITY_TYPE;
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(
+    ActivityComponent,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    REACT_ACTIVITY_TYPE,
+    null,
+  );
 }
 
 /** @noinline */
@@ -690,10 +725,15 @@ export function createFiberFromViewTransition(
 ): Fiber {
   // Commits wait for the images in a ViewTransition.
   mode |= SuspenseyImagesMode | InsideViewTransitionMode;
-  const fiber = createFiber(ViewTransitionComponent, pendingProps, key, mode);
-  fiber.elementType = REACT_VIEW_TRANSITION_TYPE;
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(
+    ViewTransitionComponent,
+    pendingProps,
+    key,
+    mode,
+    lanes,
+    REACT_VIEW_TRANSITION_TYPE,
+    null,
+  );
 }
 
 export function createFiberFromText(
@@ -701,15 +741,21 @@ export function createFiberFromText(
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber {
-  const fiber = createFiber(HostText, content, null, mode);
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(HostText, content, null, mode, lanes, null, null);
 }
 
 export function createFiberFromDehydratedFragment(
   dehydratedNode: SuspenseInstance | ActivityInstance,
 ): Fiber {
-  const fiber = createFiber(DehydratedFragment, null, null, NoMode);
+  const fiber = createFiber(
+    DehydratedFragment,
+    null,
+    null,
+    NoMode,
+    NoLanes,
+    null,
+    null,
+  );
   fiber.stateNode = dehydratedNode;
   return fiber;
 }
@@ -719,8 +765,15 @@ export function createFiberFromPortal(
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber {
-  const fiber = createFiber(HostPortal, portal.children, portal.key, mode);
-  fiber.lanes = getLanesForFiber(lanes);
+  const fiber = createFiber(
+    HostPortal,
+    portal.children,
+    portal.key,
+    mode,
+    lanes,
+    null,
+    null,
+  );
   fiber.stateNode = {
     containerInfo: portal.containerInfo,
     pendingChildren: null, // Used by persistent updates
@@ -734,7 +787,5 @@ export function createFiberFromThrow(
   mode: TypeOfMode,
   lanes: Lanes,
 ): Fiber {
-  const fiber = createFiber(Throw, error, null, mode);
-  fiber.lanes = getLanesForFiber(lanes);
-  return fiber;
+  return createFiber(Throw, error, null, mode, lanes, null, null);
 }
