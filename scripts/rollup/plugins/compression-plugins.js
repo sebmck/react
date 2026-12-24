@@ -27,6 +27,8 @@ const RECONCILER_ORDER = [
   'ReactFiberBeginWork',
   'ReactFiberUnwindWork',
   'ReactFiberCompleteWork',
+  'ReactFiberHostParents',
+  'ReactFiberFragmentInstance',
   'ReactFiberCommitHostEffects',
   'ReactFiberCommitEffects',
   'ReactFiberCommitViewTransitions',
@@ -161,24 +163,66 @@ function moveDeclarations(functionPath, code, edits) {
   if (variables.size > 0) {
     // Minifiers give out names in this order, so the variable that's used the most
     // has the same name in most functions.
-    const names = [...variables].sort((a, b) => uses.get(b) - uses.get(a));
+    const names = Array.from(variables).sort(
+      (a, b) => uses.get(b) - uses.get(a)
+    );
     const start = node.body.start + 1;
     edits.push({start, end: start, text: `var ${names.join(', ')};`});
   }
 }
 
+// The DOM client uses null and void 0 thousands of times. Give each a name
+// that an app's minifier can shorten. With const, some bundlers put the
+// literals back at every use. Skip a name if it could be shadowed.
+function shareValue(edits, identifiers, nodes, name, value) {
+  if (nodes.length === 0 || identifiers.has(name)) {
+    return;
+  }
+  edits.push({start: 0, end: 0, text: `var ${name} = ${value};\n`});
+  for (const {start, end} of nodes) {
+    // A numeric operand in parentheses can touch the next keyword.
+    edits.push({start, end, text: name + ' '});
+  }
+}
+
 // Declares all variables of a function once, at its start. Otherwise there's a `var`
 // in many places, each in the middle of code that's often the same as elsewhere.
-function declareVariablesOnce() {
+function declareVariablesOnce(isDOMClient) {
   return {
     name: 'declare-variables-once',
     renderChunk(code) {
       const edits = [];
+      const identifiers = new Set();
+      const nulls = [];
+      const undefineds = [];
       traverse(parse(code, {sourceType: 'module'}), {
         Function(functionPath) {
           moveDeclarations(functionPath, code, edits);
         },
+        Identifier({node}) {
+          identifiers.add(node.name);
+        },
+        NullLiteral({node, parent}) {
+          // Deleting a bare identifier is a syntax error in a module.
+          if (parent.operator !== 'delete') {
+            nulls.push(node);
+          }
+        },
+        UnaryExpression({node, parent}) {
+          if (
+            node.operator === 'void' &&
+            parent.operator !== 'delete' &&
+            node.argument.type === 'NumericLiteral' &&
+            node.argument.value === 0
+          ) {
+            undefineds.push(node);
+          }
+        },
       });
+      if (isDOMClient) {
+        shareValue(edits, identifiers, nulls, 'nil', 'null');
+        shareValue(edits, identifiers, undefineds, 'undef', 'void 0');
+      }
       edits.sort((a, b) => a.start - b.start || a.end - b.end);
       let result = '';
       let position = 0;

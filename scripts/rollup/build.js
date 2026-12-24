@@ -502,9 +502,13 @@ function getPlugins(
         }),
       needsCompression && require('./plugins/compression-plugins').simplify(),
       needsCompression &&
-        require('./plugins/compression-plugins').declareVariablesOnce(),
+        require('./plugins/compression-plugins').declareVariablesOnce(
+          entry === 'react-dom/client'
+        ),
       needsShortFields &&
-        require('./plugins/internal-fields-plugin').shortenInternalFields(),
+        require('./plugins/internal-fields-plugin').shortenInternalFields(
+          needsCompression
+        ),
       needsMinifiedByClosure &&
         // Add the whitespace back
         require('rollup-plugin-prettier')({
