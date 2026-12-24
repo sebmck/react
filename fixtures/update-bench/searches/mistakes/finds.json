@@ -62,6 +62,10 @@
     "found": 525,
     "of": 700
   },
+  "effects/layout-effects-after-the-commit": {
+    "found": 678,
+    "of": 700
+  },
   "effects/one-commit-too-late": {
     "found": 623,
     "of": 700
@@ -137,10 +141,6 @@
   },
   "late-requests/does-not-prewarm": {
     "found": 1179,
-    "of": 1500
-  },
-  "late-requests/forgets-what-was-skipped": {
-    "found": 9,
     "of": 1500
   },
   "late-requests/never-comes-to-rest": {
