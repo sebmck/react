@@ -328,7 +328,7 @@ function hasReadNewValues(work: Fiber, contexts: Array<any>): boolean {
   return true;
 }
 
-function propagateContextChanges<T>(
+function propagateContextChanges(
   workInProgress: Fiber,
   contexts: Array<any>,
   renderLanes: Lanes,
@@ -343,6 +343,9 @@ function propagateContextChanges<T>(
     // Set the return pointer of the child to the work-in-progress fiber.
     fiber.return = parent;
   }
+  // Nearby consumers often read the same context. Keep the last match local
+  // to this traversal because nested providers can change the list.
+  let lastMatch: ReactContext<mixed> = contexts[contexts.length - 1];
   while (fiber !== null) {
     let nextFiber;
 
@@ -352,50 +355,49 @@ function propagateContextChanges<T>(
       nextFiber = fiber.child;
 
       let dep = list.firstContext;
-      findChangedDep: while (dep !== null) {
-        // Assigning these to constants to help Flow
+      while (dep !== null) {
         const dependency = dep;
         const consumer = fiber;
-        findContext: for (let i = 0; i < contexts.length; i++) {
-          const context: ReactContext<T> = contexts[i];
-          // Check if the context matches.
-          // $FlowFixMe[invalid-compare]
-          if (dependency.context === context) {
-            // Match! Schedule an update on this fiber.
+        const context = dependency.context;
+        if (
+          context === lastMatch ||
+          (contexts.length > 1 && contexts.includes(context))
+        ) {
+          lastMatch = context;
+          // Match! Schedule an update on this fiber.
 
-            // In the lazy implementation, don't mark a dirty flag on the
-            // dependency itself. Not all changes are propagated, so we can't
-            // rely on the propagation function alone to determine whether
-            // something has changed; the consumer will check. In the future, we
-            // could add back a dirty flag as an optimization to avoid double
-            // checking, but until we have selectors it's not really worth
-            // the trouble.
-            const permanent = getPermanentFiber(consumer);
-            const work = permanent.alternate;
-            if (work !== null && hasReadNewValues(work, contexts)) {
-              // Only the permanent one, in case that this work is given up.
-              permanent.lanes = mergeLanes(permanent.lanes, renderLanes);
-              scheduleContextWorkOnParentPath(
-                consumer.return,
-                renderLanes,
-                parent,
-              );
-            } else {
-              scheduleContextWorkOnFiber(consumer, renderLanes, parent);
-            }
-
-            if (!forcePropagateEntireTree) {
-              // During lazy propagation, when we find a match, we can defer
-              // propagating changes to the children, because we're going to
-              // visit them during render. We should continue propagating the
-              // siblings, though
-              nextFiber = null;
-            }
-
-            // Since we already found a match, we can stop traversing the
-            // dependency list.
-            break findChangedDep;
+          // In the lazy implementation, don't mark a dirty flag on the
+          // dependency itself. Not all changes are propagated, so we can't
+          // rely on the propagation function alone to determine whether
+          // something has changed; the consumer will check. In the future, we
+          // could add back a dirty flag as an optimization to avoid double
+          // checking, but until we have selectors it's not really worth
+          // the trouble.
+          const permanent = getPermanentFiber(consumer);
+          const work = permanent.alternate;
+          if (work !== null && hasReadNewValues(work, contexts)) {
+            // Only the permanent one, in case that this work is given up.
+            permanent.lanes = mergeLanes(permanent.lanes, renderLanes);
+            scheduleContextWorkOnParentPath(
+              consumer.return,
+              renderLanes,
+              parent,
+            );
+          } else {
+            scheduleContextWorkOnFiber(consumer, renderLanes, parent);
           }
+
+          if (!forcePropagateEntireTree) {
+            // During lazy propagation, when we find a match, we can defer
+            // propagating changes to the children, because we're going to
+            // visit them during render. We should continue propagating the
+            // siblings, though
+            nextFiber = null;
+          }
+
+          // Since we already found a match, we can stop traversing the
+          // dependency list.
+          break;
         }
         dep = dependency.next;
       }
