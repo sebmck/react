@@ -931,6 +931,9 @@ export function injectIntoDevTools(): boolean {
     // and don't attach without it. They can't read these fibers, and what they write to
     // them breaks the page. The ones in this repository know both names.
     dispatcherRef: ReactSharedInternals,
+    // DevTools read the fibers of a production build themselves, and go by this. Without it, they
+    // don't support the build, because they expect two fibers for each node.
+    hasPermanentFibers: true,
     // Enables DevTools to detect reconciler version rather than renderer version
     // which may not match for third party renderers.
     reconcilerVersion: ReactVersion,

@@ -224,12 +224,9 @@ function isFromOtherRelease(version: string): boolean {
 // of React that have fibers like the backend expects them, and for another release of ours,
 // because its fields can have other names. DevTools say that they don't support that one.
 export function readTreeOfFibers(internals: any): TreeOfFibers | null {
-  const {dispatcherRef, forEachDirectUpdate, ...rest} = internals;
-  if (
-    dispatcherRef === undefined ||
-    forEachDirectUpdate === undefined ||
-    isFromOtherRelease(internals.version)
-  ) {
+  const {dispatcherRef, hasPermanentFibers, forEachDirectUpdate, ...rest} =
+    internals;
+  if (!hasPermanentFibers || isFromOtherRelease(internals.version)) {
     return null;
   }
   // Collecting garbage takes much longer with thousands of nodes in a WeakMap. So only roots

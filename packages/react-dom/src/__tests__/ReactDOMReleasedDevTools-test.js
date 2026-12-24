@@ -47,7 +47,9 @@ describe('ReactDOMReleasedDevTools', () => {
     expect(typeof renderer.findFiberByHostInstance).toBe('undefined');
     expect(renderer.currentDispatcherRef).toBe(undefined);
     expect(renderer.ComponentTree).toBe(undefined);
-    // The ones in this repository look for this.
+    // The ones in this repository look for these. They don't support a production
+    // build without the second one.
     expect(typeof renderer.dispatcherRef).toBe('object');
+    expect(renderer.hasPermanentFibers).toBe(true);
   });
 });
