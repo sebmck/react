@@ -16,25 +16,46 @@ const traverse = require('@babel/traverse').default;
 // other. A file that's missing here only makes the result a little larger.
 const RECONCILER_ORDER = [
   'ReactFiberHooks',
+  'ReactFiberHiddenContext',
+  'ReactFiberConcurrentUpdates',
   'ReactFiberRootScheduler',
+  'ReactFiberAsyncAction',
   'ReactFiberLane',
   'ReactFiberWorkLoop',
+  'ReactFiberNewContext',
   'ReactFiberPausedRender',
+  'ReactFiberSuspenseComponent',
   'ReactFiberThrow',
   'ReactFiberPermanentTree',
   'ReactChildFiber',
   'ReactFiberHostUpdate',
   'ReactFiberBeginWork',
+  'ReactFiberStoreSnapshot',
+  'ReactFiber',
   'ReactFiberUnwindWork',
   'ReactFiberCompleteWork',
   'ReactFiberHostParents',
   'ReactFiberFragmentInstance',
+  'ReactFiberClassComponent',
   'ReactFiberCommitHostEffects',
   'ReactFiberCommitEffects',
+  'ReactFiberHydrationContext',
   'ReactFiberCommitViewTransitions',
   'ReactFiberCommitWork',
+  'ReactFiberHostContext',
 ];
-const DOM_ORDER = ['ReactFiberConfigDOM', 'ReactDOMComponent'];
+const DOM_ORDER = [
+  'ReactFiberConfigDOM',
+  'CSSPropertyOperations',
+  'ReactDOMSrcObject',
+  'ReactDOMChangedOutside',
+  'ReactDOMLateCustomElements',
+  'DOMPropertyOperations',
+  'ReactDOMComponentTree',
+  'isCustomElement',
+  'joinTitleChildren',
+  'ReactDOMComponent',
+];
 
 function getPlace(file) {
   const name = path.basename(file, '.js');
