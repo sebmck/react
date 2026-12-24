@@ -1,0 +1,12 @@
+diff --git a/packages/react-reconciler/src/ReactFiberWorkLoop.js b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+index e107187216..dca5b6db8e 100644
+--- a/packages/react-reconciler/src/ReactFiberWorkLoop.js
++++ b/packages/react-reconciler/src/ReactFiberWorkLoop.js
+@@ -4754,7 +4754,6 @@ function flushAfterMutationEffects(): void {
+ // The tree before it stays current, with the updates that it still has. If a later commit made
+ // them pending again, for example a retry, they would fail again and again.
+ function markCommitFailed(root: FiberRoot, lanes: Lanes): void {
+-  root.failedLanes = mergeLanes(root.failedLanes, lanes);
+   releaseLanes(lanesHeldByCommit);
+ }
+ 

@@ -385,7 +385,8 @@ const getShown = container =>
 module.exports = {
   description: 'pages that get their data in parts, and some of it never',
   count: 4000,
-  async run(page, random) {
+  // `canCommitsFail` is for failed-commits.
+  async run(page, random, canCommitsFail = false) {
     const {React} = page;
     const isSmall = random(2) === 0;
     const tree = isSmall ? createSmallTree(random) : createTree(random);
@@ -411,13 +412,6 @@ module.exports = {
     });
     const element = React.createElement(App, {initialState});
 
-    // `renderUntil` can do one more task before that.
-    const renderUntilCommit = async () => {
-      await page.microtasks();
-      page.Scheduler.unstable_flushUntilNextPaint();
-      page.Scheduler.unstable_clearLog();
-    };
-
     let container;
     if (isFromServer) {
       container = page.createContainer();
@@ -429,7 +423,7 @@ module.exports = {
       page.update(PRIORITIES[random(3)], () => root.render(element));
     }
     if (random(2) === 0) {
-      await renderUntilCommit();
+      await page.renderUntilCommit();
     } else {
       await page.renderUntil(1 + random(8) + 0.5);
     }
@@ -468,6 +462,10 @@ module.exports = {
           ? PRIORITIES[random(2)]
           : PRIORITIES[random(PRIORITIES.length)];
       const number = random(100);
+      if (canCommitsFail && controls.setState !== null && random(3) === 0) {
+        // Often until the next time. Then only React can stop trying.
+        page.failCommits(container, [0, 1, 2, Infinity, Infinity][random(5)]);
+      }
       let description;
       if (kind < 4) {
         const names = [['first'], ['second'], ['value'], ['first', 'value']];
@@ -518,7 +516,7 @@ module.exports = {
         // Without letting time pass, so what has to wait 300 ms to be shown still waits.
         await page.tasks();
       } else {
-        await renderUntilCommit();
+        await page.renderUntilCommit();
       }
       page.checkTrees();
       steps.push(description);
@@ -537,6 +535,12 @@ module.exports = {
       await page.settle();
     };
     await letDataArrive();
+    if (canCommitsFail) {
+      page.failCommits(container, 0);
+      // What couldn't commit waits for the next update.
+      page.update('default', () => controls.setState({...now}));
+      await letDataArrive();
+    }
     // The pages of two versions are only compared from here on. Until then, one can show
     // something earlier than the other.
     page.step(`${steps.join(', ')}, everything arrives`);

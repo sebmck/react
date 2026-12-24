@@ -9,6 +9,18 @@ const {checkTree} = require('../src/check-tree');
 const {createClock, installGlobals} = require('../src/compare-runs');
 const {changeValue, findMissing, getSetters} = require('../src/final-check');
 
+const queueRealMicrotask = queueMicrotask;
+
+const FAILED_COMMIT = 'This commit fails';
+
+// What React puts on the container of a root.
+function getFiberOfContainer(container) {
+  const key = Object.keys(container).find(name =>
+    name.startsWith('__reactContainer$')
+  );
+  return key === undefined ? null : container[key];
+}
+
 const nextTask = () => new Promise(resolve => setImmediate(resolve));
 
 // How often it may still have something to do after it had time for everything.
@@ -123,6 +135,8 @@ function createPage(version, options) {
     Node: window.Node,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
+    queueMicrotask: callback =>
+      queueRealMicrotask(() => ignoreFailedCommits(callback)),
     reportError: error => errors.push(`reported: ${error && error.message}`),
     // Development warns about some of these apps, and that's not what they are for.
     console: {...console, error() {}, warn() {}},
@@ -199,6 +213,8 @@ function createPage(version, options) {
   let updateCount = 0;
   let checkCount = 0;
   let commitCount = 0;
+  // How many of the next commits of a root throw, see `failCommits`.
+  const failuresLeft = new Map();
   // What `rendered` has logged. Another version can call components more or less often.
   let renders = [];
   // How much was called before each commit was done, except for its passive effects.
@@ -209,6 +225,29 @@ function createPage(version, options) {
     if (counter !== undefined) {
       counter.onData(updateCount <= 1);
       didReceiveData = true;
+    }
+  }
+
+  // Returns whether one failed.
+  function ignoreFailedCommits(callback) {
+    try {
+      callback();
+      return false;
+    } catch (error) {
+      if (error.message !== FAILED_COMMIT) {
+        throw error;
+      }
+      page.log(FAILED_COMMIT);
+      return true;
+    }
+  }
+  // An error ends what runs right now. A browser goes on with the next task.
+  function runUntilDone(callback) {
+    for (let i = 0; ignoreFailedCommits(callback); i++) {
+      if (i === MAX_ROUNDS) {
+        page.fail('it commits again and again');
+        return;
+      }
     }
   }
 
@@ -356,6 +395,32 @@ function createPage(version, options) {
         getSetters(container, setters)
       ),
 
+    // The next commits of a root throw before they change the page. That can happen if other
+    // code changed the page, or replaced a method of an element. React doesn't handle that error,
+    // so it gets to the browser. The updates aren't lost: the next one shows them too.
+    failCommits(container, count) {
+      const fiber = getFiberOfContainer(container);
+      if (fiber === null) {
+        return;
+      }
+      const root = fiber.stateNode;
+      if (!failuresLeft.has(root)) {
+        const {containerInfo} = root;
+        Object.defineProperty(root, 'containerInfo', {
+          get() {
+            const left = failuresLeft.get(root);
+            // The first thing that a commit asks for. Renders do too.
+            if (left > 0 && /commitBeforeMutation/.test(new Error().stack)) {
+              failuresLeft.set(root, left - 1);
+              throw new Error(FAILED_COMMIT);
+            }
+            return containerInfo;
+          },
+        });
+      }
+      failuresLeft.set(root, count);
+    },
+
     // Updates in one of the ways that an app has.
     update(priority, callback) {
       const key = `update ${updateCount++}`;
@@ -436,13 +501,15 @@ function createPage(version, options) {
         ? Infinity
         : (options.pauses?.[pauseCount++] ?? count);
       if (pause === Infinity) {
-        Scheduler.unstable_flushAllWithoutAsserting();
+        runUntilDone(Scheduler.unstable_flushAllWithoutAsserting);
       } else if (pause > 0) {
-        Scheduler.unstable_flushNumberOfYields(Math.floor(pause));
-        if (pause % 1 !== 0) {
-          // And until it commits.
-          Scheduler.unstable_flushUntilNextPaint();
-        }
+        ignoreFailedCommits(() => {
+          Scheduler.unstable_flushNumberOfYields(Math.floor(pause));
+          if (pause % 1 !== 0) {
+            // And until it commits.
+            Scheduler.unstable_flushUntilNextPaint();
+          }
+        });
       }
       if (counter !== undefined && Scheduler.unstable_hasPendingWork()) {
         counter.onPause();
@@ -450,17 +517,24 @@ function createPage(version, options) {
       Scheduler.unstable_clearLog();
     },
 
+    // `renderUntil` can do one more task before that.
+    async renderUntilCommit() {
+      await nextTask();
+      ignoreFailedCommits(Scheduler.unstable_flushUntilNextPaint);
+      Scheduler.unstable_clearLog();
+    },
+
     async tasks() {
       await nextTask();
       didReceiveData = false;
-      Scheduler.unstable_flushAllWithoutAsserting();
+      runUntilDone(Scheduler.unstable_flushAllWithoutAsserting);
       counter?.onWorkDone();
       Scheduler.unstable_clearLog();
     },
 
     letTimePass(milliseconds) {
       Scheduler.unstable_advanceTime(milliseconds);
-      clock.runDueTimers();
+      runUntilDone(clock.runDueTimers);
     },
 
     // Fails if React always finds something to do, although nothing happens. While data is
