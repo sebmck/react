@@ -1288,15 +1288,18 @@ function finishEarlyRender(workInProgress: Fiber, early: EarlyRender): void {
 
 export function renderFunctionComponent(
   current: null | Fiber,
-  workInProgress: Fiber,
+  // It's null if the component renders without a fiber, see ReactFiberEarlyRender.
+  workInProgress: Fiber | null,
   Component: any,
   nextProps: any,
   renderLanes: Lanes,
   thenables?: Array<Thenable<any>> | null,
 ): any {
-  prepareHooksToReadContext(workInProgress);
+  if (workInProgress !== null) {
+    prepareHooksToReadContext(workInProgress);
+  }
   if (enableSchedulingProfiler) {
-    markComponentRenderStarted(workInProgress);
+    markComponentRenderStarted((workInProgress || current) as any);
   }
   const nextChildren = renderWithHooks(
     current,
@@ -1310,7 +1313,8 @@ export function renderFunctionComponent(
     markComponentRenderStopped();
   }
   if (current !== null && !didReceiveUpdate) {
-    bailoutHooks(current, workInProgress);
+    // It has a fiber then, because its props are the same.
+    bailoutHooks(current, workInProgress as any);
     return DidBailOut;
   }
   return nextChildren;
@@ -1619,7 +1623,7 @@ function pushHostRootContext(workInProgress: Fiber) {
   pushHostContainer(workInProgress, root.containerInfo);
 }
 
-// Only one component below the root was updated, and it has rendered. See
+// Only components below the root were updated, and they have rendered. See
 // compareOnlyComponent. Returns whether the root doesn't have to begin anymore.
 export function updateRootForOnlyComponent(
   workInProgress: Fiber,
@@ -1839,34 +1843,24 @@ function updateHostHoistable(
 ) {
   markRef(current, workInProgress);
 
-  if (current === null) {
-    const resource = getResource(
-      workInProgress.type,
-      null,
-      workInProgress.pendingProps,
-      null,
-    );
-    if (resource) {
-      workInProgress.memoizedState = resource;
-    } else {
-      if (!getIsHydrating()) {
-        // This is not a Resource Hoistable and we aren't hydrating so we construct the instance.
-        workInProgress.stateNode = createHoistableInstance(
-          workInProgress.type,
-          workInProgress.pendingProps,
-          getRootHostContainer(),
-          workInProgress,
-        );
-      }
-    }
-  } else {
-    // Get Resource may or may not return a resource. either way we stash the result
-    // on memoized state.
-    workInProgress.memoizedState = getResource(
-      workInProgress.type,
-      current.memoizedProps,
-      workInProgress.pendingProps,
-      current.memoizedState,
+  const type = workInProgress.type;
+  const nextProps = workInProgress.pendingProps;
+  // Get Resource may or may not return a resource. either way we stash the result
+  // on memoized state.
+  const resource = getResource(
+    type,
+    current === null ? null : current.memoizedProps,
+    nextProps,
+    current === null ? null : current.memoizedState,
+  );
+  workInProgress.memoizedState = resource;
+  if (current === null && !resource && !getIsHydrating()) {
+    // This is not a Resource Hoistable and we aren't hydrating so we construct the instance.
+    workInProgress.stateNode = createHoistableInstance(
+      type,
+      nextProps,
+      getRootHostContainer(),
+      workInProgress,
     );
   }
 
@@ -3443,14 +3437,18 @@ export function checkIfWorkInProgressReceivedUpdate(): boolean {
 // The same as what beginWork does before a component renders.
 export function prepareToRenderEarly(
   current: Fiber | null,
-  workInProgress: Fiber,
+  // It's null if the component renders without a fiber.
+  workInProgress: Fiber | null,
+  nextProps: any,
 ): void {
-  workInProgress.lanes = NoLanes;
+  if (workInProgress !== null) {
+    workInProgress.lanes = NoLanes;
+  }
   didReceiveUpdate =
     current !== null &&
-    (current.memoizedProps !== workInProgress.pendingProps ||
+    (current.memoizedProps !== nextProps ||
       // Fast Refresh changed it.
-      (__DEV__ && current.type !== workInProgress.type));
+      (__DEV__ && current.type !== (workInProgress as any).type));
 }
 
 function bailoutOnAlreadyFinishedWork(

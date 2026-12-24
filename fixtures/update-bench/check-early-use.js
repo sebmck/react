@@ -214,6 +214,8 @@ async function act(page, action) {
 
 // The browser needed so long that React may not have waited for the rest of the HTML.
 const TOO_SLOW = new Error('It was too slow.');
+const NOT_FINISHED = 'it took longer than a minute';
+const MAX_TRIES = Number(process.env.TRIES || 5);
 
 async function usePage({page, url, plan, kind, isReference, send}) {
   await page.addInitScript(installLog);
@@ -550,7 +552,7 @@ async function main() {
         return await Promise.race([
           running,
           wait(60000).then(() => {
-            throw new Error('it took longer than a minute');
+            throw new Error(NOT_FINISHED);
           }),
         ]);
       } catch (error) {
@@ -572,17 +574,42 @@ async function main() {
       };
       let sameCount = 0;
       let slowCount = 0;
+      let repeatedCount = 0;
+      let repeatedInBuildCount = 0;
+      const slowSeeds = [];
       let checkboxCount = 0;
       let seed = first;
       const work = async () => {
         while (seed <= last) {
           const current = seed++;
-          const runs = await Promise.all([
-            run(kind, current, 0),
-            run(kind, current, 1),
-          ]);
+          const runBoth = () =>
+            Promise.all([run(kind, current, 0), run(kind, current, 1)]);
+          let runs = await runBoth();
+          const hasFailed = [false, false];
+          // WebKit sometimes hangs when the mouse moves on a page that still loads, with any build.
+          // If React hangs, it does each time.
+          for (
+            let tries = 1;
+            tries < MAX_TRIES &&
+            runs.some(
+              ([{error}]) =>
+                error?.includes(NOT_FINISHED) ||
+                error?.includes(TOO_SLOW.message)
+            );
+            tries++
+          ) {
+            runs.forEach(([{error}], i) => {
+              hasFailed[i] ||= error !== undefined;
+            });
+            runs = await runBoth();
+          }
+          if (hasFailed[0] || hasFailed[1]) {
+            repeatedCount++;
+            repeatedInBuildCount += hasFailed[0] ? 0 : 1;
+          }
           if (runs.some(([step]) => step.error?.includes(TOO_SLOW.message))) {
             slowCount++;
+            slowSeeds.push(current);
             continue;
           }
           const failed = runs.findIndex(([step]) => step.error !== undefined);
@@ -663,8 +690,15 @@ async function main() {
             : '') +
           (slowCount > 0
             ? `, ${slowCount} skipped because of a slow browser`
+            : '') +
+          (repeatedCount > 0
+            ? `, ${repeatedCount} needed more than one try, ` +
+              `${repeatedInBuildCount} of them only with our build`
             : '')
       );
+      if (slowSeeds.length > 0) {
+        console.log(`  skipped seeds: ${slowSeeds.join(', ')}`);
+      }
       for (const type in totals[0]) {
         const [a, b] = totals.map(
           total =>

@@ -26,6 +26,8 @@ import shallowEqual from 'shared/shallowEqual';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
 import {createUnconnectedWork} from './ReactFiber';
+import {isDevToolsPresent} from './ReactFiberDevToolsHook';
+import {continueToReadContext} from './ReactFiberNewContext';
 import {
   DidBailOut,
   renderClassComponent,
@@ -50,6 +52,8 @@ import {
 } from './ReactFiberFlags';
 import {
   checkDidRenderIdHook,
+  createFiberOfComponent,
+  currentlyRenderingFiber,
   getThenablesUsedBeforeThrow,
   resetHooksAfterThrow,
   resetHooksOnUnwind,
@@ -234,6 +238,27 @@ function createFailure(work: Fiber, thrownValue: mixed): EarlyFailure {
   };
 }
 
+function createEarlyRender(
+  work: Fiber,
+  children: any,
+  failure: EarlyFailure | null,
+  renderLanes: Lanes,
+  change: number,
+): EarlyRender {
+  const render: EarlyRender = {
+    children,
+    failure,
+    lanes: work.lanes,
+    renderedLanes: getLanesForFiber(renderLanes),
+    change,
+    work,
+    isKept: false,
+  };
+  didRenderEarly = true;
+  setEarlyRender(work, render);
+  return render;
+}
+
 // Called if a component threw while it mounted, and its parent needs a fiber first. When it
 // begins again, it goes on with that and isn't called again.
 export function keepFailure(work: Fiber, thrownValue: mixed): void {
@@ -244,16 +269,7 @@ export function keepFailure(work: Fiber, thrownValue: mixed): void {
   const failure = createFailure(work, thrownValue);
   if (isEarlyRenderedType(work)) {
     work.memoizedProps = work.pendingProps;
-    didRenderEarly = true;
-    setEarlyRender(work, {
-      children: null,
-      failure,
-      lanes: work.lanes,
-      renderedLanes: getLanesForFiber(currentRootRenderLanes),
-      change: lastChange,
-      work,
-      isKept: false,
-    });
+    createEarlyRender(work, null, failure, currentRootRenderLanes, lastChange);
   }
 }
 
@@ -262,70 +278,71 @@ export function hasUsableFailure(work: Fiber): boolean {
   return render !== null && !isMountOutdated(work, render.change);
 }
 
+// Returns null if the component needed no fiber. Then childrenWithoutFiber is what it returned.
 function renderWork(
   current: Fiber,
-  work: Fiber,
+  // It's null for a component without a fiber. If it uses a hook, that creates one.
+  workOrNull: Fiber | null,
+  props: any,
   renderLanes: Lanes,
-): EarlyRender {
-  const render: EarlyRender = {
-    children: null,
-    failure: null,
-    lanes: NoLanes,
-    renderedLanes: getLanesForFiber(renderLanes),
-    change: lastChange,
-    work,
-    isKept: false,
-  };
+): EarlyRender | null {
+  const change = lastChange;
+  const fiber: Fiber = workOrNull || current;
+  let children = null;
+  let failure: EarlyFailure | null = null;
   const isProfiling =
-    enableProfilerTimer && (work.mode & ProfileMode) !== NoMode;
+    enableProfilerTimer && (fiber.mode & ProfileMode) !== NoMode;
   const startTime = isProfiling ? getProfilerTime() : 0;
-  const renderComponent =
-    work.tag === ClassComponent
+  // Only function components render without a fiber.
+  const renderComponent: any =
+    fiber.tag === ClassComponent
       ? renderClassComponent
-      : work.tag === ForwardRef
+      : fiber.tag === ForwardRef
         ? renderForwardRef
-        : work.tag === ContextConsumer
+        : fiber.tag === ContextConsumer
           ? renderContextConsumer
           : renderFunctionComponent;
-  prepareToRenderEarly(current, work);
+  prepareToRenderEarly(current, workOrNull, props);
   try {
-    render.children = __DEV__
+    children = __DEV__
       ? runWithFiberInDEV(
-          work,
+          fiber,
           renderComponent,
           current,
-          work,
-          work.type,
-          work.pendingProps,
+          workOrNull,
+          fiber.type,
+          props,
           renderLanes,
         )
-      : renderComponent(
-          current,
-          work,
-          work.type,
-          work.pendingProps,
-          renderLanes,
-        );
+      : renderComponent(current, workOrNull, fiber.type, props, renderLanes);
   } catch (thrownValue) {
-    render.failure = createFailure(work, thrownValue);
+    if (currentlyRenderingFiber === componentWithoutFiber) {
+      // The error has to be kept in one.
+      createFiberOfComponent();
+    }
+    const failed = workOrNull || currentlyRenderingFiber;
+    failure = createFailure(failed, thrownValue);
     resetHooksAfterThrow();
-    resetHooksOnUnwind(work);
+    resetHooksOnUnwind(failed);
   }
-  render.lanes = work.lanes;
   checkDidRenderIdHook();
+  const work: Fiber = workOrNull || currentlyRenderingFiber;
+  if (work === current) {
+    // In the list, undefined means that a node has a fiber or isn't a component.
+    childrenWithoutFiber = children === undefined ? null : children;
+    return null;
+  }
   if (isProfiling) {
     const duration = getProfilerTime() - startTime;
     work.actualStartTime = startTime;
     work.actualDuration = work.selfBaseDuration = duration;
     excludeFromProfilerTimer(duration);
   }
-  if (render.children !== DidBailOut) {
+  if (children !== DidBailOut) {
     // React DevTools reads this flag.
     work.flags |= PerformedWork;
   }
-  didRenderEarly = true;
-  setEarlyRender(work, render);
-  return render;
+  return createEarlyRender(work, children, failure, renderLanes, change);
 }
 
 // The components that rendered and need their fiber after all. Their permanent fibers point to
@@ -396,7 +413,74 @@ export function continueWithEarlyRenders(kept: Array<Fiber>): void {
   }
 }
 
-// Returns null if it can't render yet.
+// Most components have no state, no effects and read no context. Those render without a fiber,
+// and the list has what they returned. If one of them starts to use a hook, that creates it. So
+// nothing is written to the permanent fiber before the commit, and it isn't called again.
+function mayRenderWithoutFiber(permanent: Fiber): boolean {
+  return (
+    (permanent.tag === FunctionComponent ||
+      permanent.tag === SimpleMemoComponent) &&
+    permanent.memoizedState === null &&
+    permanent.updateQueue === null &&
+    permanent.dependencies === null &&
+    permanent.lanes === NoLanes &&
+    permanent.alternate === null &&
+    // They look at the fiber to find out what rendered. That's always so in development.
+    !isDevToolsPresent &&
+    !(enableProfilerTimer && (permanent.mode & ProfileMode) !== NoMode)
+  );
+}
+
+// The last component that rendered without a fiber. While it's also the last one with hooks, a
+// hook or a context creates one for it.
+export let componentWithoutFiber: Fiber | void = undefined;
+let propsWithoutFiber: any = null;
+export let childrenWithoutFiber: any = null;
+// Generators in what a component returned, compare functions of `memo` and init functions of
+// `lazy` run after the component. If those read a context, it needs a fiber after all. These
+// are by the permanent fibers.
+export let lateReaders: Map<Fiber, Fiber> | null = null;
+
+// These would stay in memory.
+export function forgetComponentWithoutFiber(): void {
+  componentWithoutFiber = undefined;
+  lateReaders = propsWithoutFiber = childrenWithoutFiber = null;
+}
+
+// Called by the first hook of a component that has no fiber.
+export function createFiberForHook(isLate: boolean): Fiber {
+  const permanent: Fiber = componentWithoutFiber as any;
+  const work = createUnconnectedWork(permanent, propsWithoutFiber);
+  continueToReadContext(work);
+  if (isLate) {
+    lateReaders = lateReaders || new Map();
+    lateReaders.set(permanent, work);
+  }
+  return work;
+}
+
+// Called if something needs the fiber after all, so that the component isn't called again.
+export function createWorkWithChildren(
+  permanent: Fiber,
+  props: any,
+  children: any,
+  renderLanes: Lanes,
+): EarlyRender {
+  if (currentlyRenderingFiber === permanent) {
+    // Something can still read a context for it, and that has to be in the same fiber.
+    createFiberOfComponent();
+  }
+  const late = lateReaders !== null && lateReaders.get(permanent);
+  const work =
+    // With other props, it's from another render, that was thrown away while this one was
+    // paused.
+    late && late.pendingProps === props
+      ? late
+      : createUnconnectedWork(permanent, props);
+  return createEarlyRender(work, children, null, renderLanes, lastChange);
+}
+
+// Returns null if it can't render yet, and the permanent fiber if it needed no other one.
 export function renderEarly(
   current: Fiber,
   nextProps: any,
@@ -411,13 +495,21 @@ export function renderEarly(
   if (!canRenderNow || hasChildToReuse(current) || shouldPauseRender()) {
     return null;
   }
-  // Usually its fiber isn't a part of the tree, so it's only connected if it is.
-  const work = createUnconnectedWork(current, nextProps);
-  // For component stacks. It gets the real one if it needs its fiber.
-  work.return = current.return;
-  work.ref = nextRef;
-  renderWork(current, work, renderLanes);
-  return work;
+  let work: Fiber | null = null;
+  if (mayRenderWithoutFiber(current)) {
+    componentWithoutFiber = current;
+    propsWithoutFiber = nextProps;
+    if (lateReaders !== null) {
+      // From a render that was thrown away.
+      lateReaders.delete(current);
+    }
+  } else {
+    // Usually its fiber isn't a part of the tree, so it's only connected if it is.
+    work = createUnconnectedWork(current, nextProps);
+    work.ref = nextRef;
+  }
+  const render = renderWork(current, work, nextProps, renderLanes);
+  return render !== null ? render.work : current;
 }
 
 // Called when it needs its fiber after all. The next time that it's compared, or when the

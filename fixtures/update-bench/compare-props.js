@@ -606,9 +606,11 @@ async function main() {
   let steps = 0;
   let listeners = 0;
   let elementsWithErrors = 0;
+  let elements = 0;
   for (let seed = Number(first); seed <= Number(last); seed++) {
     const stepsA = runElement(a, seed);
     const stepsB = runElement(b, seed);
+    elements++;
     steps += stepsA.length;
     listeners += stepsA.reduce((sum, step) => sum + step.listeners, 0);
     elementsWithErrors += stepsA.some(step => step.hasError) ? 1 : 0;
@@ -636,7 +638,7 @@ async function main() {
     }
   }
   console.log(`
-elements: ${Number(last) - Number(first) + 1}
+elements: ${elements}
 elements that were different: ${differences}
 steps: ${steps}
 listeners that ran: ${listeners}

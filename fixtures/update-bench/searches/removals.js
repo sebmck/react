@@ -2,7 +2,8 @@
 
 // Small lists where rows are removed in a transition. Before that commits, something urgent
 // mounts in one of them, moves, or updates. Often there are no other effects, so nothing
-// else makes a commit look for some.
+// else makes a commit look for some. In some, an element that's there already gets a ref with
+// an update, and that has to be cleaned up when its row goes.
 
 const EFFECTS = ['layout', 'effect', 'ref', 'nothing'];
 
@@ -17,6 +18,7 @@ module.exports = {
     let setOther;
 
     const effects = [EFFECTS[random(4)], EFFECTS[random(4)]];
+    const hasLateRef = random(3) === 0;
     function Content({id}) {
       const has = kind => effects.includes(kind);
       React.useLayoutEffect(
@@ -35,7 +37,15 @@ module.exports = {
       const [isShown, setShown] = React.useState(false);
       page.rendered(`toggle ${id}`);
       toggles[id] = setShown;
+      const lateRef = React.useCallback(
+        () => page.effect(`late ref ${id}`),
+        [id]
+      );
       const content = effects.includes('effect') ? ContentWithEffect : Content;
+      if (hasLateRef) {
+        // Nothing else says that there's something to clean up.
+        return h('b', {ref: isShown ? lateRef : null});
+      }
       return h('b', null, isShown ? h(content, {id}) : null);
     }
     const Wrapper = ({children}) => children;

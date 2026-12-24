@@ -1,0 +1,12 @@
+diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+index cb65354f7b..c65e0c72d3 100644
+--- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
++++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+@@ -1270,7 +1270,6 @@ function staysHidden(boundary: Fiber, prevProps: any, nextProps: any): boolean {
+     boundary.memoizedState === null &&
+     content !== null &&
+     state !== null &&
+-    state.baseLanes === NoLanes &&
+     isSameContent(content, prevProps.children, nextProps.children)
+   );
+ }

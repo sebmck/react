@@ -1921,8 +1921,8 @@ function diffHydratedGenericElement(
         const serverValue = (domElement as any).defaultChecked;
         const isChecked =
           !!value && typeof value !== 'function' && typeof value !== 'symbol';
-        // `checked` wins over this, and isn't validated.
-        if (props.checked == null) {
+        // `checked` wins over this, and isn't validated. Other elements don't have either.
+        if (tag === 'input' && props.checked == null) {
           warnForPropDifference(
             propKey,
             serverValue,

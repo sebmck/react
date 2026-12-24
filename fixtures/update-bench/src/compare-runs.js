@@ -21,9 +21,38 @@ const MAX_DIFF_LINES = Number(process.env.DIFF_LINES || 40);
 // and the same updates. `random(n)` is a whole number from 0 to n - 1.
 function createRandom(seed) {
   let state = seed * 7919 + 1;
-  return n => {
+  const random = n => {
     state = (state * 48271) % 2147483647;
     return state % n;
+  };
+  // For searches that go through a list.
+  random.seed = seed;
+  return random;
+}
+
+const COMMIT_HOOK = 'commit-hook';
+
+// Each commit calls this last, except for passive effects. React keeps the function when it
+// loads, so this has to be a module that loads before it.
+function createCommitHook(folder) {
+  return {
+    name: COMMIT_HOOK,
+    setup(build) {
+      build.onResolve({filter: /^scheduler that says/}, () => ({
+        path: 'scheduler',
+        namespace: COMMIT_HOOK,
+      }));
+      build.onLoad({filter: /./, namespace: COMMIT_HOOK}, () => ({
+        contents: `const Scheduler = require('scheduler');
+        const {unstable_requestPaint: requestPaint} = Scheduler;
+        Scheduler.unstable_requestPaint = () => {
+          globalThis.onReactCommit?.();
+          requestPaint();
+        };
+        module.exports = Scheduler;`,
+        resolveDir: folder,
+      }));
+    },
   };
 }
 
@@ -34,19 +63,14 @@ async function loadVersion(name, givenFolder, isDevelopment = false) {
   const folder = fs.realpathSync(givenFolder);
   const result = await esbuild.build({
     stdin: {
-      contents: `import * as React from 'react';
+      contents: `import Scheduler from 'scheduler that says when React commits';
+      import * as React from 'react';
       import * as ReactDOM from 'react-dom';
       import * as ReactDOMClient from 'react-dom/client';
-      const Scheduler = require('scheduler');
-      // Each commit calls this last, except for passive effects.
-      const {unstable_requestPaint: requestPaint} = Scheduler;
-      Scheduler.unstable_requestPaint = () => {
-        globalThis.onReactCommit?.();
-        requestPaint();
-      };
       export {React, ReactDOM, ReactDOMClient, Scheduler};`,
       resolveDir: folder,
     },
+    plugins: [createCommitHook(folder)],
     // Like in node_modules, so that this gets the files that apps get with a bundler. That's
     // ES modules, and CommonJS for React today.
     nodePaths: [folder],
@@ -66,6 +90,7 @@ async function loadVersion(name, givenFolder, isDevelopment = false) {
   for (const input in result.metafile.inputs) {
     if (
       input !== '<stdin>' &&
+      !input.startsWith(COMMIT_HOOK) &&
       !path.resolve(input).startsWith(folder + path.sep)
     ) {
       throw new Error(`${input} isn't in ${folder}, but it was loaded.`);

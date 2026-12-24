@@ -2540,6 +2540,248 @@ describe('ReactDOMEarlyRender', () => {
     expect(container.innerHTML).toBe('<p><b>first2</b><i></i><b>last2</b></p>');
   });
 
+  describe('a component that had nothing to keep', () => {
+    let resolve;
+    let promise;
+    let Theme;
+    // What it starts to do when the value is 1. The others stay as simple as they are.
+    const changes = {
+      'uses state': () => React.useState('state')[0],
+      'uses an effect': () => {
+        React.useLayoutEffect(() => {
+          Scheduler.log('effect');
+          return () => Scheduler.log('cleanup');
+        }, []);
+        return 'effect';
+      },
+      'reads a context': () => React.use(Theme),
+      suspends: () => React.use(promise),
+      throws: () => {
+        throw new Error('error');
+      },
+      'renders itself again': () => {
+        const [count, setCount] = React.useState(0);
+        if (count < 2) {
+          setCount(count + 1);
+        }
+        return 'count ' + count;
+      },
+    };
+
+    it.each([
+      ['uses state', 'state', []],
+      ['uses an effect', 'effect', ['effect']],
+      ['reads a context', 'light', []],
+      ['suspends', 'data', []],
+      ['throws', null, []],
+      ['renders itself again', 'count 2', []],
+    ])('is right if it %s', async (name, content, effects) => {
+      promise = new Promise(r => (resolve = r));
+      Theme = React.createContext('light');
+      class Catch extends React.Component {
+        state = {error: null};
+        static getDerivedStateFromError(error) {
+          return {error};
+        }
+        render() {
+          const {error} = this.state;
+          return error !== null ? error.message : this.props.children;
+        }
+      }
+      const Simple = ({value}) => <b title={value} />;
+      const Changing = ({value}) => (
+        <p>{value === 1 ? changes[name]() : 'none'}</p>
+      );
+      let setTheme;
+      function Themed({children}) {
+        const [theme, set] = React.useState('light');
+        setTheme = set;
+        return <Theme value={theme}>{children}</Theme>;
+      }
+      const Content = () => {
+        const [value, setValue] = React.useState(0);
+        setApp = setValue;
+        return (
+          <Catch>
+            <React.Suspense fallback="loading">
+              <Simple value={value} />
+              <Changing value={value} />
+              <Simple value={value} />
+            </React.Suspense>
+          </Catch>
+        );
+      };
+      const content0 = <Content />;
+      root.unmount();
+      root = ReactDOMClient.createRoot(container, {onCaughtError() {}});
+      await act(() => root.render(<Themed>{content0}</Themed>));
+      expect(container.innerHTML).toBe(
+        '<b title="0"></b><p>none</p><b title="0"></b>',
+      );
+      await act(() => setApp(1));
+      if (name === 'uses an effect') {
+        assertConsoleErrorDev([
+          'React has detected a change in the order of Hooks called by Changing. ' +
+            'This will lead to bugs and errors if not fixed. For more information, ' +
+            'read the Rules of Hooks: https://react.dev/link/rules-of-hooks\n\n' +
+            '   Previous render            Next render\n' +
+            '   ------------------------------------------------------\n' +
+            '1. undefined                  useLayoutEffect\n' +
+            '   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n' +
+            '\n    in Content (at **)',
+        ]);
+      }
+      if (name === 'suspends') {
+        expect(container.lastChild.textContent).toBe('loading');
+        await act(() => resolve('data'));
+        container.querySelectorAll('*').forEach(node => {
+          node.removeAttribute('style');
+        });
+      }
+      assertLog(effects);
+      expect(container.innerHTML).toBe(
+        content === null
+          ? 'error'
+          : `<b title="1"></b><p>${content}</p><b title="1"></b>`,
+      );
+      if (name === 'reads a context') {
+        await act(() => setTheme('dark'));
+        expect(container.querySelector('p').textContent).toBe('dark');
+      }
+    });
+
+    // React only does these when it compares what the component returned.
+    it.each(['an iterable', 'a comparison'])(
+      'is right if %s that it returned reads a context',
+      async name => {
+        Theme = React.createContext('light');
+        const Row = React.memo(
+          ({value}) => <i>{value}</i>,
+          () => {
+            Scheduler.log('compare ' + React.use(Theme));
+            return false;
+          },
+        );
+        const Changing = ({value}) => {
+          const items = {
+            *[Symbol.iterator]() {
+              yield <b key="1">{value === 1 ? React.use(Theme) : 'none'}</b>;
+            },
+          };
+          return (
+            <p>{name === 'an iterable' ? items : <Row value={value} />}</p>
+          );
+        };
+        const Content = () => {
+          const [value, setValue] = React.useState(0);
+          setApp = setValue;
+          return (
+            <div>
+              <Changing value={value} />
+            </div>
+          );
+        };
+        const content = <Content />;
+        let setTheme;
+        await mount(theme => {
+          setTheme = setApp;
+          return <Theme value={theme}>{content}</Theme>;
+        }, 'light');
+        await act(() => setApp(1));
+        const isIterable = name === 'an iterable';
+        assertLog(isIterable ? [] : ['compare light']);
+        expect(container.textContent).toBe(isIterable ? 'light' : '1');
+        await act(() => setTheme('dark'));
+        assertLog(isIterable ? [] : ['compare dark']);
+        expect(container.textContent).toBe(isIterable ? 'dark' : '1');
+      },
+    );
+
+    it('shows the right content if a comparison that it returned decides by a context', async () => {
+      Theme = React.createContext('light');
+      const Row = React.memo(
+        ({value}) => <b>{value}</b>,
+        () => React.use(Theme) === 'light',
+      );
+      const Changing = ({value}) => (
+        <p>
+          <Row value={value} />
+        </p>
+      );
+      const Content = () => {
+        const [value, setValue] = React.useState(0);
+        setApp = setValue;
+        return (
+          <div>
+            <Changing value={value} />
+          </div>
+        );
+      };
+      const content = <Content />;
+      let setTheme;
+      await mount(theme => {
+        setTheme = setApp;
+        return <Theme value={theme}>{content}</Theme>;
+      }, 'light');
+      await act(() => setApp(1));
+      expect(container.textContent).toBe('0');
+      await act(() => setTheme('dark'));
+      expect(container.textContent).toBe('1');
+    });
+
+    it('keeps what it returned if it moves and something after it needs a fiber', async () => {
+      const Row = ({id, value}) => {
+        Scheduler.log(id + value);
+        return <b>{id + value}</b>;
+      };
+      await mount(
+        value => (
+          <div>
+            {(value === 0 ? ['a', 'b', 'c'] : ['c', 'a', 'b']).map(id => (
+              <Row key={id} id={id} value={value} />
+            ))}
+            {value === 1 && (
+              <React.Suspense fallback="loading">
+                <i />
+              </React.Suspense>
+            )}
+          </div>
+        ),
+        0,
+      );
+      assertLog(['a0', 'b0', 'c0']);
+      await act(() => setApp(1));
+      assertLog(['c1', 'a1', 'b1']);
+      expect(container.innerHTML).toBe(
+        '<div><b>c1</b><b>a1</b><b>b1</b><i></i></div>',
+      );
+    });
+
+    it('does not change if its render is thrown away', async () => {
+      // It uses a hook in a render that never commits. If its own fiber had that, it would
+      // have fewer hooks the next time, and that's an error.
+      const never = new Promise(() => {});
+      const Changing = ({value}) => (
+        <p>{value === 1 ? React.useState('state')[0] : 'none'}</p>
+      );
+      const Next = ({value}) =>
+        value === 1 ? React.use(never) : <i>{value}</i>;
+      await mount(
+        value => (
+          <div>
+            <Changing value={value} />
+            <Next value={value} />
+          </div>
+        ),
+        0,
+      );
+      await act(() => React.startTransition(() => setApp(1)));
+      expect(container.innerHTML).toBe('<div><p>none</p><i>0</i></div>');
+      await act(() => setApp(2));
+      expect(container.innerHTML).toBe('<div><p>none</p><i>2</i></div>');
+    });
+  });
+
   // Applies random updates to random apps. After each, the page has to be the same
   // as if it was rendered from scratch.
   it('tells DevTools about what updated without a fiber', async () => {

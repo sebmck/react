@@ -72,6 +72,9 @@ function startNext() {
   }
 }
 
+// React today is where this branch began, and its builds have to be from there.
+const getCommitOfToday = () => git('merge-base', 'HEAD', 'main');
+
 // Returns the exit code. The queue refuses a command if this checkout has too many there.
 async function run(args, {env = {}, cores = 1, cwd = __dirname, log}) {
   const release = await new Promise(resolve => {
@@ -88,8 +91,21 @@ async function run(args, {env = {}, cores = 1, cwd = __dirname, log}) {
           {
             cwd,
             stdio: ['ignore', file, file],
+            // Nothing else from the shell, because ONLY, SEED or COUNT would leave out a part.
             env: {
-              ...process.env,
+              ...Object.fromEntries(
+                [
+                  'PATH',
+                  'HOME',
+                  'NODE_PATH',
+                  'URGENT',
+                  'RUN_FOLDER',
+                  'TMPDIR',
+                  'PLAYWRIGHT_BROWSERS_PATH',
+                ]
+                  .filter(name => process.env[name] !== undefined)
+                  .map(name => [name, process.env[name]])
+              ),
               MINUTES: '20',
               // A fingerprint of a difference needs all of it.
               DIFF_LINES: '1000000',
@@ -143,14 +159,23 @@ async function build(folder, commit, env) {
   return folder;
 }
 
-// A copy of a build with the ES modules in the place of the CommonJS files. Most scripts load
-// React in Node, and would never see what apps get. This finds and joins the files like the
-// bundler of an app, so it doesn't have to know which ones there are.
-function useFilesOfApps(folder, name, minify) {
+// Makes a copy of a build in which every import gets one file: the CommonJS file, or in its place
+// the code of the ES module that an app gets. Without that, our scripts take the ES modules of
+// both builds, and there's nothing to compare.
+function useFilesOfApps(folder, name) {
   const copy = `${folder}-${name}`;
   fs.rmSync(copy, {recursive: true, force: true});
   fs.cpSync(folder, copy, {recursive: true});
   for (const [request, file] of IMPORTS_OF_APPS) {
+    const [packageName, ...rest] = request.split('/');
+    const manifestFile = path.join(copy, packageName, 'package.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    manifest.exports[['.', ...rest].join('/')] =
+      './' + path.relative(packageName, file);
+    fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2));
+    if (name === 'cjs') {
+      continue;
+    }
     const entry = resolveInBuild({root: folder}, request, [
       'module',
       'production',
@@ -168,7 +193,7 @@ function useFilesOfApps(folder, name, minify) {
       platform: 'neutral',
       define: {'process.env.NODE_ENV': '"production"'},
       banner: {js: '"use strict";'},
-      minify,
+      minify: name === 'minified',
       logLevel: 'error',
     });
   }
@@ -191,9 +216,10 @@ async function createBuilds(folder, commit) {
     experimental,
     development,
     complete,
-    stableESM: useFilesOfApps(stable, 'esm', false),
-    stableMinified: useFilesOfApps(stable, 'minified', true),
-    experimentalESM: useFilesOfApps(experimental, 'esm', false),
+    stableCommonJS: useFilesOfApps(stable, 'cjs'),
+    stableESM: useFilesOfApps(stable, 'esm'),
+    stableMinified: useFilesOfApps(stable, 'minified'),
+    experimentalESM: useFilesOfApps(experimental, 'esm'),
   };
 }
 
@@ -296,9 +322,15 @@ function addUp(check, results, browser) {
     onlyPauses: sum('onlyPauses'),
     failed: failures.length,
     skipped: sum('skipped'),
+    repeated: sum('repeated'),
+    // Of those, how many only failed with our build before that.
+    repeatedInBuild: sum('repeatedInBuild'),
     notCovered: results.flatMap(result => result.notCovered),
     failures,
     isComplete: results.every(({isComplete}) => isComplete),
+    whyUnfinished: [
+      ...new Set(results.flatMap(result => result.whyUnfinished)),
+    ],
   };
 }
 
@@ -315,11 +347,40 @@ function readJob(check, job, output, code, browser) {
   if (code !== 0 && (code !== 1 || failures.length === 0)) {
     failures.push(`${path.basename(job.script)} exited with ${code}`);
   }
+  const whyUnfinished = [];
+  if (!isComplete || (code !== 0 && code !== 1)) {
+    whyUnfinished.push(
+      ...(output.match(
+        /^(?:run\.py: stopped after.*|\w+ isn't installed\.)$|\d+ skipped because .*?(?=,|$)/gm
+      ) ?? [])
+    );
+    if (whyUnfinished.length === 0) {
+      whyUnfinished.push(
+        `${path.basename(job.script)} ` +
+          (result === null
+            ? `printed no result, and exited with ${code}`
+            : isComplete
+              ? `exited with ${code}`
+              : `ran ${result.cases} of ${job.expected ?? `at least ${job.atLeast ?? 1}`}`)
+      );
+    }
+  }
+  const repeated = [
+    ...output.matchAll(
+      /(\d+) needed more than one try(?:, (\d+) of them only with our build)?/g
+    ),
+  ];
   return {
     cases: result?.cases ?? 0,
     onPurpose: result?.onPurpose ?? 0,
     alsoToday: result?.alsoToday ?? 0,
     skipped: result?.skipped ?? 0,
+    repeated: repeated.reduce((sum, [, all]) => sum + Number(all), 0),
+    repeatedInBuild: repeated.reduce(
+      (sum, [, , ours]) => sum + Number(ours ?? 0),
+      0
+    ),
+    whyUnfinished,
     notCovered: result?.notCovered ?? [],
     onlyPauses: result?.onlyPauses ?? 0,
     failures,
@@ -358,7 +419,7 @@ const writeResult = (file, result) =>
 
 async function runCheck(check, browser, builds, commit, resultFolder) {
   const name = getName(check, browser);
-  const jobs = check.getJobs(builds);
+  const jobs = check.getJobs(builds, browser);
   const logFolder = path.join(resultFolder, 'logs');
   const results = await runJobs(check, browser, jobs, logFolder, name);
   const result = {
@@ -391,7 +452,7 @@ async function addFailuresOfLast(check, browser, builds, resultFolder) {
   const results = await runJobs(
     check,
     browser,
-    check.getJobs({...builds, build}),
+    check.getJobs({...builds, build}, browser),
     path.join(resultFolder, 'logs'),
     `${name}-last`,
     i =>
@@ -552,7 +613,19 @@ function readResults(folder, commit, isCurrent) {
   return results;
 }
 
-function createTable(checks, results) {
+// Everyone has to see what the build was compared with, and in which version.
+function describeBase(check, lastCommit) {
+  const today = `React today (${getCommitOfToday().slice(0, 10)})`;
+  return check.against === 'React today'
+    ? today
+    : check.against === 'the last release'
+      ? `the last release (${lastCommit?.slice(0, 10) ?? 'unknown'})`
+      : check.showsToday
+        ? `What’s right, and ${today}`
+        : (check.against ?? 'What’s right');
+}
+
+function createTable(checks, results, lastCommit) {
   const known = new Set(checks.map(({id}) => id));
   const others = [...results.values()]
     .flat()
@@ -602,9 +675,16 @@ function createTable(checks, results) {
           (result.skipped > 0
             ? `, ${format(result.skipped)} skipped by React itself`
             : '') +
+          (result.repeated > 0
+            ? `, ${format(result.repeated)} needed more than one try` +
+              (result.repeatedInBuild > 0
+                ? `, **${format(result.repeatedInBuild)} of them only with our build**`
+                : '')
+            : '') +
+          (result.whyUnfinished ?? []).map(reason => `<br>${reason}`).join('') +
           reasons.map(reason => `<br>${reason}`).join('') +
           (result.notCovered?.length > 0
-            ? `, **not run:** ${result.notCovered.join(', ')}`
+            ? `<br>**Not run:**<br>${result.notCovered.join('<br>')}`
             : '')
         );
       });
@@ -621,6 +701,10 @@ function createTable(checks, results) {
           }
         }
       }
+      cells.forEach((cell, i) => {
+        // That would end the cell.
+        cells[i] = cell.replace(/\|/g, '\\|');
+      });
       for (const cell of cells) {
         for (const state of Object.keys(SYMBOLS)) {
           counts[state] += cell.includes(SYMBOLS[state]) ? 1 : 0;
@@ -628,7 +712,7 @@ function createTable(checks, results) {
       }
       lines.push(
         `| ${check.what} (${check.unit}) | ${FILES[check.file]} | ` +
-          `${check.against ?? 'What’s right'} | ${cells.join('<br>')} | ` +
+          `${describeBase(check, lastCommit)} | ${cells.join('<br>')} | ` +
           `${check.blind ?? ''} |`
       );
     }
@@ -770,7 +854,8 @@ async function main() {
         check?.getJobs === undefined ||
         isFromThisVersion(result, check, today, lastCommit)
       );
-    })
+    }),
+    lastCommit
   );
   fs.writeFileSync(path.join(resultFolder, 'table.md'), text);
   console.log(`\n${text}`);

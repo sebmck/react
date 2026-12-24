@@ -54,7 +54,7 @@ async function checkBuild(browser, script, seeds) {
     seeds
   );
   console.log(
-    `    random apps             ${random.failed} of ${seeds} failed`
+    `    random apps             ${random.failed} of ${random.count} failed`
   );
   for (const kind in random.failures) {
     const {count, example} = random.failures[kind];

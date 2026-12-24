@@ -1,0 +1,14 @@
+diff --git a/packages/react-reconciler/src/ReactFiberStateQueue.js b/packages/react-reconciler/src/ReactFiberStateQueue.js
+index ef19c70ef8..8e910894eb 100644
+--- a/packages/react-reconciler/src/ReactFiberStateQueue.js
++++ b/packages/react-reconciler/src/ReactFiberStateQueue.js
+@@ -242,7 +242,8 @@ export function applyUpdates<S, A>(
+     // started working on at the root: those are being rendered, too.
+     let shouldSkipUpdate = isHiddenUpdate
+       ? !isHiddenUpdateInRender(updateLane)
+-      : !isSubsetOfLanes(renderLanes, updateLane);
++      : !isSubsetOfLanes(renderLanes, updateLane) &&
++        !includesSomeLane(renderLanes, SyncLane);
+ 
+     if (enableGestureTransition && updateLane === GestureLane) {
+       // This is a gesture optimistic update. It should only be considered as part of the

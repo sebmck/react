@@ -98,4 +98,55 @@ async function renderPage({React, ReactDOM, ReactDOMServer}, tree, random) {
   return {shell, laterHTML, lateOnClient: app.lateOnClient, hasSuspenseList};
 }
 
-module.exports = {loadServer, renderPage};
+// The same for any app. `createElement` gets a function for its data. The first part is what
+// the page starts with, and each of the others comes when some more data is there.
+async function renderToParts({renderToPipeableStream}, createElement, random) {
+  const requests = new Map();
+  const load = name => {
+    let request = requests.get(name);
+    if (request === undefined) {
+      request = {};
+      request.promise = new Promise(resolve => (request.resolve = resolve));
+      requests.set(name, request);
+    }
+    return request.promise;
+  };
+  const output = new PassThrough();
+  let html = '';
+  output.setEncoding('utf8');
+  output.on('data', text => {
+    html += text;
+  });
+  let shellError = null;
+  const stream = renderToPipeableStream(createElement(load), {
+    onShellReady() {
+      stream.pipe(output);
+    },
+    onShellError(error) {
+      shellError = error;
+    },
+    // The client reports these.
+    onError() {},
+  });
+  const parts = [];
+  const done = new Set();
+  while (true) {
+    await waitForServer();
+    if (shellError !== null) {
+      throw shellError;
+    }
+    if (html !== '') {
+      parts.push(html);
+      html = '';
+    }
+    const waiting = [...requests.keys()].filter(name => !done.has(name));
+    if (waiting.length === 0) {
+      return parts;
+    }
+    const name = waiting[random(waiting.length)];
+    done.add(name);
+    requests.get(name).resolve();
+  }
+}
+
+module.exports = {loadServer, renderPage, renderToParts};

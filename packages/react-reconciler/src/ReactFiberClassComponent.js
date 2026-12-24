@@ -30,6 +30,7 @@ import {REACT_CONTEXT_TYPE, REACT_CONSUMER_TYPE} from 'shared/ReactSymbols';
 import {NoMode, StrictLegacyMode, StrictEffectsMode} from './ReactTypeOfMode';
 
 import {
+  enqueueUpdate,
   scheduleClassUpdate,
   processUpdateQueue,
   checkHasForceUpdateAfterProcessing,
@@ -45,7 +46,7 @@ import {suspendIfUpdateReadFromEntangledAsyncAction} from './ReactFiberStateQueu
 import {NoLanes} from './ReactFiberLane';
 import {emptyContextObject} from './ReactFiberLegacyContext';
 import {readContext, checkIfContextChanged} from './ReactFiberNewContext';
-import {requestUpdateLane} from './ReactFiberWorkLoop';
+import {markUpdateDuringRender, requestUpdateLane} from './ReactFiberWorkLoop';
 import {
   markForceUpdateScheduled,
   markStateUpdateScheduled,
@@ -154,6 +155,10 @@ function applyDerivedStateFromProps(
   }
 }
 
+// The one whose componentWillMount or componentWillReceiveProps runs. What that updates
+// applies right after it.
+let instanceBeforeRender: any = null;
+
 function updateClass(
   inst: any,
   tag: ClassUpdate['tag'],
@@ -171,6 +176,14 @@ function updateClass(
       warnOnInvalidCallback(callback);
     }
     update.callback = callback;
+  }
+
+  if (inst === instanceBeforeRender) {
+    // It's a part of the render that's going on, so nothing has to be scheduled. If that waits for
+    // data, scheduling this would make React try again, and get the same update again.
+    enqueueUpdate(fiber, update, lane);
+    markUpdateDuringRender(lane);
+    return;
   }
 
   if (scheduleClassUpdate(fiber, update, lane) !== null) {
@@ -623,24 +636,28 @@ function constructClassInstance(
 /** @noinline */
 function callComponentWillMount(workInProgress: Fiber, instance: any) {
   const oldState = instance.state;
-
-  if (typeof instance.componentWillMount === 'function') {
-    instance.componentWillMount();
-  }
-  if (typeof instance.UNSAFE_componentWillMount === 'function') {
-    instance.UNSAFE_componentWillMount();
-  }
-
-  if (oldState !== instance.state) {
-    if (__DEV__) {
-      console.error(
-        '%s.componentWillMount(): Assigning directly to this.state is ' +
-          "deprecated (except inside a component's " +
-          'constructor). Use setState instead.',
-        getComponentNameFromFiber(workInProgress) || 'Component',
-      );
+  instanceBeforeRender = instance;
+  try {
+    if (typeof instance.componentWillMount === 'function') {
+      instance.componentWillMount();
     }
-    classComponentUpdater.enqueueReplaceState(instance, instance.state, null);
+    if (typeof instance.UNSAFE_componentWillMount === 'function') {
+      instance.UNSAFE_componentWillMount();
+    }
+
+    if (oldState !== instance.state) {
+      if (__DEV__) {
+        console.error(
+          '%s.componentWillMount(): Assigning directly to this.state is ' +
+            "deprecated (except inside a component's " +
+            'constructor). Use setState instead.',
+          getComponentNameFromFiber(workInProgress) || 'Component',
+        );
+      }
+      classComponentUpdater.enqueueReplaceState(instance, instance.state, null);
+    }
+  } finally {
+    instanceBeforeRender = null;
   }
 }
 
@@ -652,28 +669,33 @@ function callComponentWillReceiveProps(
   nextContext: any,
 ) {
   const oldState = instance.state;
-  if (typeof instance.componentWillReceiveProps === 'function') {
-    instance.componentWillReceiveProps(newProps, nextContext);
-  }
-  if (typeof instance.UNSAFE_componentWillReceiveProps === 'function') {
-    instance.UNSAFE_componentWillReceiveProps(newProps, nextContext);
-  }
-
-  if (instance.state !== oldState) {
-    if (__DEV__) {
-      const componentName =
-        getComponentNameFromFiber(workInProgress) || 'Component';
-      if (!didWarnAboutStateAssignmentForComponent.has(componentName)) {
-        didWarnAboutStateAssignmentForComponent.add(componentName);
-        console.error(
-          '%s.componentWillReceiveProps(): Assigning directly to ' +
-            "this.state is deprecated (except inside a component's " +
-            'constructor). Use setState instead.',
-          componentName,
-        );
-      }
+  instanceBeforeRender = instance;
+  try {
+    if (typeof instance.componentWillReceiveProps === 'function') {
+      instance.componentWillReceiveProps(newProps, nextContext);
     }
-    classComponentUpdater.enqueueReplaceState(instance, instance.state, null);
+    if (typeof instance.UNSAFE_componentWillReceiveProps === 'function') {
+      instance.UNSAFE_componentWillReceiveProps(newProps, nextContext);
+    }
+
+    if (instance.state !== oldState) {
+      if (__DEV__) {
+        const componentName =
+          getComponentNameFromFiber(workInProgress) || 'Component';
+        if (!didWarnAboutStateAssignmentForComponent.has(componentName)) {
+          didWarnAboutStateAssignmentForComponent.add(componentName);
+          console.error(
+            '%s.componentWillReceiveProps(): Assigning directly to ' +
+              "this.state is deprecated (except inside a component's " +
+              'constructor). Use setState instead.',
+            componentName,
+          );
+        }
+      }
+      classComponentUpdater.enqueueReplaceState(instance, instance.state, null);
+    }
+  } finally {
+    instanceBeforeRender = null;
   }
 }
 

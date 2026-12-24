@@ -6,7 +6,8 @@
 // what's right by themselves.
 //
 //   node search.js <build a> <build b> [searches]   About a minute for all of them.
-//   node search.js --mistakes [searches]            Checks the searches, see below.
+//   node search.js --mistakes [searches]            Checks the searches, see below. Or only
+//                                                  one mistake: portals/container-of-the-root
 //   node search.js --today <React today> <build> [searches]   See below.
 //
 //   SEED=812         Only this app, or the first of COUNT.
@@ -14,8 +15,8 @@
 //   DEV=1            Development builds. STRICT=1 also puts StrictMode around each app.
 //   PAUSE=0          Renders never pause. Then each commit has to be the same too.
 //   SHOW=10          Print the first 10 differences of each search, instead of 2.
-//   SERVER=<build>   For `waiting`: half of its pages come from the server of this build, which
-//                    build.js has to make with SERVER=1.
+//   SERVER=<build>   Where the HTML comes from for pairs-hydrated, updates-before-hydration and
+//                    half of `waiting`. build.js has to make it with SERVER=1.
 //   JOBS=4           How many run at the same time. The default is CORES, which the queue of a
 //                    server sets, or one for each processor.
 //
@@ -37,6 +38,9 @@
 // them. Build React today with what's different on purpose, which takes a few minutes:
 //
 //   PATCHES=$(ls decisions/*.patch | paste -sd, -) node build.js /tmp/today <its commit>
+//
+// searches/known-differences.json has the apps that somebody looked at, with the reason. It only
+// exits with 1 for others. If a search changes, its apps do too, and so that list.
 //
 // To add a search, put a file in searches/. It exports a description, how many apps take
 // about 30 seconds, and `run`, which gets a page and random numbers, see searches/page.js.
@@ -64,6 +68,8 @@ const {
 } = require('./src/compare-with-today');
 const {checkChannels} = require('./builds');
 const {checkLoadedFiles} = require('./src/loaded-files');
+const {getMistakes, getSearchNames} = require('./src/planted-mistakes');
+const knownDifferences = require('./searches/known-differences.json');
 
 const FOLDER = path.join(__dirname, 'searches');
 const MISTAKES = path.join(FOLDER, 'mistakes');
@@ -80,10 +86,7 @@ const getOptions = seed => ({
   hasWrapper: seed % 2 === 1,
 });
 
-const allNames = fs
-  .readdirSync(FOLDER)
-  .filter(file => file.endsWith('.js') && file !== 'page.js')
-  .map(file => path.basename(file, '.js'));
+const allNames = getSearchNames();
 
 function loadVersions(folders) {
   return Promise.all(
@@ -101,8 +104,9 @@ async function runPart({name, folders, seeds, isForToday, isShrinking}) {
   let checkCount = 0;
   if (isForToday) {
     for (const seed of seeds) {
-      process.send({seed, version: b.name});
       const app = {
+        // So that the timer knows which of the two never ends.
+        onRun: ({name}) => process.send({seed, version: name}),
         runApp,
         search,
         createAppRandom: () => createRandom(seed),
@@ -148,7 +152,7 @@ async function runPart({name, folders, seeds, isForToday, isShrinking}) {
   if (seeds.length > 20 && checkCount === 0) {
     results.push({
       seed: seeds[0],
-      version: 'b',
+      version: 'a',
       wrong: [{step: 0, message: "React's tree was never checked"}],
     });
   }
@@ -173,11 +177,22 @@ function runInProcess(part) {
       timer = setTimeout(
         () => {
           child.kill('SIGKILL');
-          // The apps after it are left out.
-          resolve([{...message, wrong: [{step: 0, message: 'It never ends'}]}]);
+          const endless = {
+            ...message,
+            wrong: [{step: 0, message: 'It never ends'}],
+          };
+          // The results of the apps before it are gone too, so they run again.
+          const seeds = part.seeds.filter(seed => seed !== message.seed);
+          resolve(
+            seeds.length === 0
+              ? [endless]
+              : runInProcess({...part, seeds}).then(rest => [endless, ...rest])
+          );
         },
-        (part.isForToday ? MAX_SECONDS_FOR_TODAY : MAX_SECONDS_WITHOUT_END) *
-          1000
+        (part.isForToday
+          ? (require(path.join(FOLDER, part.name)).maxSecondsForToday ??
+            MAX_SECONDS_FOR_TODAY)
+          : MAX_SECONDS_WITHOUT_END) * 1000
       );
     });
     child.once('exit', code => {
@@ -188,21 +203,36 @@ function runInProcess(part) {
   });
 }
 
-async function runParts(parts) {
+// Parts of all searches that wait for a process, and how many run.
+const waitingParts = [];
+let runningCount = 0;
+
+function startNextPart() {
   const jobs = Number(
     process.env.JOBS || process.env.CORES || os.availableParallelism()
   );
-  const waiting = parts.map((part, index) => ({part, index}));
-  const results = [];
-  await Promise.all(
-    Array.from({length: Math.min(jobs, parts.length)}, async () => {
-      while (waiting.length > 0) {
-        const {part, index} = waiting.shift();
-        results[index] = await runInProcess(part);
-      }
+  if (runningCount === jobs || waitingParts.length === 0) {
+    return;
+  }
+  runningCount++;
+  const {part, resolve} = waitingParts.shift();
+  resolve(
+    runInProcess(part).finally(() => {
+      runningCount--;
+      startNextPart();
     })
   );
-  return results;
+}
+
+// Returns a promise for each of them.
+function runParts(parts, isUrgent = false) {
+  return parts.map(
+    part =>
+      new Promise(resolve => {
+        waitingParts[isUrgent ? 'unshift' : 'push']({part, resolve});
+        startNextPart();
+      })
+  );
 }
 
 // Splits the apps of each search, so that all processors have something to do.
@@ -218,15 +248,18 @@ function createParts(name, folders, firstSeed, count) {
   return parts;
 }
 
-async function runSearches(names, folders, getCount) {
+// Returns a promise for the results of each search, so that each can be printed once it's done.
+// If something stops the others, that isn't lost.
+function runSearches(names, folders, getCount) {
   const firstSeed = Number(process.env.SEED || 1);
   const parts = names.flatMap(name =>
     createParts(name, folders, firstSeed, getCount(name))
   );
-  const results = await runParts(parts);
-  return names.map(name =>
-    results.filter((_, i) => parts[i].name === name).flat()
-  );
+  const results = runParts(parts);
+  return names.map(async name => {
+    const ofSearch = results.filter((_, i) => parts[i].name === name);
+    return (await Promise.all(ofSearch)).flat();
+  });
 }
 
 function getDefaultCount(name) {
@@ -257,13 +290,14 @@ async function compareBuilds(names, folders) {
   const start = Date.now();
   checkChannels(folders);
   checkLoadedFiles(await loadVersions(folders));
-  const all = await runSearches(names, folders, getDefaultCount);
+  const searches = runSearches(names, folders, getDefaultCount);
   const shown = Number(process.env.SHOW || 2);
   let hasFailed = false;
-  names.forEach((name, i) => {
-    const wrong = all[i].filter(result => result.wrong !== undefined);
-    const differences = all[i].filter(result => result.wrong === undefined);
-    hasFailed ||= all[i].length > 0;
+  for (const [i, name] of names.entries()) {
+    const results = await searches[i];
+    const wrong = results.filter(result => result.wrong !== undefined);
+    const differences = results.filter(result => result.wrong === undefined);
+    hasFailed ||= results.length > 0;
     console.log(
       `${name}: ${getDefaultCount(name)} apps, ` +
         `${differences.length} different, ${wrong.length} wrong. ` +
@@ -271,7 +305,7 @@ async function compareBuilds(names, folders) {
     );
     printDifferences(differences, shown);
     printWrong(wrong, shown);
-  });
+  }
   console.log(`\nTook ${Math.round((Date.now() - start) / 1000)} seconds.`);
   process.exitCode = hasFailed ? 1 : 0;
 }
@@ -292,25 +326,37 @@ async function compareWithToday(names, folders) {
       ),
     }))
   );
-  const all = await runParts(parts);
+  const all = runParts(parts);
   let hasFailed = false;
   for (const name of names) {
-    const results = all.filter((_, i) => parts[i].name === name).flat();
+    const ofSearch = all.filter((_, i) => parts[i].name === name);
+    const results = (await Promise.all(ofSearch)).flat();
     const withKind = kind => results.filter(result => result.kind === kind);
     const sum = key =>
       results.reduce((total, {renders}) => total + (renders?.[key] ?? 0), 0);
     // Those that never ended have no kind.
-    const different = results.filter(
+    const allDifferent = results.filter(
       ({kind}) => kind === 'different' || kind === undefined
     );
+    const known = knownDifferences[name] ?? {};
+    // It's never known that ours doesn't end.
+    const different = allDifferent.filter(
+      ({seed, version}) => !(seed in known) || version === 'b'
+    );
+    const knownCount = allDifferent.length - different.length;
     hasFailed ||= different.length > 0;
     console.log(
       `${name}: ${results.length} apps, ${withKind('same').length} the same, ` +
         `${withKind('pauses').length} if today pauses elsewhere, ` +
-        `${withKind('unknown').length} unknown, ${different.length} different. ` +
+        `${withKind('unknown').length} unknown, ${different.length} different, ` +
+        `${knownCount} different as known. ` +
         `Components rendered: ${sum('today')} today, ${sum('version')} now.`
     );
-    const unknown = withKind('unknown').map(({seed}) => seed);
+    // Somebody has decided the others.
+    const unknown = withKind('unknown')
+      .filter(({seed}) => !(seed in known))
+      .map(({seed}) => seed);
+    hasFailed ||= name in knownDifferences && unknown.length > 0;
     if (unknown.length > 0) {
       console.log(`  Unknown: ${unknown.join(', ')}`);
     }
@@ -318,14 +364,18 @@ async function compareWithToday(names, folders) {
       console.log(`  Seeds: ${different.map(({seed}) => seed).join(', ')}`);
     }
     const seeds = different.slice(0, shown).map(({seed}) => seed);
-    const smallest = await runParts(
-      seeds.map(seed => ({
-        name,
-        folders,
-        isForToday: true,
-        isShrinking: true,
-        seeds: [seed],
-      }))
+    const smallest = await Promise.all(
+      runParts(
+        seeds.map(seed => ({
+          name,
+          folders,
+          isForToday: true,
+          isShrinking: true,
+          seeds: [seed],
+        })),
+        // The next search is only printed after this.
+        true
+      )
     );
     smallest.forEach(([description], i) => {
       console.log(`\nSeed ${seeds[i]}, as small as it gets:`);
@@ -349,14 +399,8 @@ function build(folder, patch) {
   );
 }
 
-function getMistakes(name) {
-  const folder = path.join(MISTAKES, name);
-  return fs.existsSync(folder)
-    ? fs.readdirSync(folder).map(file => path.basename(file, '.patch'))
-    : [];
-}
-
-async function checkMistakes(names) {
+// Each is the name of a search, or of one of its mistakes, like `portals/container-of-the-root`.
+async function checkMistakes(items) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'mistakes-'));
   try {
     const right = path.join(folder, 'right');
@@ -364,8 +408,11 @@ async function checkMistakes(names) {
     // Some mistakes only break pages that come from a server.
     process.env.SERVER = right;
     let hasFailed = false;
-    for (const name of names) {
-      const mistakes = getMistakes(name);
+    for (const item of items) {
+      const [name, only] = item.split('/');
+      const mistakes = getMistakes(name).filter(
+        mistake => only === undefined || mistake === only
+      );
       if (mistakes.length === 0) {
         hasFailed = true;
         console.log(`${name} has no mistake to find`);
@@ -380,15 +427,26 @@ async function checkMistakes(names) {
           continue;
         }
         const count = getDefaultCount(name);
-        const [results] = await runSearches(
-          [name],
-          [right, wrong],
-          () => count
+        const [search] = runSearches([name], [right, wrong], () => count);
+        const results = await search;
+        // An app that's wrong anyway says nothing about the mistake. For example, all of them
+        // are if there's no HTML from a server.
+        const wrongAnyway = new Set(
+          results.filter(({version}) => version === 'a').map(({seed}) => seed)
         );
-        // What's wrong without the mistake too doesn't count.
-        const found = new Set(
-          results.filter(({version}) => version !== 'a').map(({seed}) => seed)
-        ).size;
+        if (wrongAnyway.size > 0) {
+          hasFailed = true;
+          console.log(
+            `${name}: can't say if it finds ${mistake} (${wrongAnyway.size} of ` +
+              `${count} apps are wrong without it too)`
+          );
+          printWrong(
+            results.filter(({version}) => version === 'a'),
+            1
+          );
+          continue;
+        }
+        const found = new Set(results.map(({seed}) => seed)).size;
         hasFailed ||= found === 0;
         console.log(
           `${name}: ${found === 0 ? "didn't find" : 'found'} ${mistake} ` +
@@ -409,7 +467,18 @@ function getNames(names) {
     console.error(`These are: ${allNames.join(', ')}`);
     process.exit(2);
   }
-  return names.length > 0 ? names : allNames;
+  if (names.length > 0) {
+    return names;
+  }
+  // The HTML for these has to come from somewhere. The mistakes have a build for that.
+  const isLeftOut = name =>
+    !process.env.SERVER &&
+    process.argv[2] !== '--mistakes' &&
+    require(path.join(FOLDER, name)).needsServer;
+  allNames
+    .filter(isLeftOut)
+    .forEach(name => console.log(`${name}: left out, it needs SERVER.`));
+  return allNames.filter(name => !isLeftOut(name));
 }
 
 if (process.argv[2] === '--part') {
@@ -421,7 +490,9 @@ if (process.argv[2] === '--part') {
 } else {
   const args = process.argv.slice(2);
   if (args[0] === '--mistakes') {
-    checkMistakes(getNames(args.slice(1)));
+    const items = args.slice(1);
+    const names = getNames(items.map(item => item.split('/')[0]));
+    checkMistakes(items.length > 0 ? items : names);
   } else if (args.filter(arg => arg !== '--today').length < 2) {
     console.error(
       'Usage: yarn search [--today] <build a> <build b> [searches]'

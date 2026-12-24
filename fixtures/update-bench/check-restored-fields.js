@@ -301,4 +301,9 @@ async function main() {
   server.close();
 }
 
-main();
+module.exports = {pages, navigations};
+
+// scorecard-checks.js only wants to know how many there are.
+if (require.main === module) {
+  main();
+}

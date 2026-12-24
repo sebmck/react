@@ -1,0 +1,12 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
+index c026d91d62..05a30ef0fd 100644
+--- a/packages/react-reconciler/src/ReactFiberPausedRender.js
++++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
+@@ -316,7 +316,6 @@ export function takeAdded(parent: Fiber, created: Fiber): Fiber | null | void {
+   if (!isSame) {
+     return undefined;
+   }
+-  replaceCreatedChild(created, added);
+   return added;
+ }
+ 

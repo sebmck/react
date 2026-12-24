@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberDirectUpdates.js b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+index 4e19594ee5..5ebb271794 100644
+--- a/packages/react-reconciler/src/ReactFiberDirectUpdates.js
++++ b/packages/react-reconciler/src/ReactFiberDirectUpdates.js
+@@ -827,7 +827,7 @@ function pushUpdate(
+   if (didRefChange) {
+     flagsOfUpdates |= Callback;
+     if (nextRef !== null) {
+-      staticFlagsOfUpdates |= RefStatic & ~fiber.flags;
++      // Its parents never hear of the ref. They only need that once it is hidden or removed.
+     }
+   }
+   addUpdate(

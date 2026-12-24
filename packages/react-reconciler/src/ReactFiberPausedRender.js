@@ -7,12 +7,12 @@
  * @flow
  */
 
-import type {ReactContext, Thenable} from 'shared/ReactTypes';
+import type {ReactContext} from 'shared/ReactTypes';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {FunctionComponentUpdateQueue, Hook} from './ReactFiberHooks';
 import type {Lane, Lanes} from './ReactFiberLane';
-import type {BoundaryReveal, RetryQueue} from './ReactFiberSuspenseComponent';
+import type {BoundaryReveal} from './ReactFiberSuspenseComponent';
 import type {OutdatedChildren} from './ReactFiberDirectUpdates';
 
 import {forgetRecoverableErrors} from './ReactFiberWorkLoop';
@@ -69,7 +69,6 @@ import {
   getEarlyRender,
 } from './ReactFiberEarlyRender';
 import {readsChangedStore} from './ReactFiberStoreSnapshot';
-import {trackKeptBoundary} from './ReactFiberWorkLoop';
 import {
   DidCapture,
   DidPropagateContext,
@@ -1610,141 +1609,6 @@ function hasSuspended(fiber: Fiber): boolean {
     : isShowingFallback(fiber);
 }
 
-// The component that a boundary waits for, by its queue, which is a new one for each attempt.
-// It's null if the boundary could get further than that: it skipped what comes after it, or
-// more than one suspended.
-const suspendedComponents: WeakMap<RetryQueue, Fiber | null> = new WeakMap();
-
-export function rememberSuspended(
-  component: Fiber,
-  boundary: Fiber | null,
-  didSkipSiblings: boolean,
-): void {
-  // A list catches it if the row has no boundary.
-  if (
-    boundary !== null &&
-    (boundary.tag === SuspenseComponent ||
-      boundary.tag === SuspenseListComponent)
-  ) {
-    const retryQueue: RetryQueue | null = boundary.updateQueue as any;
-    if (retryQueue !== null) {
-      suspendedComponents.set(
-        retryQueue,
-        didSkipSiblings || suspendedComponents.has(retryQueue)
-          ? null
-          : component,
-      );
-    }
-  }
-}
-
-// Whether the component that a boundary waits for would do the same again. It wouldn't if its
-// data has arrived, or if it read something that changed since, because then it can ask for
-// other data. `top` is what's around the content that was kept.
-function isStillWaiting(boundary: Fiber, top: Fiber | null): boolean {
-  const retryQueue: RetryQueue | null = boundary.updateQueue as any;
-  const component =
-    retryQueue !== null ? suspendedComponents.get(retryQueue) : null;
-  if (
-    retryQueue === null ||
-    component == null ||
-    hasDifferentContextInTree(component, top) ||
-    readsChangedStore(component)
-  ) {
-    return false;
-  }
-  let result = true;
-  retryQueue.forEach(wakeable => {
-    if ((wakeable as any as Thenable<mixed>).status !== 'pending') {
-      result = false;
-    }
-  });
-  return result;
-}
-
-// For each list in what's checked now, whether it's used again. Most have no list.
-let listsUsedAgain: Map<Fiber, boolean> | null = null;
-
-// Whether a boundary only shows its fallback because an earlier row of a list waits. It gets
-// its turn once that list begins again.
-function isHeldBackByList(boundary: Fiber): boolean {
-  const lists = listsUsedAgain;
-  if (
-    lists === null ||
-    boundary.tag !== SuspenseComponent ||
-    boundary.updateQueue !== null ||
-    (boundary.flags & ScheduleRetry) !== NoFlags
-  ) {
-    return false;
-  }
-  let parent = boundary.return;
-  while (parent !== null) {
-    const isUsedAgain = lists.get(parent);
-    if (isUsedAgain !== undefined) {
-      return isUsedAgain;
-    }
-    parent = parent.return;
-  }
-  return false;
-}
-
-// Whether something that suspended would only do the same again. If not, rendering it can
-// ask for more. The content of a boundary can wait for other data, which the boundary doesn't
-// know about. `waiting` gets all of those.
-function wouldSuspendAgain(
-  suspended: Fiber,
-  top: Fiber | null,
-  waiting: Array<Fiber>,
-): boolean {
-  if (suspended.tag === SuspenseListComponent) {
-    const isUsedAgain =
-      // It goes through its rows twice, and forgets what the others wait for.
-      suspended.pendingProps.revealOrder !== 'together' &&
-      isStillWaiting(suspended, top);
-    if (listsUsedAgain === null) {
-      listsUsedAgain = new Map();
-    }
-    listsUsedAgain.set(suspended, isUsedAgain);
-    if (isUsedAgain) {
-      waiting.push(suspended);
-    }
-    return isUsedAgain;
-  }
-  if (!isStillWaiting(suspended, top)) {
-    return false;
-  }
-  waiting.push(suspended);
-  const kept = keptBehindFallback.get(getPermanentFiber(suspended));
-  if (kept !== undefined) {
-    const nodes: Array<Fiber> = [];
-    kept.mounts.forEach(mounted => {
-      if (mounted !== null) {
-        nodes.push(...mounted);
-      }
-    });
-    while (nodes.length > 0) {
-      const node: Fiber = nodes.pop() as any;
-      if (hasWorkBehindFallback(node)) {
-        return false;
-      }
-      if (hasSuspended(node) && !isHeldBackByList(node)) {
-        if (!wouldSuspendAgain(node, top, waiting)) {
-          return false;
-        }
-        if (node.tag !== SuspenseListComponent) {
-          continue;
-        }
-      }
-      let child = node.child;
-      while (child !== null) {
-        nodes.push(child);
-        child = child.sibling;
-      }
-    }
-  }
-  return true;
-}
-
 // Called when a boundary renders its children again after it showed its fallback.
 /** @noinline */
 function continueBehindFallback(boundary: Fiber): void {
@@ -1825,23 +1689,14 @@ function continueWithMounts(
       // The store can still change before this commits.
       current.didReadStore = true;
     }
-    let mustRetry = false;
-    if (hasSuspended(node) && !isHeldBackByList(node)) {
-      const waiting: Array<Fiber> = [];
-      mustRetry = !wouldSuspendAgain(node, top, waiting);
-      if (mustRetry) {
-        node.updateQueue = null;
-      } else {
-        // This render still has to know when they're ready.
-        for (let i = 0; i < waiting.length; i++) {
-          trackKeptBoundary(root, waiting[i]);
-        }
-        // If it's paused, they can be ready when it continues.
-        current.boundariesToRestart.add(node);
-      }
+    const isWaiting = hasSuspended(node);
+    if (isWaiting) {
+      // It may get further now, or its data is there. Rendering it finds out, and requests what
+      // comes next. What had finished in it is kept.
+      node.updateQueue = null;
     }
     if (
-      mustRetry ||
+      isWaiting ||
       (node.mode & NotStartedMode) !== NoMode ||
       isMountedNodeOutdated(node, top) ||
       // It handled an error, which may be gone now.
@@ -1858,7 +1713,6 @@ function continueWithMounts(
       next = next.sibling;
     }
   }
-  listsUsedAgain = null;
   mountsToReuse.set(parent, mounts);
   resumedRender = current;
 }

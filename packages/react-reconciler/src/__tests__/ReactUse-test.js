@@ -1205,14 +1205,14 @@ describe('ReactUse', () => {
     await act(() => {
       resolveTextRequests('A');
     });
-    // The other fallbacks were rendered while prewarming.
-    assertLog(['A']);
+    // The inner boundary still waits. It tries again, because it could get further now.
+    assertLog(['A', '(Loading B...)']);
     expect(root).toMatchRenderedOutput('A(Loading B...)');
 
     await act(() => {
       resolveTextRequests('B');
     });
-    assertLog(['B']);
+    assertLog(['B', '(Loading C...)']);
     expect(root).toMatchRenderedOutput('AB(Loading C...)');
 
     await act(() => {

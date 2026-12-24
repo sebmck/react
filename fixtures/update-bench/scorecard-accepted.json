@@ -10,7 +10,12 @@
     "Seed 980, step 7: different log [fb5c2536]": "What someone typed before the page hydrated also reaches onChange",
     "Seed 1422, step 9: different log [533f917b]": "onMouseEnter runs once for a parent. In React today, it can run twice while the page hydrates",
     "Seed 1425, step 9: different inputs [32d1104c]": "What someone typed before the page hydrated also reaches onChange",
-    "Seed 1931, step 12: different log [b5212b05]": "onMouseEnter runs once for a parent. In React today, it can run twice while the page hydrates"
+    "Seed 1931, step 12: different log [b5212b05]": "onMouseEnter runs once for a parent. In React today, it can run twice while the page hydrates",
+    "Seed 464, step 6: different log [13956095]": "HTML that arrives while its content is hidden hydrates. In React today, it stays as the server sent it",
+    "Seed 470, step 10: different DOM [63438d6b]": "HTML that arrives while its content is hidden hydrates. In React today, it stays as the server sent it",
+    "Seed 980, step 13: different steps [c2adb428]": "HTML that arrives while its content is hidden hydrates. In React today, it stays as the server sent it",
+    "Seed 1304, step 14: different DOM [0b8744f5]": "HTML that arrives while its content is hidden hydrates. In React today, it stays as the server sent it",
+    "Seed 1834, step 14: different log [86a701ec]": "A focus event in a part that isn’t hydrated yet reaches the app once it is. In this case, React today doesn’t send it again"
   },
   "props-today": {
     "Seed 145, step 12: input on <input> [b53cc8af]": "While someone composes text, React does not write to the field (#20065)",
@@ -25,7 +30,12 @@
     "Seed 2396, step 21: render <input> with download: 0, xlinkTitle: -1, on: true, xlinkArcrole: 0, checked: 1, clipPath: \"y\" [a9411c82]": "While someone composes text, React does not write to the field (#20065)",
     "Seed 2618, step 28: render <input> with defaultValue: object, onClick: listener, reversed: \"true\", download: -1, onClickCapture: listener, autoFocus: false [94a25d73]": "A value is turned into a text once more or less often",
     "Seed 2619, step 28: render <input> with rows: \"true\", max: null, innerHTML: 3, loop: \"true\", checked: \"x\", autoFocus: 0 [a4118a6d]": "While someone composes text, React does not write to the field (#20065)",
-    "Seed 2940, step 21: render <input> with name: false, onKeyDown: listener, onKeyUp: listener, checked: \"\" [85e2a3d8]": "While someone composes text, React does not write to the field (#20065)"
+    "Seed 2940, step 21: render <input> with name: false, onKeyDown: listener, onKeyUp: listener, checked: \"\" [85e2a3d8]": "While someone composes text, React does not write to the field (#20065)",
+    "Seed 131, step 21: render <button> with ref: null, onBeforeInput: listener, href: \"/b\", encType: \"true\", defaultValue: array a, onClick: listener, viewBox: -1 [cdb625de]": "A <button> with onClick has no onclick of its own. React today gives it an empty one, for a bug of Safari that buttons don’t have",
+    "Seed 776, step 0: render <button> with ref: null, disablePictureInPicture: false, onPointerLeave: listener, onClick: array [7a61c584]": "A <button> with onClick has no onclick of its own. React today gives it an empty one, for a bug of Safari that buttons don’t have",
+    "Seed 1094, step 0: render <button> with suppressHydrationWarning: \"\", itemProp: object, onClick: listener, onScrollEnd: listener, controls: array [34b4f123]": "A <button> with onClick has no onclick of its own. React today gives it an empty one, for a bug of Safari that buttons don’t have",
+    "Seed 2277, step 6: render <button> with onChange: listener, preserveAlpha: 2.5, onScrollEnd: listener, formMethod: object, defaultChecked: true, onClick: array [08e1f4a5]": "A <button> with onClick has no onclick of its own. React today gives it an empty one, for a bug of Safari that buttons don’t have",
+    "Seed 2812, step 0: render <button> with onPointerDown: listener, xlinkActuate: -1, aria-label: object, suppressHydrationWarning: null, onContextMenu: listener, onClick: listener [bb885159]": "A <button> with onClick has no onclick of its own. React today gives it an empty one, for a bug of Safari that buttons don’t have"
   },
   "browsers": {
     "selectionInText different [54c58878]": "onSelect also runs if a script selects a text in a field. React today ignores the event that browsers send for that",
@@ -33,7 +43,8 @@
     "selectWithMouseUp different [166f993c]": "onSelect goes on after the mouse button was released somewhere else (#26165)",
     "stream different [b7bef0ce]": "What someone typed before the page hydrated also reaches onChange. In React today, only in the experimental channel",
     "mouse different [ee652acb]": "onMouseEnter also runs if the element that the mouse was over is gone",
-    "stream different [017b6ab5]": "What someone typed before the page hydrated also reaches onChange. In React today, only in the experimental channel"
+    "stream different [017b6ab5]": "What someone typed before the page hydrated also reaches onChange. In React today, only in the experimental channel",
+    "mouse different [308609ed]": "onMouseEnter also runs if the element that the mouse was over is gone"
   },
   "tests-esm": {
     "isomorphic act() › behavior in production [e302ab64]": "act is there, but undefined, because bundlers need all names",
@@ -45,5 +56,8 @@
     "ReactOwnerStacks › behavior in production [f839fc69]": "captureOwnerStack is there, but undefined, because bundlers need all names",
     "ReactHooksInspectionIntegration › should support useFormStatus hook [16bde192]": "A context has another name in tools that look into hooks",
     "ReactDOMDirectUpdates › if only one component has an update › uses the object of the lane again [89d144fa]": "The test looks for a function by its name"
+  },
+  "fixtures": {
+    "view-transition /?a: different in 3 of 3 tries [25b66b77]": "An animation also has right and bottom, for pages from right to left. And after a view transition, an inline element gets back its own display and margins. In React today, it keeps display: block and a margin of 0"
   }
 }

@@ -579,6 +579,135 @@ describe('ReactDOMActivity', () => {
     );
   });
 
+  describe('hidden content that stays the same while its parent renders', () => {
+    let ThemeContext;
+    let setCount;
+    let root;
+
+    beforeEach(() => {
+      ThemeContext = React.createContext('a');
+      root = ReactDOMClient.createRoot(container);
+    });
+
+    function Hidden({data}) {
+      const [count, _setCount] = useState(0);
+      setCount = _setCount;
+      if (data) {
+        React.use(data);
+      }
+      const theme = React.useContext(ThemeContext);
+      return `${theme}${count}`;
+    }
+
+    function App({count, theme = 'a', mode = 'hidden', content}) {
+      return (
+        <ThemeContext value={theme}>
+          <b>{count}</b>
+          <Activity mode={mode}>{content}</Activity>
+        </ThemeContext>
+      );
+    }
+
+    it('still updates it', async () => {
+      const content = [
+        <p key="p">
+          <Hidden />
+        </p>,
+      ];
+      const page = (count, text) =>
+        `<b>${count}</b><p style="display: none;">${text}</p>`;
+      await act(() => root.render(<App count={0} content={content} />));
+      expect(container.innerHTML).toBe(page(0, 'a0'));
+      // Its own state, in the same event and in another one.
+      await act(() => {
+        root.render(<App count={1} content={content} />);
+        setCount(1);
+      });
+      expect(container.innerHTML).toBe(page(1, 'a1'));
+      await act(() => {
+        setCount(2);
+        React.startTransition(() =>
+          root.render(<App count={2} content={content} />),
+        );
+      });
+      expect(container.innerHTML).toBe(page(2, 'a2'));
+      // A context.
+      await act(() =>
+        root.render(<App count={3} content={content} theme="b" />),
+      );
+      expect(container.innerHTML).toBe(page(3, 'b2'));
+      // The app changed the array.
+      content[0] = (
+        <p key="p">
+          <Hidden /> new
+        </p>
+      );
+      await act(() =>
+        root.render(<App count={4} content={content} theme="b" />),
+      );
+      expect(container.innerHTML).toBe(page(4, 'b2 new'));
+    });
+
+    it('still requests the rest of its data', async () => {
+      const requested = [];
+      const resolve = {};
+      const data = {};
+      function Read({name, children = null}) {
+        if (data[name] === undefined) {
+          requested.push(name);
+          data[name] = new Promise(_resolve => {
+            resolve[name] = _resolve;
+          });
+        }
+        React.use(data[name]);
+        return children;
+      }
+      const content = (
+        <p>
+          <Suspense fallback="Loading">
+            <Read name="first">
+              <Read name="behind the first" />
+            </Read>
+          </Suspense>
+          <Read name="other" />
+        </p>
+      );
+      await act(() => root.render(<App count={0} content={content} />));
+      await act(() => resolve.first());
+      expect(requested).toEqual(['first', 'other']);
+      // It still waits for the other one, but it can go on with the first.
+      await act(() => root.render(<App count={1} content={content} />));
+      expect(requested).toEqual(['first', 'other', 'behind the first']);
+    });
+
+    it('still renders it if that is not done yet', async () => {
+      let resolve;
+      const data = new Promise(_resolve => {
+        resolve = _resolve;
+      });
+      const content = (
+        <p>
+          <Hidden data={data} />
+        </p>
+      );
+      // The parent renders before React gets to what's hidden.
+      for (let i = 0; i < 3; i++) {
+        ReactDOM.flushSync(() =>
+          root.render(<App count={i} content={content} />),
+        );
+      }
+      await act(() => {});
+      expect(container.innerHTML).toBe('<b>2</b>');
+      // It waits for data.
+      await act(() => root.render(<App count={3} content={content} />));
+      expect(container.innerHTML).toBe('<b>3</b>');
+      await act(() => resolve());
+      expect(container.innerHTML).toBe(
+        '<b>3</b><p style="display: none;">a0</p>',
+      );
+    });
+  });
+
   it('hides what is in a document made of plain objects', async () => {
     // React Aria renders the items of its lists into one of these.
     class FakeNode {

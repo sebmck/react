@@ -1133,6 +1133,162 @@ describe('ReactDOMOnlyUpdate', () => {
     expectNoCommitOfRoot();
   });
 
+  describe('if several components update at once', () => {
+    let setters;
+    let ThemeContext;
+
+    beforeEach(() => {
+      setters = {};
+      ThemeContext = React.createContext('none');
+    });
+
+    function Part({name, render}) {
+      const [state, set] = React.useState(0);
+      const theme = React.useContext(ThemeContext);
+      setters[name] = set;
+      log.push(`render ${name}`);
+      React.useLayoutEffect(() => {
+        log.push(`layout ${name}`);
+      }, [name, state]);
+      React.useEffect(() => {
+        log.push(`effect ${name}`);
+      }, [name, state]);
+      return render ? render(state) : <i>{`${name} ${state} ${theme}`}</i>;
+    }
+
+    it('does not commit the root, and goes in the order of the page', async () => {
+      await mount(
+        <>
+          <ThemeContext value="light">
+            <Part name="a" />
+          </ThemeContext>
+          <section>
+            <ThemeContext value="dark">
+              <Part name="b" />
+            </ThemeContext>
+          </section>
+          <Part name="c" />
+        </>,
+      );
+      await act(() => {
+        setters.c(1);
+        setters.a(1);
+        setters.b(1);
+      });
+      expect(getHTML()).toBe(
+        '<i>a 1 light</i><section><i>b 1 dark</i></section><i>c 1 none</i>',
+      );
+      expect(log).toEqual([
+        'render a',
+        'render b',
+        'render c',
+        'layout a',
+        'layout b',
+        'layout c',
+        'effect a',
+        'effect b',
+        'effect c',
+      ]);
+      expectNoCommitOfRoot();
+      expectNothingPending();
+    });
+
+    it('renders one that is in another one only once', async () => {
+      await mount(
+        <>
+          <Part name="outer" render={s => (s < 2 ? <Part name="in" /> : s)} />
+          <Part name="next" />
+        </>,
+      );
+      await act(() => {
+        setters.in(1);
+        setters.next(1);
+        setters.outer(1);
+      });
+      expect(getHTML()).toBe('<i>in 1 none</i><i>next 1 none</i>');
+      expect(log.filter(entry => entry.startsWith('render'))).toEqual([
+        'render outer',
+        'render in',
+        'render next',
+      ]);
+      expectNoCommitOfRoot();
+
+      // This one removes the one in it, which has an update too.
+      log = [];
+      await act(() => {
+        setters.in(2);
+        setters.next(2);
+        setters.outer(2);
+      });
+      expect(getHTML()).toBe('2<i>next 2 none</i>');
+      expect(log.filter(entry => entry.startsWith('render'))).toEqual([
+        'render outer',
+        'render next',
+      ]);
+      expectNothingPending();
+    });
+
+    it('adds and removes children where they belong if the root is around all of them', async () => {
+      const rows = {a: ['', '12', '2'], b: ['', '3', ''], c: ['4', '', '54']};
+      const Rows = ({name}) => (
+        <Part
+          name={name}
+          render={s =>
+            rows[name][s].split('').map(row => <b key={row}>{row}</b>)
+          }
+        />
+      );
+      const App = () =>
+        ['a', 'b', 'c'].map(name => <Rows key={name} name={name} />);
+      await mountAtRoot(<App />);
+      expect(container.textContent).toBe('4');
+      const steps = [
+        [1, '123'],
+        [2, '254'],
+        [0, '4'],
+        [2, '254'],
+        [1, '123'],
+      ];
+      for (let i = 0; i < steps.length; i++) {
+        const [state, text] = steps[i];
+        ReactDOM.flushSync(() => {
+          setters.c(state);
+          setters.b(state);
+          setters.a(state);
+        });
+        expect(container.textContent).toBe(text);
+      }
+      expectNoCommitOfRoot();
+      expectNothingPending();
+    });
+
+    it('keeps what rendered if one of them suspends', async () => {
+      let resolve;
+      const promise = new Promise(r => {
+        resolve = r;
+      });
+      await mount(
+        <>
+          <Part name="a" />
+          <React.Suspense fallback="loading">
+            <Part name="b" render={s => (s === 1 ? React.use(promise) : s)} />
+          </React.Suspense>
+          <Part name="c" />
+        </>,
+      );
+      await act(() => {
+        setters.a(1);
+        setters.b(1);
+        setters.c(1);
+      });
+      expect(getHTML()).toBe('<i>a 1 none</i>loading<i>c 1 none</i>');
+      expect(log.filter(entry => entry === 'render a').length).toBe(1);
+      await act(() => resolve('done'));
+      expect(getHTML()).toBe('<i>a 1 none</i>done<i>c 1 none</i>');
+      expectNothingPending();
+    });
+  });
+
   it('renders once if there are effects and refs', async () => {
     await mount(
       <Updated
@@ -1421,6 +1577,73 @@ describe('ReactDOMOnlyUpdate', () => {
     }
   });
 
+  [
+    ['a transition waits', false, false],
+    ['a transition waits in another root', true, false],
+    ['the task of an earlier update is left', false, true],
+  ].forEach(([reason, isInOtherRoot, hasEarlierTask]) => {
+    it(`runs effects before the tasks of the app if ${reason}`, async () => {
+      const Scheduler = require('scheduler');
+      const {waitForAll} = require('internal-test-utils');
+      let setPage;
+      function Page() {
+        const [page, set] = React.useState(0);
+        setPage = set;
+        React.useEffect(() => {
+          log.push('effect of page ' + page);
+        }, [page]);
+        return <b>{page}</b>;
+      }
+      await mount(
+        <>
+          {isInOtherRoot ? null : <Page />}
+          <Updated
+            render={state => {
+              React.useLayoutEffect(() => {
+                Scheduler.unstable_scheduleCallback(
+                  Scheduler.unstable_NormalPriority,
+                  () => {
+                    log.push('task ' + state);
+                  },
+                );
+              }, [state]);
+              React.useEffect(() => {
+                log.push('effect ' + state);
+              }, [state]);
+              return <i>{state}</i>;
+            }}
+          />
+        </>,
+      );
+      if (isInOtherRoot) {
+        const otherRoot = ReactDOMClient.createRoot(
+          document.createElement('div'),
+        );
+        await act(() => otherRoot.render(<Page />));
+      }
+      await waitForAll([]);
+      log = [];
+      if (hasEarlierTask) {
+        // It renders together with the urgent one.
+        setState(-1);
+      } else {
+        React.startTransition(() => setPage(1));
+      }
+      await null;
+      ReactDOM.flushSync(() => setState(1));
+      if (hasEarlierTask) {
+        React.startTransition(() => setPage(1));
+      }
+      await waitForAll([]);
+      expect(log).toEqual([
+        'render 1',
+        'effect 1',
+        'effect of page 1',
+        'task 1',
+      ]);
+    });
+  });
+
   it('ignores an update of a component that was removed', async () => {
     let setRemoved;
     const Removed = () => {
@@ -1482,6 +1705,37 @@ describe('ReactDOMOnlyUpdate', () => {
         global.__REACT_DEVTOOLS_GLOBAL_HOOK__ = previousHook;
       }
     }
+  });
+
+  // Like a layout with tabs or pages that it keeps.
+  it('does not commit the root for a hidden Activity with the same content', async () => {
+    const content = [
+      <b key="b">hidden</b>,
+      <Updated key="u" render={s => s} />,
+    ];
+    let setCount;
+    function Layout({children}) {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <p title={count}>
+          <React.Activity mode={count === 4 ? 'visible' : 'hidden'}>
+            {children}
+          </React.Activity>
+        </p>
+      );
+    }
+    await mount(<Layout>{content}</Layout>);
+    const hidden = '<b style="display: none;">hidden</b>';
+    for (let i = 1; i < 4; i++) {
+      await act(() => setCount(i));
+      expect(getHTML()).toBe(`<p title="${i}">${hidden}</p>`);
+    }
+    expect(log).toEqual([]);
+    expectNoCommitOfRoot();
+    expectNothingPending();
+    await act(() => setCount(4));
+    expect(getHTML()).toBe('<p title="4"><b style="">hidden</b>0</p>');
   });
 
   describe('in a hidden Activity', () => {

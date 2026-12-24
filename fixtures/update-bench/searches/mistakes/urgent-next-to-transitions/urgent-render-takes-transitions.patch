@@ -1,0 +1,13 @@
+diff --git a/packages/react-reconciler/src/ReactFiberLane.js b/packages/react-reconciler/src/ReactFiberLane.js
+index 69f934b883..7ca13c590a 100644
+--- a/packages/react-reconciler/src/ReactFiberLane.js
++++ b/packages/react-reconciler/src/ReactFiberLane.js
+@@ -1405,7 +1405,7 @@ export function getOnlyLanes(root: FiberRoot): Lanes {
+   const nextLane = getHighestPriorityLane(pendingLanes);
+   const lanes =
+     (nextLane & SyncUpdateLanes) !== NoLanes
+-      ? pendingLanes & SyncUpdateLanes
++      ? pendingLanes & (SyncUpdateLanes | TransitionLanes)
+       : pendingLanes === nextLane
+         ? nextLane & TransitionLanes & ~lanesOfRunningActions
+         : NoLanes;

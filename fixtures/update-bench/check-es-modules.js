@@ -234,7 +234,7 @@ async function prepareApp(folder) {
   fs.cpSync(
     path.dirname(requireFromRepository.resolve('process/package.json')),
     path.join(modules, 'process'),
-    {recursive: true, dereference: true}
+    {recursive: true}
   );
   for (const name of ['react', 'react-dom']) {
     for (const format of ['cjs', 'esm']) {

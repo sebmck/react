@@ -266,9 +266,10 @@ export function createUnconnectedWork(
     type: current.type,
     stateNode: current.stateNode,
 
-    return: null,
+    // For component stacks, if the parent has no fiber yet. These three and the ref will be
+    // overridden during the parent's reconciliation.
+    return: current.return,
     child: current.child,
-    // These two and the ref will be overridden during the parent's reconciliation.
     sibling: current.sibling,
     index: current.index,
 

@@ -28,6 +28,7 @@ function render(root, element) {
 window.runRandomApps = (first, last) => {
   const failures = {};
   let failed = 0;
+  let count = 0;
   for (let seed = first; seed <= last; seed++) {
     const app = createRandomApp(React, ReactDOM, createRandom(seed));
     const container = createContainer();
@@ -52,6 +53,7 @@ window.runRandomApps = (first, last) => {
       failure ||= error;
     }
     container.remove();
+    count++;
     if (failure !== null) {
       failed++;
       const kind = failure.name === 'Error' ? 'wrong content' : failure.name;
@@ -62,7 +64,7 @@ window.runRandomApps = (first, last) => {
       failures[kind].count++;
     }
   }
-  return {failed, failures};
+  return {count, failed, failures};
 };
 
 const Text = ({children}) => children;

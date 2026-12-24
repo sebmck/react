@@ -103,4 +103,10 @@ function getSetters(container, ownSetters) {
   return setters;
 }
 
-module.exports = {changeValue, findMissing, getSetters};
+module.exports = {
+  getPermanentRootFiber,
+  readField,
+  changeValue,
+  findMissing,
+  getSetters,
+};

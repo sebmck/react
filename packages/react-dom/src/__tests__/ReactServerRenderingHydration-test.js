@@ -1375,4 +1375,17 @@ describe('ReactDOMServerHydration', () => {
     expect(result.container.innerHTML).toBe('<p>new</p><i>other</i>');
     expect(result.errors).toEqual([]);
   });
+
+  it('does not warn about defaultChecked on an element that is not an input', async () => {
+    const element = (
+      <div defaultChecked={true}>
+        <p defaultChecked={false}>text</p>
+      </div>
+    );
+    const container = document.createElement('div');
+    container.innerHTML = ReactDOMServer.renderToString(element);
+    expect(container.innerHTML).toBe('<div><p>text</p></div>');
+    // Fails if there's a warning.
+    await act(() => ReactDOMClient.hydrateRoot(container, element));
+  });
 });

@@ -11,7 +11,7 @@ import type {ReactContext, Wakeable} from 'shared/ReactTypes';
 import type {Flags} from './ReactFiberFlags';
 import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
-import type {EarlyRender} from './ReactFiberEarlyRender';
+import type {OffscreenState} from './ReactFiberOffscreenComponent';
 
 import hasOwn from 'shared/hasOwn';
 import isArray from 'shared/isArray';
@@ -61,6 +61,11 @@ import {
   releaseWork,
   renderEarly,
   lastFailure,
+  childrenWithoutFiber,
+  componentWithoutFiber,
+  createWorkWithChildren,
+  forgetComponentWithoutFiber,
+  lateReaders,
 } from './ReactFiberEarlyRender';
 import {DidBailOut} from './ReactFiberBeginWork';
 import {
@@ -80,9 +85,11 @@ import {
 } from './ReactFiberPermanentFiber';
 import {
   checkIfContextChanged,
+  closestProvidedValue,
   mayReadContext,
   hasSameValue,
   popProvider,
+  popProvidersInside,
   pushProvider,
 } from './ReactFiberNewContext';
 import {isCompatibleFamilyForHotReloading} from './ReactFiberHotReloading';
@@ -167,7 +174,9 @@ export type ListedUpdate = {
   props: any,
   // Its next ref, or undefined if that's the same. If it suspended, what it waits for.
   ref: any,
-  // The fiber that it was rendered with if it's a component.
+  // What a component without a fiber returned, and undefined for everything else.
+  returned: any,
+  // The fiber that it was rendered with if it's a component, unless nothing needs it.
   work: Fiber | null,
   next: ListedUpdate | null,
 };
@@ -419,8 +428,9 @@ function expectFibersUpTo(first: Fiber, root: Fiber): void {
 let comparedComponent: Fiber | null = null;
 let comparedStatus: DirectUpdateStatus = Unchanged;
 
-// Renders the only component that was updated, and compares its children, before the root
-// has a fiber. What's between them stays as it is. Returns false if it can't, and then
+// Renders everything that was updated, and compares its children, before the root has a
+// fiber. `updated` is the component, or if there are several, the closest one around all of
+// them. What's between that and the root stays as it is. Returns false if it can't, and then
 // nothing rendered. After it returned true, takeOnlyUpdates or giveOnlyUpdates has to
 // be next.
 export function compareOnlyComponent(
@@ -490,22 +500,21 @@ export function compareOnlyComponent(
   canRenderNow = true;
   comparedComponent = updated;
   comparedStatus = NeedsFiber;
-  let entered = providers === null ? 0 : providers.length;
   try {
     // From the outside to the inside.
-    while (entered > 0) {
-      enterUnchanged((providers as any)[--entered]);
+    if (providers !== null) {
+      for (let i = providers.length - 1; i >= 0; i--) {
+        enterUnchanged(providers[i]);
+      }
     }
-    comparedStatus = compareUnchanged(updated);
+    // Like updateUnchanged, which is only called in one place so that it's compiled with it.
+    const status = compareUnchanged(updated);
+    comparedStatus = status === GoInside ? updateInside(updated, true) : status;
   } catch {
     // The value of a provider around it throws now. It throws again when it renders from the
     // root, so that the right boundary handles it.
   }
-  if (providers !== null) {
-    for (let i = entered; i < providers.length; i++) {
-      leaveUnchanged(providers[i]);
-    }
-  }
+  popProvidersInside(null);
   portalDepth = 0;
   return true;
 }
@@ -562,6 +571,8 @@ function updateInside(parent: Fiber, isUnchanged: boolean): DirectUpdateStatus {
   if (!didContextChange && !includesSomeLane(parent.childLanes, renderLanes)) {
     return status;
   }
+  const providedAbove = closestProvidedValue;
+  const portalDepthAbove = portalDepth;
   let node: Fiber = parent;
   let rows = didContextChange ? null : getChildrenWithWork(node);
   let child: Fiber | null = rows === null ? node.child : rows[0];
@@ -607,13 +618,11 @@ function updateInside(parent: Fiber, isUnchanged: boolean): DirectUpdateStatus {
   } finally {
     // If something needs a fiber, or there was an error.
     while (node !== parent) {
-      leaveUnchanged(node);
       parentsOfFailed.add(node);
       node = node.return as any;
     }
-    if (isUnchanged) {
-      leaveUnchanged(parent);
-    }
+    portalDepth = portalDepthAbove;
+    popProvidersInside(providedAbove);
   }
 }
 
@@ -659,8 +668,9 @@ export function canPassThrough(fiber: Fiber): boolean {
   }
 }
 
-// This is recursive, but a tree can be deeper than the stack.
-const MAX_COMPARED_DEPTH = 100;
+// This is recursive, but a tree can be deeper than the stack. In Chromium, that has room for
+// about 850 levels before this code is optimized, and the app needs some of it too.
+const MAX_COMPARED_DEPTH = 200;
 let comparedDepth: number = 0;
 
 // Compares an element with its permanent fiber, and adds what changed to the list.
@@ -698,6 +708,9 @@ function compareNode(
     return prevProps !== nextProps ? AlwaysNeedsFiber : NeedsFiber;
   }
   const depth = comparedDepth++;
+  const providedAbove = closestProvidedValue;
+  const didContextChangeAbove = didContextChange;
+  const portalDepthAbove = portalDepth;
   let status: DirectUpdateStatus = NeedsFiber;
   try {
     status =
@@ -707,7 +720,10 @@ function compareNode(
   } catch {
     // A prop can throw when it's read, or the comparison of a memo component, or something
     // that it adds can't be created. That happens again when this one has a fiber, so that
-    // the right boundary handles it.
+    // the right boundary handles it. The stack can also be full, at any place in there.
+    didContextChange = didContextChangeAbove;
+    portalDepth = portalDepthAbove;
+    popProvidersInside(providedAbove);
   }
   comparedDepth = depth;
   if (status === AlwaysNeedsFiber) {
@@ -789,6 +805,7 @@ function addUpdate(
     child: childOfOwner,
     props,
     ref,
+    returned: undefined,
     work,
     next: previous === null ? firstUpdate : previous.next,
   };
@@ -881,10 +898,11 @@ function pushAdded(added: Fiber, parent: Fiber): void {
 function pushMoved(moved: Fiber, parent: Fiber): void {
   const own = listEnd.update;
   if (own !== null && own.fiber === moved) {
-    addUpdate(own, moved, own.change, own.props, own.ref, own.work);
+    addUpdate(own, moved, own.change, own.props, own.ref, own.work).returned =
+      own.returned;
     own.change = Moved;
     own.props = parent;
-    own.ref = undefined;
+    own.ref = own.returned = undefined;
     own.work = null;
   } else {
     addUpdate(own, moved, Moved, parent, undefined, null);
@@ -1064,13 +1082,8 @@ function updateComponent(
       setInstanceWithChangedProps(instance);
     }
   }
-  const work = renderEarly(
-    fiber,
-    isUnchanged ? prevProps : nextProps,
-    nextRef,
-    renderLanes,
-    canRenderNow,
-  );
+  const props = isUnchanged ? prevProps : nextProps;
+  let work = renderEarly(fiber, props, nextRef, renderLanes, canRenderNow);
   setInstanceWithChangedProps(null);
   if (work === null) {
     return NeedsFiber;
@@ -1078,21 +1091,37 @@ function updateComponent(
   // That was only asked before it rendered. So it isn't given up again right after that for
   // the few elements that most components return.
   nodesUntilCheck = NODES_PER_CHECK;
-  const render: EarlyRender = getEarlyRender(work) as any;
-  const {children} = render;
-  const status = needsFiberAfterRender(
-    work,
-    render,
-    comparedComponent !== null ? peekDeferredLane() : NoLane,
-  )
-    ? NeedsFiber
-    : children === DidBailOut
-      ? updateInside(fiber, false)
-      : updateChildren(fiber, children);
+  let render = work !== fiber ? getEarlyRender(work) : null;
+  const children = render !== null ? render.children : childrenWithoutFiber;
+  const status =
+    render !== null &&
+    needsFiberAfterRender(
+      work,
+      render,
+      comparedComponent !== null ? peekDeferredLane() : NoLane,
+    )
+      ? NeedsFiber
+      : children === DidBailOut
+        ? updateInside(fiber, false)
+        : updateChildren(fiber, children);
+  if (
+    render === null &&
+    (status > UpdatedDirectly ||
+      // Something that it returned has read a context for it.
+      (lateReaders !== null && lateReaders.has(fiber)))
+  ) {
+    render = createWorkWithChildren(fiber, props, children, renderLanes);
+    work = render.work;
+  }
   if (status > UpdatedDirectly) {
     connectEarlyWork(fiber, work);
     keepUpdate(work);
     return status;
+  }
+  if (render === null) {
+    pushUpdate(status, fiber, props, null, nextRef);
+    (listEnd.update as any).returned = children;
+    return UpdatedDirectly;
   }
   if (children === DidBailOut) {
     // A context that's one of its children wasn't read this time.
@@ -1168,14 +1197,11 @@ function updateProvider(
   const didContextChangeAbove = didContextChange;
   didContextChange =
     didContextChangeAbove || !hasSameValue(prevProps, nextProps);
-  let status: DirectUpdateStatus = NeedsFiber;
-  try {
-    pushProvider(fiber, context, nextProps);
-    status = updateChildrenOfProps(fiber, prevProps, nextProps);
-  } finally {
-    popProvider(context, fiber);
-    didContextChange = didContextChangeAbove;
-  }
+  // If something in here throws, compareNode takes it off again.
+  pushProvider(fiber, context, nextProps);
+  const status = updateChildrenOfProps(fiber, prevProps, nextProps);
+  popProvider(context, fiber);
+  didContextChange = didContextChangeAbove;
   return pushUpdate(status, fiber, nextProps, null, null);
 }
 
@@ -1230,6 +1256,30 @@ function findSuspendedThenable(content: Fiber): Wakeable | null {
   return thenables[thenables.length - 1] as any;
 }
 
+// Whether it's hidden, and what's in there doesn't change. That's how an app looks with tabs
+// or pages that it keeps, each time that something around them renders. If some of it still
+// has to render, or waits for data, it renders again, so that it isn't forgotten.
+function staysHidden(boundary: Fiber, prevProps: any, nextProps: any): boolean {
+  if (
+    nextProps.mode !== 'hidden' ||
+    prevProps.mode !== 'hidden' ||
+    (boundary.lanes | boundary.childLanes) !== NoLanes ||
+    (didContextChange && mayReadContext(boundary))
+  ) {
+    return false;
+  }
+  const content = boundary.child;
+  const state: OffscreenState | null =
+    content !== null ? content.memoizedState : null;
+  return (
+    boundary.memoizedState === null &&
+    content !== null &&
+    state !== null &&
+    state.baseLanes === NoLanes &&
+    isSameContent(content, prevProps.children, nextProps.children)
+  );
+}
+
 // If nothing in it suspends, a boundary that shows its content has nothing to do. If
 // something does, it needs a fiber to show its fallback.
 /** @noinline */
@@ -1238,6 +1288,10 @@ function updateBoundary(
   prevProps: any,
   nextProps: any,
 ): DirectUpdateStatus {
+  if (staysHidden(fiber, prevProps, nextProps)) {
+    fiber.pendingProps = fiber.memoizedProps = nextProps;
+    return Unchanged;
+  }
   if (
     !showsContent(fiber) ||
     includesSomeLane(fiber.lanes, renderLanes) ||
@@ -1388,7 +1442,9 @@ function isSamePortal(fiber: Fiber, nextChild: any): boolean {
 
 // Whether the permanent tree has everything around the DOM nodes of these children, so that's
 // where to find what comes after them. That's the case in an element that has no fiber.
-// Further up, this commit may have changed it, unless it's only for one component.
+// Further up, a fiber may change it in the same commit, unless the root has none. Then all
+// changes are in the list, in the order of the tree, and each is done before the next one
+// looks for its place.
 function canChangeChildrenDirectly(parent: Fiber): boolean {
   let node: Fiber | null = parent;
   while (node !== null && node !== ownerOfList && node.tag !== HostPortal) {
@@ -2019,6 +2075,9 @@ export function releaseComparedFibers(): void {
   if (parentsOfFailed.size !== 0) {
     parentsOfFailed.clear();
   }
+  if (componentWithoutFiber !== undefined) {
+    forgetComponentWithoutFiber();
+  }
   ownerOfList = childOfOwner = null as any;
   lastFailure.component = null;
   lastParent = null;
@@ -2115,10 +2174,18 @@ function connectWork(fiber: Fiber, work: Fiber): void {
   connectEarlyWork(fiber, work);
 }
 
+// The fiber that a component in the list was rendered with, or null for everything else.
+function getWorkOfUpdate(update: ListedUpdate): Fiber | null {
+  const {fiber, props, returned} = update;
+  return returned !== undefined
+    ? createWorkWithChildren(fiber, props, returned, renderLanes).work
+    : update.work;
+}
+
 // The components in the list are compared again, but they don't have to render again.
 function keepEarlyRenders(first: ListedUpdate | null): void {
   for (let update = first; update !== null; update = update.next) {
-    const {work} = update;
+    const work = getWorkOfUpdate(update);
     if (work !== null) {
       connectWork(update.fiber, work);
       keepUpdate(work);
@@ -2156,7 +2223,7 @@ export function takeOutdatedUpdates(
   let first: ListedUpdate | null = null;
   let previous: ListedUpdate | null = null;
   while (update !== null) {
-    const {fiber, child, next, work} = update;
+    const {fiber, child, next} = update;
     const outdated = outdatedChildren.get(child);
     // Otherwise it was removed since, or something around it was.
     const isThere = child.return === permanentParent;
@@ -2168,7 +2235,8 @@ export function takeOutdatedUpdates(
           outdated.ref = update.ref;
         }
       }
-      if (isThere && work !== null) {
+      const work = isThere ? getWorkOfUpdate(update) : null;
+      if (work !== null) {
         connectWork(fiber, work);
       }
       if (isThere && update.change === Added) {

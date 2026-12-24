@@ -2923,6 +2923,71 @@ describe('ReactDOMViewTransition', () => {
       expect(container.textContent).toBe('TitlebeforeAafter');
     });
 
+    [false, true].forEach(didStart => {
+      const when = didStart
+        ? 'after its animation started'
+        : 'before its animation starts';
+      // @gate enableGestureTransition
+      it(`shows a transition that waited for a gesture that ends ${when}`, async () => {
+        Element.prototype.animate = () => ({
+          pause() {},
+          cancel() {},
+          finished: Promise.resolve(),
+        });
+        let start;
+        document.startViewTransition = function ({update}) {
+          update();
+          return {
+            ready: new Promise(resolve => {
+              start = resolve;
+            }),
+            finished: new Promise(() => {}),
+            skipTransition() {},
+          };
+        };
+        let setPage;
+        let setNumber;
+        function Page() {
+          const [page, _setPage] = React.useOptimistic('A');
+          setPage = _setPage;
+          return <b>{page}</b>;
+        }
+        function Other() {
+          const [number, _setNumber] = React.useState(0);
+          setNumber = _setNumber;
+          return <i>{number}</i>;
+        }
+        const root = ReactDOMClient.createRoot(container);
+        await act(() =>
+          root.render(
+            <main>
+              <ViewTransition>
+                <div>
+                  <Page />
+                </div>
+              </ViewTransition>
+              <Other />
+            </main>,
+          ),
+        );
+        let cancel;
+        await act(() => {
+          startTransition(() => setNumber(1));
+          cancel = React.unstable_startGestureTransition(
+            {currentTime: 0, animate: () => () => {}},
+            () => setPage('B'),
+          );
+        });
+        if (didStart) {
+          await act(() => start());
+        }
+        await act(() => cancel());
+        // Until then, everything waits for the browser.
+        await act(() => start());
+        expect(container.textContent).toBe('A1');
+      });
+    });
+
     describe('skipped transitions', () => {
       async function renderWithSkippedTransition(message) {
         const startViewTransitionSpy = jest.fn(({update}) => {

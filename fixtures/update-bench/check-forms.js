@@ -905,6 +905,9 @@ const checks = [
   ],
 ];
 
+// With a space, also after a long one. Otherwise the scorecard doesn't see the row.
+const padTitle = title => `${title} `.padEnd(63);
+
 async function main() {
   const builds = findBuilds(process.argv.slice(2), {allowFastBuilds: true});
   if (builds.length === 0) {
@@ -986,7 +989,7 @@ async function main() {
         gotWorse = true;
       }
       console.log(
-        title.padEnd(63) +
+        padTitle(title) +
           results.map(it => (it ? 'yes' : 'no').padEnd(12)).join('')
       );
     }
@@ -995,4 +998,9 @@ async function main() {
   process.exit(gotWorse ? 1 : 0);
 }
 
-main();
+module.exports = {checks, padTitle};
+
+// scorecard-checks.js only wants to know how many there are.
+if (require.main === module) {
+  main();
+}

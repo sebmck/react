@@ -1,0 +1,22 @@
+diff --git a/packages/react-reconciler/src/ReactFiberPausedRender.js b/packages/react-reconciler/src/ReactFiberPausedRender.js
+index c026d91d62..5f965535fe 100644
+--- a/packages/react-reconciler/src/ReactFiberPausedRender.js
++++ b/packages/react-reconciler/src/ReactFiberPausedRender.js
+@@ -272,7 +272,7 @@ export function keepAdded(parent: Fiber, added: Fiber): void {
+     others = new Map();
+     allAdded.set(parent, others);
+   }
+-  others.set(getKeyOrIndex(added), added);
++  others.set(added.index, added);
+ }
+ 
+ // If the parent is compared again before it has a fiber. Returns undefined if nothing was kept,
+@@ -286,7 +286,7 @@ export function takeAdded(parent: Fiber, created: Fiber): Fiber | null | void {
+   if (allAdded === null || others === undefined) {
+     return undefined;
+   }
+-  const keyOrIndex = getKeyOrIndex(created);
++  const keyOrIndex = created.index;
+   const added = others.get(keyOrIndex);
+   if (added === undefined) {
+     return undefined;

@@ -73,6 +73,10 @@ import {
   readContextOfHooks,
   checkIfContextChanged,
 } from './ReactFiberNewContext';
+import {
+  componentWithoutFiber,
+  createFiberForHook,
+} from './ReactFiberEarlyRender';
 import {checkIfSnapshotChanged} from './ReactFiberStoreSnapshot';
 import {
   addPendingUpdate,
@@ -260,7 +264,7 @@ let renderLanes: Lanes = NoLanes;
 // Stays the one that rendered last, until another one renders or the render ends. It still
 // reads contexts for a generator in its children, or for the compare function of `memo` and
 // the init function of `lazy`.
-let currentlyRenderingFiber: Fiber = null as any;
+export let currentlyRenderingFiber: Fiber = null as any;
 let isRendering: boolean = false;
 
 // Hooks are stored as a linked list on the fiber's memoizedState field. The
@@ -548,14 +552,15 @@ function areHookInputsEqual(
 
 export function renderWithHooks<Props, SecondArg>(
   current: Fiber | null,
-  workInProgress: Fiber,
+  workInProgress: Fiber | null,
   Component: (p: Props, arg: SecondArg) => any,
   props: Props,
   secondArg: SecondArg,
   nextRenderLanes: Lanes,
 ): any {
   renderLanes = nextRenderLanes;
-  currentlyRenderingFiber = workInProgress;
+  // Without a fiber, that's the permanent one, and nothing changes it.
+  currentlyRenderingFiber = (workInProgress || current) as any;
   isRendering = true;
   isRerender = false;
 
@@ -568,7 +573,7 @@ export function renderWithHooks<Props, SecondArg>(
     isRecordingHookTypesDev = hookTypesDev === null;
     // Used for hot reloading:
     ignorePreviousDependencies =
-      current !== null && current.type !== workInProgress.type;
+      current !== null && current.type !== (workInProgress as any).type;
 
     if (current === null || ignorePreviousDependencies) {
       warnIfAsyncClientComponent(Component);
@@ -577,15 +582,17 @@ export function renderWithHooks<Props, SecondArg>(
 
   const hasKeptHooks =
     current === null &&
-    workInProgress.memoizedState !== null &&
-    takeKeptHooks(workInProgress);
-  if (!hasKeptHooks) {
-    workInProgress.memoizedState = null;
-    workInProgress.updateQueue = null;
-  } else if (workInProgress.updateQueue !== null) {
-    resetFunctionComponentUpdateQueue(workInProgress.updateQueue as any);
+    (workInProgress as any).memoizedState !== null &&
+    takeKeptHooks(workInProgress as any);
+  if (workInProgress !== null) {
+    if (!hasKeptHooks) {
+      workInProgress.memoizedState = null;
+      workInProgress.updateQueue = null;
+    } else if (workInProgress.updateQueue !== null) {
+      resetFunctionComponentUpdateQueue(workInProgress.updateQueue as any);
+    }
+    workInProgress.lanes = NoLanes;
   }
-  workInProgress.lanes = NoLanes;
 
   // The following should have already been reset
   // currentHook = null;
@@ -623,7 +630,7 @@ export function renderWithHooks<Props, SecondArg>(
   //
   // There are plenty of tests to ensure this behavior is correct.
   const shouldDoubleRenderDEV =
-    __DEV__ && (workInProgress.mode & StrictLegacyMode) !== NoMode;
+    __DEV__ && ((workInProgress as any).mode & StrictLegacyMode) !== NoMode;
 
   shouldDoubleInvokeUserFnsInHooksDEV = shouldDoubleRenderDEV;
   let children = __DEV__
@@ -631,11 +638,13 @@ export function renderWithHooks<Props, SecondArg>(
     : Component(props, secondArg);
   shouldDoubleInvokeUserFnsInHooksDEV = false;
 
+  // If it had none, a hook can have created it.
+  const work = currentlyRenderingFiber;
   if (hasKeptHooks) {
     // It's still mounting, so it doesn't need to have the same number of hooks as
     // before. If there are fewer, the others are gone.
     if (workInProgressHook === null) {
-      workInProgress.memoizedState = null;
+      work.memoizedState = null;
     } else {
       workInProgressHook.next = null;
     }
@@ -645,30 +654,20 @@ export function renderWithHooks<Props, SecondArg>(
   if (didScheduleRenderPhaseUpdateDuringThisPass) {
     // Keep rendering until the component stabilizes (there are no more render
     // phase updates).
-    children = renderWithHooksAgain(
-      workInProgress,
-      Component,
-      props,
-      secondArg,
-    );
+    children = renderWithHooksAgain(work, Component, props, secondArg);
   }
 
   if (shouldDoubleRenderDEV) {
     // In development, components are invoked twice to help detect side effects.
     setIsStrictModeForDevtools(true);
     try {
-      children = renderWithHooksAgain(
-        workInProgress,
-        Component,
-        props,
-        secondArg,
-      );
+      children = renderWithHooksAgain(work, Component, props, secondArg);
     } finally {
       setIsStrictModeForDevtools(false);
     }
   }
 
-  finishRenderingHooks(current, workInProgress, Component);
+  finishRenderingHooks(current, work, Component);
 
   return children;
 }
@@ -1090,10 +1089,19 @@ function isMounting(): boolean {
   return !isRerender && (current === null || current.memoizedState === null);
 }
 
+// Called by the first hook of a component without a fiber, or if something may read a context
+// for it after it returned, see ReactFiberEarlyRender.
+export function createFiberOfComponent(): Fiber {
+  return (currentlyRenderingFiber = createFiberForHook(!isRendering));
+}
+
 // Returns the hook that an earlier pass of this render already processed, a clone of
 // the current one, or a new one.
 function getNextHook(): Hook {
   checkIsRendering();
+  if (currentlyRenderingFiber === componentWithoutFiber) {
+    createFiberOfComponent();
+  }
   const current = currentlyRenderingFiber.alternate;
   const nextCurrentHook: null | Hook =
     currentHook !== null
@@ -1222,6 +1230,9 @@ function useThenable<T>(thenable: Thenable<T>): T {
   );
   // Unlike a context, only the component itself can use it.
   checkIsRendering();
+  if (currentlyRenderingFiber === componentWithoutFiber) {
+    createFiberOfComponent();
+  }
 
   // When something suspends with `use`, the component is called again, with the
   // hooks of the previous attempt. Hooks that come after the `use` that suspended
@@ -1266,6 +1277,9 @@ function useMemoCache(size: number): Array<any> {
     warnIfInsideOfHookInDEV();
   }
   checkIsRendering();
+  if (currentlyRenderingFiber === componentWithoutFiber) {
+    createFiberOfComponent();
+  }
   const updateQueue = getComponentUpdateQueue(currentlyRenderingFiber);
   let memoCache = updateQueue.memoCache;
   if (memoCache === null) {
@@ -1435,8 +1449,8 @@ function useSyncExternalStore<T>(
   if (__DEV__) {
     checkHookInDEV('useSyncExternalStore');
   }
-  const fiber = currentlyRenderingFiber;
   const hook = getNextHook();
+  const fiber = currentlyRenderingFiber;
   const isNew = isNewHook;
   // Read the current snapshot from the store on every render. This breaks the
   // normal rules of React, and only works because store updates are
@@ -2057,11 +2071,10 @@ function useActionStateImpl<S, P>(
   action: (Awaited<S>, P) => S,
   initialStateProp: Awaited<S>,
 ): [Awaited<S>, (P) => void, boolean] {
-  const fiber = currentlyRenderingFiber;
-
   // State hook. The state is stored in a thenable which is then unwrapped by
   // the `use` algorithm during render.
   const stateHook = getNextHook();
+  const fiber = currentlyRenderingFiber;
   if (isNewHook) {
     let initialState: Awaited<S> = initialStateProp;
     if (getIsHydrating()) {
@@ -2847,6 +2860,9 @@ function useTransition(): [
 }
 
 function readContext<T>(context: ReactContext<T>): T {
+  if (currentlyRenderingFiber === componentWithoutFiber) {
+    createFiberOfComponent();
+  }
   return readContextOfHooks(currentlyRenderingFiber, context);
 }
 

@@ -244,6 +244,7 @@
       "canGoInside",
       "compareUnchanged",
       "markSkippedUpdateLanes",
+      "popProvidersInside",
       "startDirectUpdates"
     ],
     "compareUnchanged": [
@@ -278,6 +279,10 @@
       "renderAdded",
       "setHostPosition",
       "takeAdded"
+    ],
+    "createEarlyRender": [
+      "getLanesForFiber",
+      "setEarlyRender"
     ],
     "createFiber": [
       "addDevelopmentFields"
@@ -408,7 +413,7 @@
     ],
     "finishQueueingConcurrentUpdates": [
       "addPendingUpdate",
-      "isStillWaiting$1",
+      "isStillWaiting",
       "markUpdateLaneFromFiberToRoot"
     ],
     "finishRenderingHooks": [
@@ -530,7 +535,7 @@
       "getHighestPriorityLane"
     ],
     "getOnlyUpdatedFiber": [
-      "isStillWaiting$1"
+      "isStillWaiting"
     ],
     "getParentFragmentInstances": [
       "forEachParentFragmentInstance"
@@ -684,7 +689,6 @@
       "getOnlyUpdatedFiber",
       "includesSomeLane",
       "includesTransitionLane",
-      "isEarlyRenderedType",
       "mayHaveToAnimateOrWait",
       "performUpdateOfComponent",
       "settlePermanentTree"
@@ -733,9 +737,6 @@
     ],
     "pickArbitraryLane": [
       "getHighestPriorityLane"
-    ],
-    "popProvider": [
-      "pop"
     ],
     "prepareForCommit": [
       "setEnabled",
@@ -789,8 +790,7 @@
       "pushEffectOfHook"
     ],
     "pushProvider": [
-      "didProviderChange",
-      "push"
+      "didProviderChange"
     ],
     "pushSimpleEffect": [
       "getComponentUpdateQueue"
@@ -803,6 +803,9 @@
     ],
     "readContextOfHooks": [
       "readContextForConsumer"
+    ],
+    "releaseComparedFibers": [
+      "forgetComponentWithoutFiber"
     ],
     "rememberFocus": [
       "getSelectionInformation"
@@ -824,6 +827,7 @@
       "createUnconnectedWork",
       "getEarlyRenderedWork",
       "hasChildToReuse",
+      "mayRenderWithoutFiber",
       "renderWork",
       "shouldPauseRender"
     ],
@@ -837,9 +841,8 @@
     ],
     "renderWork": [
       "checkDidRenderIdHook",
-      "getLanesForFiber",
-      "prepareToRenderEarly",
-      "setEarlyRender"
+      "createEarlyRender",
+      "prepareToRenderEarly"
     ],
     "requestTransitionLane": [
       "ensureScheduleIsScheduled",
@@ -994,7 +997,8 @@
       "compareUnchanged",
       "enterUnchanged",
       "includesSomeLane",
-      "leaveUnchanged"
+      "leaveUnchanged",
+      "popProvidersInside"
     ],
     "updateInsideChanged": [
       "hasOwnWork",
@@ -1055,6 +1059,7 @@
     "checkIsRendering",
     "compareOnlyComponent",
     "countNestedUpdates",
+    "createEarlyRender",
     "createHook",
     "createStateUpdate",
     "ensureRootIsScheduled",
@@ -1069,7 +1074,6 @@
     "markRootUpdated",
     "markRootUpdated$1",
     "needsFiberForEffects",
-    "needsHostUpdate",
     "prepareForCommit",
     "pushAsyncDispatcher",
     "pushDispatcher",

@@ -3944,4 +3944,162 @@ describe('ReactSuspenseWithNoopRenderer', () => {
       });
     });
   });
+
+  it('does not render again and again if componentWillMount updates and the fallback waits too', async () => {
+    let renderCount = 0;
+    class Older extends React.Component {
+      state = {step: 1};
+      UNSAFE_componentWillMount() {
+        this.setState({step: 2});
+      }
+      render() {
+        if (++renderCount > 20) {
+          throw new Error('It renders again and again');
+        }
+        return <span prop={'Older ' + this.state.step} />;
+      }
+    }
+    let resolve;
+    const promise = new Promise(_resolve => (resolve = _resolve));
+    const Waits = () => <span prop={React.use(promise)} />;
+    const root = ReactNoop.createRoot();
+    await act(() => {
+      root.render(
+        <Suspense fallback={<Waits />}>
+          <Older />
+          <Waits />
+        </Suspense>,
+      );
+    });
+    expect(renderCount).toBeLessThan(5);
+    expect(root).toMatchRenderedOutput(null);
+    await act(() => resolve('Content'));
+    expect(root).toMatchRenderedOutput(
+      <>
+        <span prop="Older 2" />
+        <span prop="Content" />
+      </>,
+    );
+  });
+
+  it('does not render again and again if componentWillReceiveProps updates while a boundary waits', async () => {
+    let renderCount = 0;
+    class Older extends React.Component {
+      state = {step: 0};
+      UNSAFE_componentWillReceiveProps({value}) {
+        this.setState({step: value * 2});
+      }
+      render() {
+        if (++renderCount > 20) {
+          throw new Error('It renders again and again');
+        }
+        return <span prop={'Older ' + this.state.step} />;
+      }
+    }
+    let resolve;
+    const promise = new Promise(_resolve => (resolve = _resolve));
+    const Waits = () => <span prop={React.use(promise)} />;
+    const App = ({value}) => (
+      <>
+        <Older value={value} />
+        {value === 0 ? null : (
+          <Suspense key={value} fallback={<Waits />}>
+            <Waits />
+          </Suspense>
+        )}
+      </>
+    );
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App value={0} />));
+    renderCount = 0;
+    await act(() => root.render(<App value={1} />));
+    expect(renderCount).toBeLessThan(5);
+    expect(root).toMatchRenderedOutput(<span prop="Older 0" />);
+    await act(() => resolve('Content'));
+    expect(root).toMatchRenderedOutput(
+      <>
+        <span prop="Older 2" />
+        <span prop="Content" />
+      </>,
+    );
+  });
+
+  it('keeps an update after componentWillReceiveProps threw in a render that never committed', async () => {
+    let instance;
+    class Boundary extends React.Component {
+      state = {error: null};
+      static getDerivedStateFromError(error) {
+        return {error};
+      }
+      render() {
+        return this.state.error === null ? this.props.children : 'Error';
+      }
+    }
+    class Older extends React.Component {
+      state = {step: 0};
+      UNSAFE_componentWillReceiveProps({value}) {
+        if (value === 1) {
+          throw new Error('It failed');
+        }
+      }
+      render() {
+        instance = this;
+        return <span prop={'Older ' + this.state.step} />;
+      }
+    }
+    const never = new Promise(() => {});
+    const Waits = ({value}) => {
+      if (value === 1) {
+        React.use(never);
+      }
+      return null;
+    };
+    const App = ({value}) => (
+      <>
+        <Boundary>
+          <Older value={value} />
+        </Boundary>
+        <Waits value={value} />
+      </>
+    );
+    const root = ReactNoop.createRoot();
+    await act(() => root.render(<App value={0} />));
+    await act(() => startTransition(() => root.render(<App value={1} />)));
+    expect(root).toMatchRenderedOutput(<span prop="Older 0" />);
+    await act(() => instance.setState({step: 1}));
+    expect(root).toMatchRenderedOutput(<span prop="Older 1" />);
+  });
+
+  it('updates one of many rows whose componentWillReceiveProps updates', async () => {
+    let renderCount = 0;
+    class Row extends React.Component {
+      state = {double: 0};
+      UNSAFE_componentWillReceiveProps({value}) {
+        this.setState({double: value * 2});
+      }
+      shouldComponentUpdate({value}) {
+        return value !== this.props.value;
+      }
+      render() {
+        renderCount++;
+        return <span prop={this.props.value + ' ' + this.state.double} />;
+      }
+    }
+    const root = ReactNoop.createRoot();
+    const render = values =>
+      act(() =>
+        root.render(values.map((value, i) => <Row key={i} value={value} />)),
+      );
+    const values = Array.from({length: 20}, () => 0);
+    await render(values);
+    renderCount = 0;
+    values[7] = 3;
+    await render(values);
+    expect(renderCount).toBe(1);
+    values[7] = 4;
+    await render(values);
+    expect(root.getChildren().map(({prop}) => prop)).toEqual(
+      values.map((value, i) => (i === 7 ? '4 8' : '0 0')),
+    );
+  });
 });
