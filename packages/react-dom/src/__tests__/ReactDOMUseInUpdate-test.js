@@ -63,6 +63,46 @@ describe('use in an update', () => {
     return container.firstChild.innerHTML;
   }
 
+  // It's there after React looked at it a few times, so also while React still renders.
+  function createPromiseThatArrivesAfter(looks, value) {
+    const listeners = [];
+    return {
+      value,
+      get status() {
+        return looks-- > 0 ? 'pending' : 'fulfilled';
+      },
+      set status(status) {},
+      then(resolve) {
+        listeners.push(resolve);
+      },
+      arrive() {
+        looks = 0;
+        listeners.splice(0).forEach(resolve => resolve(value));
+      },
+    };
+  }
+
+  [1, 2, 3, 4, 5, 6].forEach(looks => {
+    it(`gets the right data if it updates itself, after ${looks} looks`, async () => {
+      const first = createPromiseThatArrivesAfter(looks, 'first');
+      const promises = [first, 'second', 'third'].map(it =>
+        typeof it === 'string'
+          ? {status: 'fulfilled', value: it, then() {}}
+          : it,
+      );
+      function Data() {
+        const [index, setIndex] = React.useState(0);
+        if (index < 2) {
+          setIndex(index + 1);
+        }
+        return `${index} ${React.use(promises[index])}`;
+      }
+      await show(Data);
+      await act(() => first.arrive());
+      expect(container.innerHTML).toBe('<div>2 third</div>');
+    });
+  });
+
   const HOOKS = {
     useState: () => React.useState('state')[0],
     useMemo: () => React.useMemo(() => 'memo', []),
