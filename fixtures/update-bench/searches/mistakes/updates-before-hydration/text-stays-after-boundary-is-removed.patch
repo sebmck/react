@@ -1,14 +1,14 @@
 diff --git a/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js b/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
-index f2b0e6d466..30ef424e5b 100644
+index 6e10f39522..941cca3011 100644
 --- a/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
 +++ b/packages/react-dom-bindings/src/client/ReactFiberConfigDOM.js
-@@ -1269,7 +1269,9 @@ function clearHydrationBoundary(
-   const nodes = getNodesOfHydrationBoundary(hydrationInstance);
+@@ -1288,7 +1288,9 @@ function clearHydrationBoundary(
    for (let i = 0; i < nodes.length; i++) {
-     const node = nodes[i];
--    parentInstance.removeChild(node);
+     const node: any = nodes[i];
+     // It can be in another place by now, or gone.
+-    node.remove();
 +    if (node.nodeType !== TEXT_NODE) {
-+      parentInstance.removeChild(node);
++      node.remove();
 +    }
      if (node.nodeType === COMMENT_NODE) {
        // If a preamble contribution marker is found within the bounds of this boundary,
