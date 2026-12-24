@@ -1656,8 +1656,6 @@ function updateHostComponent(
     hydration.tryToClaimNextHydratableInstance(workInProgress);
   }
 
-  pushHostContext(workInProgress);
-
   const type = workInProgress.type;
   const nextProps = workInProgress.pendingProps;
   const prevProps = current !== null ? current.memoizedProps : null;
@@ -1678,6 +1676,19 @@ function updateHostComponent(
   }
 
   const memoizedState = workInProgress.memoizedState;
+  if (
+    nextChildren === null &&
+    memoizedState === null &&
+    current !== null &&
+    current.child === null
+  ) {
+    // A text-only update has no descendants to receive a host context.
+    markRef(current, workInProgress);
+    workInProgress.child = null;
+    return null;
+  }
+
+  pushHostContext(workInProgress);
   if (memoizedState !== null) {
     // This fiber has been upgraded to a stateful component. The only way
     // happens currently is for form actions. We use hooks to track the

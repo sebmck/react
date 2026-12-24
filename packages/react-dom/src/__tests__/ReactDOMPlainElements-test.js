@@ -52,6 +52,36 @@ describe('ReactDOMPlainElements', () => {
     expect(Array.from(container.querySelectorAll('*'))).toEqual(nodes);
   });
 
+  it('updates a static label when its text, attributes or ref change', async () => {
+    const root = ReactDOMClient.createRoot(container);
+    const ref = React.createRef();
+    const render = (label, count) =>
+      act(() =>
+        root.render(
+          <div>
+            {label}
+            <i>{count}</i>
+          </div>,
+        ),
+      );
+    await render(<b>Count</b>, 1);
+    const node = container.querySelector('b');
+    await render(<b>Count</b>, 2);
+    expect(container.textContent).toBe('Count2');
+    await render(<b title="Total">Count</b>, 3);
+    expect(node.title).toBe('Total');
+    await render(<b>Count</b>, 4);
+    expect(node.hasAttribute('title')).toBe(false);
+    await render(<b ref={ref}>Count</b>, 5);
+    expect(ref.current).toBe(node);
+    await render(<b>Sum</b>, 6);
+    expect(ref.current).toBe(null);
+    expect(node.textContent).toBe('Sum');
+    await render(<b />, 7);
+    expect(node.textContent).toBe('');
+    expect(container.querySelector('b')).toBe(node);
+  });
+
   it('keeps the nodes when the number of children changes', async () => {
     function List({items, isBold}) {
       return (
