@@ -228,6 +228,7 @@ import {
 import {
   commitFragmentInstanceDeletionEffects,
   commitFragmentInstanceInsertionEffects,
+  hasFragmentInstance,
 } from './ReactFiberFragmentInstance';
 import {
   trackEnterViewTransitions,
@@ -1095,10 +1096,26 @@ function recursivelyTraverseDeletionEffects(
   nearestMountedAncestor: Fiber,
   parent: Fiber,
 ) {
-  // TODO: Use a static flag to skip trees that don't have unmount effects
+  const canSkip =
+    hostParent === null &&
+    !isDevToolsPresent &&
+    !offscreenSubtreeWasHidden &&
+    (!hasFragmentInstance || parent.tag === HostComponent);
+  if (
+    canSkip &&
+    (parent.subtreeFlags & (LayoutStatic | PortalStatic)) === NoFlags
+  ) {
+    return;
+  }
   let child = parent.child;
   while (child !== null) {
-    commitDeletionEffectsOnFiber(finishedRoot, nearestMountedAncestor, child);
+    if (
+      !canSkip ||
+      ((child.flags | child.subtreeFlags) & (LayoutStatic | PortalStatic)) !==
+        NoFlags
+    ) {
+      commitDeletionEffectsOnFiber(finishedRoot, nearestMountedAncestor, child);
+    }
     child = child.sibling;
   }
 }
@@ -4274,8 +4291,12 @@ function commitPassiveUnmountEffectsInsideOfDeletedTree_begin(
     const fiber = nextEffect;
 
     // Deletion effects fire in parent -> child order
-    // TODO: Check if fiber has a PassiveStatic flag
-    commitPassiveUnmountInsideDeletedTreeOnFiber(fiber, nearestMountedAncestor);
+    if ((fiber.flags & PassiveStatic) !== NoFlags) {
+      commitPassiveUnmountInsideDeletedTreeOnFiber(
+        fiber,
+        nearestMountedAncestor,
+      );
+    }
 
     const child = fiber.child;
     // TODO: Only traverse subtree if it has a PassiveStatic flag.

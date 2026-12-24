@@ -56,9 +56,9 @@ import {
 import {
   getPublicInstance,
   createViewTransitionInstance,
-  createFragmentInstance,
   prepareForCallback,
 } from './ReactFiberConfig';
+import {createFragmentInstanceForFiber} from './ReactFiberFragmentInstance';
 import {
   captureCommitPhaseError,
   setIsRunningInsertionEffect,
@@ -753,7 +753,7 @@ function commitAttachRef(finishedWork: Fiber) {
       case Fragment: {
         const instance: null | FragmentInstanceType = finishedWork.stateNode;
         if (instance === null) {
-          finishedWork.stateNode = createFragmentInstance(finishedWork);
+          finishedWork.stateNode = createFragmentInstanceForFiber(finishedWork);
         }
         instanceToUse = finishedWork.stateNode;
         break;

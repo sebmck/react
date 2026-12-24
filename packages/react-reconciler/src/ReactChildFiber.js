@@ -869,10 +869,12 @@ function reconcileChildrenArray(
   let existingChildren = null;
   let lastPlacedIndex = 0;
   for (let newIdx = 0; newIdx < newChildren.length; newIdx++) {
-    const prevDebugInfo = currentDebugInfo;
+    const prevDebugInfo = __DEV__ ? currentDebugInfo : null;
     const child = resolveChild(returnFiber, newChildren[newIdx], false);
     if (child === null) {
-      currentDebugInfo = prevDebugInfo;
+      if (__DEV__) {
+        currentDebugInfo = prevDebugInfo;
+      }
       continue;
     }
     let current: Fiber | null = null;
@@ -906,8 +908,8 @@ function reconcileChildrenArray(
       }
     }
     const newFiber = updateChild(returnFiber, current, child, lanes);
-    currentDebugInfo = prevDebugInfo;
     if (__DEV__) {
+      currentDebugInfo = prevDebugInfo;
       // A new list could have many of them, and each one would warn.
       if (!isMounting && isFragmentType(child.type)) {
         validateFragmentProps(child, newFiber, returnFiber);
@@ -1154,8 +1156,11 @@ function createChildFibers(
   trackSideEffects: boolean,
 ): Fiber | null {
   shouldTrackSideEffects = trackSideEffects;
-  const prevDebugInfo = currentDebugInfo;
-  currentDebugInfo = null;
+  let prevDebugInfo: null | ReactDebugInfo = null;
+  if (__DEV__) {
+    prevDebugInfo = currentDebugInfo;
+    currentDebugInfo = null;
+  }
   try {
     // This indirection only exists so we can reset `thenableState` at the end.
     // It should get inlined by Closure.
@@ -1169,11 +1174,18 @@ function createChildFibers(
     thenableState = null;
     // Don't bother to reset `thenableIndexCounter` to 0 because it always gets
     // set at the beginning.
-    return mayReuseMountedChildren(returnFiber)
+    const result = mayReuseMountedChildren(returnFiber)
       ? reuseMountedChildren(returnFiber, firstChildFiber)
       : firstChildFiber;
+    if (__DEV__) {
+      currentDebugInfo = prevDebugInfo;
+    }
+    return result;
   } catch (x) {
     if (x === SuspenseException || x === SuspenseActionException) {
+      if (__DEV__) {
+        currentDebugInfo = prevDebugInfo;
+      }
       // Suspense exceptions need to read the current suspended state before
       // yielding and replay it using the same sequence so this trick doesn't
       // work here.
@@ -1187,6 +1199,7 @@ function createChildFibers(
     throwFiber.return = returnFiber;
     if (__DEV__) {
       const debugInfo = (throwFiber._debugInfo = currentDebugInfo);
+      currentDebugInfo = prevDebugInfo;
       // Conceptually the error's owner should ideally be captured when the
       // Error constructor is called but we don't override them to capture our
       // `owner`. So instead, we use the nearest parent as the owner/task of the
@@ -1208,8 +1221,6 @@ function createChildFibers(
       }
     }
     return throwFiber;
-  } finally {
-    currentDebugInfo = prevDebugInfo;
   }
 }
 
