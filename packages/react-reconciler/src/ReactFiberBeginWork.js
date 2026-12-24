@@ -534,13 +534,9 @@ function updateMemoComponent(
     return child;
   }
   const currentChild = current.child as any as Fiber; // This is always exactly one child
-  const hasScheduledUpdateOrContext = checkScheduledUpdateOrContext(
-    current,
-    renderLanes,
-  );
   if (
-    !hasScheduledUpdateOrContext &&
-    (workInProgress.flags & PerformedWork) === NoFlags
+    (workInProgress.flags & PerformedWork) === NoFlags &&
+    !checkScheduledUpdateOrContext(current, renderLanes)
   ) {
     // This will be the props with resolved defaultProps,
     // unlike current.memoizedProps which will be the unresolved ones.
@@ -576,7 +572,13 @@ function updateSimpleMemoComponent(
   // TODO: current can be non-null here even if the component
   // hasn't yet mounted. This happens when the inner render suspends.
   // We'll need to figure out if this is fine or can cause issues.
-  if (current !== null && (workInProgress.flags & PerformedWork) === NoFlags) {
+  if (
+    current !== null &&
+    (workInProgress.flags & PerformedWork) === NoFlags &&
+    // With the same props, beginWork already checked for a scheduled
+    // update or a changed context. A capture can also force a second pass.
+    (didReceiveUpdate || (workInProgress.flags & DidCapture) !== NoFlags)
+  ) {
     const prevProps = current.memoizedProps;
     if (
       shallowEqual(prevProps, nextProps) &&
