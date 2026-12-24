@@ -268,6 +268,56 @@ describe('ReactFlightDOMEdge', () => {
     });
   }
 
+  it('never gives a request what another one has cached', async () => {
+    const {AsyncLocalStorage} = require('async_hooks');
+    const user = new AsyncLocalStorage();
+    const reads = [];
+    const read = ReactServer.cache(key => {
+      const value = user.getStore() + key;
+      reads.push(value);
+      return value;
+    });
+    const gates = [];
+    const load = ReactServer.cache(async () => {
+      const before = read(1);
+      await new Promise(resolve => gates.push(resolve));
+      return [before, read(1), read(2)].join();
+    });
+    async function Late() {
+      return <b>{await load()}</b>;
+    }
+    function App() {
+      return (
+        <main title={read(1)}>
+          <Late />
+          <Late />
+        </main>
+      );
+    }
+    const render = id =>
+      user.run(id, () =>
+        readResult(ReactServerDOMServer.renderToReadableStream(<App />, null)),
+      );
+
+    const requests = [];
+    await serverAct(() => {
+      requests.push(render('A'), render('B'));
+    });
+    // One more comes while the first two wait, and they end in another order.
+    await serverAct(() => {
+      requests.push(render('C'));
+    });
+    expect(gates.length).toBe(3);
+    await serverAct(() => gates.reverse().forEach(resolve => resolve()));
+    const results = await Promise.all(requests);
+    ['A', 'B', 'C'].forEach((id, i) => {
+      const shown = results[i].match(/[ABC][12]/g);
+      expect(new Set(shown)).toEqual(new Set([id + 1, id + 2]));
+    });
+    // Each of them reads everything once, also after it waited.
+    expect(reads.sort()).toEqual(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
+  });
+
   it('should allow an alternative module mapping to be used for SSR', async () => {
     function ClientComponent() {
       return <span>Client Component</span>;
