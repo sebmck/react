@@ -594,14 +594,15 @@ export function renderWithHooks<Props, SecondArg>(
     workInProgress.lanes = NoLanes;
   }
 
-  // The following should have already been reset
-  // currentHook = null;
-  // workInProgressHook = null;
-
-  // didScheduleRenderPhaseUpdate = false;
-  // localIdCounter = 0;
-  // thenableIndexCounter = 0;
-  // thenableState = null;
+  // This is for all components and roots. Usually it's reset already, but not if one threw and
+  // there was no room on the stack to handle that.
+  currentHook = null;
+  workInProgressHook = null;
+  didScheduleRenderPhaseUpdate = false;
+  didScheduleRenderPhaseUpdateDuringThisPass = false;
+  localIdCounter = 0;
+  thenableIndexCounter = 0;
+  thenableState = null;
 
   // In Strict Mode, during development, user functions are double invoked to
   // help detect side effects. The logic for how this is implemented for in

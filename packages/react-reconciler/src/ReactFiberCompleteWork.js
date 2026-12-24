@@ -154,6 +154,7 @@ import {
   hydration,
 } from './ReactFiberHydrationContext';
 import {
+  isRenderingAdded,
   renderHasNotSuspendedYet,
   getRenderTargetTime,
   shouldRemainOnPreviousScreen,
@@ -1791,7 +1792,7 @@ function completeWork(
             workInProgress.flags |= Hydrating;
           }
         } else if (
-          !createsInstancesLater ||
+          !isRenderingAdded ||
           // Whether it's loaded is up to its instance. See canRenderAdded.
           maySuspendCommit(type, newProps)
         ) {
@@ -1840,7 +1841,7 @@ function completeWork(
         const wasHydrated = popHydrationState(workInProgress);
         if (wasHydrated) {
           hydration.prepareToHydrateHostTextInstance(workInProgress);
-        } else if (!createsInstancesLater) {
+        } else if (!isRenderingAdded) {
           createOwnInstance(
             workInProgress,
             getHostContext(),
@@ -1860,15 +1861,6 @@ function completeWork(
     default:
       return completeRareWork(current, workInProgress, renderLanes);
   }
-}
-
-// While an update adds something, its instances are created once all of it has rendered. Then
-// the processor doesn't go back and forth between the two for each element, which takes up to
-// 14% longer when a whole page is added, with as many instructions.
-let createsInstancesLater = false;
-
-export function setCreatesInstancesLater(createsLater: boolean): void {
-  createsInstancesLater = createsLater;
 }
 
 // What an element threw when it was created below. The normal loop throws it again instead of

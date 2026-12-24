@@ -2524,6 +2524,79 @@ describe('ReactDOMDirectUpdates', () => {
     await act(() => otherRoot.unmount());
   });
 
+  // The first thing that React does with an error in something that's added is to look its fiber
+  // up in a set. Here, that throws once, as if there was no room for the call.
+  it('can still add something if there was no room to handle an error', async () => {
+    const error = new Error('Only once');
+    const noRoom = new RangeError('Maximum call stack size exceeded');
+    let hasThrown = false;
+    let hasFailed = false;
+    const Failing = () => {
+      const [, setState] = React.useState(0);
+      if (!hasThrown) {
+        hasThrown = true;
+        setState(1);
+        throw error;
+      }
+      return <i>added</i>;
+    };
+    let setCount;
+    const App = () => {
+      const [count, _setCount] = React.useState(0);
+      setCount = _setCount;
+      return (
+        <main>
+          <b>{count}</b>
+          {count > 0 && (
+            <p>
+              <Failing />
+            </p>
+          )}
+          {count > 1 && <u>last</u>}
+        </main>
+      );
+    };
+    const causes = [];
+    await act(() => root.unmount());
+    root = ReactDOMClient.createRoot(container, {
+      onRecoverableError: recovered => causes.push(recovered.cause),
+    });
+    await act(() => root.render(<App />));
+    const has = Set.prototype.has;
+    // eslint-disable-next-line no-extend-native
+    Set.prototype.has = function (value) {
+      if (hasThrown && !hasFailed && value !== null && value.type === Failing) {
+        hasFailed = true;
+        throw noRoom;
+      }
+      return has.call(this, value);
+    };
+    try {
+      await act(() => setCount(1));
+    } finally {
+      // eslint-disable-next-line no-extend-native
+      Set.prototype.has = has;
+    }
+    expect(hasFailed).toBe(true);
+    expect(container.textContent).toBe('1added');
+    expect(causes.filter(it => it !== error && it !== noRoom)).toEqual([]);
+
+    const otherContainer = document.createElement('div');
+    const otherRoot = ReactDOMClient.createRoot(otherContainer);
+    let renders = 0;
+    const Other = () => {
+      renders++;
+      return <b>{React.useState('other')[0]}</b>;
+    };
+    await act(() => otherRoot.render(<Other />));
+    expect(otherContainer.textContent).toBe('other');
+    // It isn't rendered again because of the other component's update.
+    expect(renders).toBe(1);
+    await act(() => setCount(2));
+    expect(container.textContent).toBe('2addedlast');
+    await act(() => otherRoot.unmount());
+  });
+
   // Comparing stops after 200 nodes, and continues with an empty stack. Every level has two.
   it('updates chains that grow and shrink around the depth where it needs a fiber', async () => {
     const Context = React.createContext(0);

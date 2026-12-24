@@ -247,11 +247,7 @@ import {
   isInRowOfSuspenseList,
 } from './ReactFiberBeginWork';
 import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
-import {
-  completeWork,
-  createInstancesOfAdded,
-  setCreatesInstancesLater,
-} from './ReactFiberCompleteWork';
+import {completeWork, createInstancesOfAdded} from './ReactFiberCompleteWork';
 import {unwindWork, unwindInterruptedWork} from './ReactFiberUnwindWork';
 import {
   throwException,
@@ -4027,6 +4023,11 @@ function canRenderAdded(fiber: Fiber, canRenderNow: boolean): boolean {
   }
 }
 
+// While an update adds something, its instances are created once all of it has rendered. Then
+// the processor doesn't go back and forth between the two for each element, which takes up to
+// 14% longer when a whole page is added, with as many instructions.
+export let isRenderingAdded: boolean = false;
+
 // Renders something that an update adds, while its parent is compared. Returns false if it
 // needs a parent with a fiber. It's like the normal loop, but nothing in here can pause, so
 // only this function has to know where it is.
@@ -4042,7 +4043,7 @@ export function renderAdded(
   let unit: Fiber = added;
   // The closest one that began and isn't complete.
   let begun: Fiber | null = null;
-  setCreatesInstancesLater(true);
+  isRenderingAdded = true;
   try {
     while (true) {
       if (!canRenderAdded(unit, canRenderNow)) {
@@ -4072,8 +4073,10 @@ export function renderAdded(
     keepFailure(unit, thrownValue);
     resetHooksAfterThrow();
     resetSuspendedWorkLoopOnUnwind(unit);
+  } finally {
+    // This is for all roots. If the stack is full, the calls above can throw too.
+    isRenderingAdded = false;
   }
-  setCreatesInstancesLater(false);
   const didRender = begun === null;
   while (begun !== null && begun !== parent) {
     unwindInterruptedWork(null, begun, workInProgressRootRenderLanes);

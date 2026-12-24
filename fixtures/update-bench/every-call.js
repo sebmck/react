@@ -11,11 +11,10 @@
 //   IN_A_ROW=1,2          How many calls throw, one row for each.
 //
 // An error that React reports isn't a mistake, and the page may stay as it was until the next
-// update. What it still finds, and what was so before it was written:
+// update. What it still finds:
 // - A few calls that put the namespace of an added element on the stack, or take it off, leave
 //   the wrong one.
-// - If there's no room to handle an error in something that's added, no root can add anything
-//   anymore. That needs two or more in a row.
+// - Two calls that take new updates into the state lose one. React today does at more of them.
 
 const fs = require('fs');
 const path = require('path');
