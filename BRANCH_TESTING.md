@@ -113,7 +113,8 @@ A test that failed in a round only with this branch ran again and again with bot
 - **Maputnik:** a timer in its map closes a popup after a second, sometimes before the test does. That happened in 29 of 100 runs with React today, and in 28 of 100 with this branch. Two others only ran out of time, because the server was busy.
 - **Docusaurus:** a file was preloaded twice in [release 24](https://github.com/sebmck/react/releases/tag/one-update-path-d14eb92c8e), and 2 tests noticed. That's fixed since [release 25](https://github.com/sebmck/react/releases/tag/one-update-path-12fbc1dd67).
 - **Gutenberg:** its tests ask for old names of the pages, so we changed those. It has no screenshots to compare with, so React today made them.
-- **Not covered:** Firefox, Safari's engine, and development.
+- **Firefox and Safari's engine:** nothing fails only with release 26 in three rounds each. Docusaurus passes 289 of 291 in Firefox and 282 of 291 in Safari's engine, where nine pages are too tall for a screenshot. Its tests also fail if a browser complains that there's no network, so we let them ignore that. Maputnik passes 238 of 242 in Safari's engine. It needs WebGL2, which Firefox doesn't have on our servers.
+- **Not covered:** Actual and Gutenberg in Firefox and Safari's engine, and development.
 
 ## Which features are used
 
