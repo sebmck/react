@@ -1068,7 +1068,7 @@ This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-pat
 
 This is [release 23](https://github.com/sebmck/react/releases/tag/one-update-path-63677c336f) against React’s `main` at b8346a2.
 
-**Moving the mouse takes much more than React's part.** The two rows above leave out what the browser needs, and a script sends the events. With a real mouse and the browser's work, each new element under it takes 105 to 132 µs in Chromium with release 26, and 153 to 161 with React today. So that's 1.2 to 1.5 times as fast, not 2.8. In Firefox, it's 171 to 205 instead of 216 to 225. If a script sends the events there and every element has `onMouseEnter`, release 26 is about 20% slower than React today. That's from 15 rounds in Chromium and 9 in Firefox on our server. We don't have numbers for Safari's engine yet.
+**Moving the mouse takes much more than React's part.** The two rows above leave out what the browser needs, and a script sends the events. With a real mouse and the browser's work, each new element under it takes 105 to 132 µs in Chromium with release 26, and 153 to 161 with React today. So that's 1.2 to 1.5 times as fast, not 2.8. In Firefox, it's 171 to 205 instead of 216 to 225. If a script sends the events there and every element has `onMouseEnter`, release 26 is about 20% slower than React today. In Safari's engine, a real mouse takes 105 to 131 µs instead of 150 to 161, so it's 1.2 to 1.5 times as fast there too. That's from 15 rounds in Chromium and WebKit, and 9 in Firefox, on our server.
 
 **An ordinary app on a slow processor: until people see it**
 
