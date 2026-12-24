@@ -1266,6 +1266,69 @@ describe('ReactDOMViewTransition', () => {
       }
     });
 
+    it.each(['100px', '80px'])(
+      'omits redundant keyframe properties when the underlying width is %s',
+      async width => {
+        const pseudoElement = '::view-transition-group(card)';
+        const size = {width: '100px', height: '20px'};
+        const writes = [];
+        Element.prototype.getAnimations = () => [
+          {
+            cancel() {},
+            effect: {
+              target: document.documentElement,
+              pseudoElement,
+              getKeyframes: () => [
+                {...size, offset: 0, transform: 'none'},
+                {...size, offset: 0.5, transform: 'scale(2)'},
+                {...size, offset: 1, opacity: '1'},
+              ],
+              setKeyframes(frames) {
+                // Capture each write before React can restore the dimensions.
+                writes.push(frames.map(frame => ({...frame})));
+              },
+            },
+          },
+        ];
+        const originalGetComputedStyle = window.getComputedStyle;
+        window.getComputedStyle = (node, pseudo) =>
+          pseudo === pseudoElement
+            ? {width, height: size.height}
+            : originalGetComputedStyle(node, pseudo);
+        try {
+          const root = ReactDOMClient.createRoot(container);
+          await act(() => {
+            startTransition(() => {
+              root.render(
+                <ViewTransition name="card">
+                  <p>Card</p>
+                </ViewTransition>,
+              );
+            });
+          });
+        } finally {
+          window.getComputedStyle = originalGetComputedStyle;
+        }
+
+        // An absent property and one set to undefined animate differently.
+        expect(writes[0]).toStrictEqual([
+          {offset: 0},
+          {offset: 0.5, transform: 'scale(2)'},
+          {offset: 1, opacity: '1'},
+        ]);
+        if (width === size.width) {
+          expect(writes).toHaveLength(1);
+        } else {
+          expect(writes).toHaveLength(2);
+          expect(writes[1]).toStrictEqual([
+            {...size, offset: 0},
+            {offset: 0.5, transform: 'scale(2)'},
+            {...size, offset: 1, opacity: '1'},
+          ]);
+        }
+      },
+    );
+
     it('keeps the overlay of a transition in the top left corner of the page', async () => {
       const keyframesOf = {};
       const mockAnimate = Element.prototype.animate;

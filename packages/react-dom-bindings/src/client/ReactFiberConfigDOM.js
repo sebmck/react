@@ -2227,6 +2227,36 @@ function getPendingNavigation(ownerDocument: any): any {
     : null;
 }
 
+// Web Animations distinguishes an absent property from an explicit value.
+// Copy just the properties to animate, keeping the order from getKeyframes().
+function filterKeyframes(
+  keyframes: Array<any>,
+  isGesture: boolean,
+  omitDimensions: boolean,
+): void {
+  for (let i = 0; i < keyframes.length; i++) {
+    const source = keyframes[i];
+    const frame: any = {};
+    for (const name in source) {
+      if (!hasOwn(source, name)) {
+        continue;
+      }
+      const value = source[name];
+      if (
+        // Gestures use linear easing. Chrome may return unanimated sizes as "auto".
+        (isGesture && (name === 'easing' || name === 'computedOffset')) ||
+        ((name === 'width' || name === 'height') &&
+          (omitDimensions || (isGesture && value === 'auto'))) ||
+        (name === 'transform' && value === 'none')
+      ) {
+        continue;
+      }
+      frame[name] = value;
+    }
+    keyframes[i] = frame;
+  }
+}
+
 export function startViewTransition(
   suspendedState: null | SuspendedState,
   rootContainer: Container,
@@ -2396,12 +2426,6 @@ export function startViewTransition(
               unchangedDimensions = false;
               break;
             }
-            // We're clearing the keyframes in case we are going to apply the optimization.
-            delete keyframe.width;
-            delete keyframe.height;
-            if (keyframe.transform === 'none') {
-              delete keyframe.transform;
-            }
           }
           if (
             unchangedDimensions &&
@@ -2409,6 +2433,7 @@ export function startViewTransition(
             height !== undefined
           ) {
             // Replace the keyframes with ones that don't animate the width/height.
+            filterKeyframes(keyframes, false, true);
             // $FlowFixMe[incompatible-type]
             effect.setKeyframes(keyframes);
             // Read back the new animation to see what the underlying width/height of the pseudo-element was.
@@ -2553,9 +2578,6 @@ function animateGesture(
   let unchangedDimensions = true;
   for (let i = 0; i < keyframes.length; i++) {
     const keyframe = keyframes[i];
-    // Delete any easing since we always apply linear easing to gestures.
-    delete keyframe.easing;
-    delete keyframe.computedOffset;
     const w = keyframe.width;
     if (width === undefined) {
       width = w;
@@ -2568,19 +2590,8 @@ function animateGesture(
     } else if (height !== h) {
       unchangedDimensions = false;
     }
-    // Chrome returns "auto" for width/height which is not a valid value to
-    // animate to. Similarly, transform: "none" is actually lack of transform.
-    if (keyframe.width === 'auto') {
-      delete keyframe.width;
-    }
-    if (keyframe.height === 'auto') {
-      delete keyframe.height;
-    }
-    if (keyframe.transform === 'none') {
-      delete keyframe.transform;
-    }
     if (moveAllFramesIntoViewport) {
-      if (keyframe.transform == null) {
+      if (keyframe.transform == null || keyframe.transform === 'none') {
         // If a transform is not explicitly specified to override the auto
         // generated one on the pseudo element, then we need to adjust it to
         // put it back into the viewport. We don't know the offset relative to
@@ -2608,24 +2619,21 @@ function animateGesture(
       }
     }
   }
+  let omitDimensions = false;
+  if (unchangedDimensions && width !== undefined && height !== undefined) {
+    // Read the underlying width/height of the pseudo-element. The previous animation
+    // should have already been cancelled so we should observe the underlying element.
+    const computedStyle = getComputedStyle(targetElement, pseudoElement);
+    omitDimensions =
+      computedStyle.width === width && computedStyle.height === height;
+  }
+  filterKeyframes(keyframes, true, omitDimensions);
   if (moveFirstFrameIntoViewport) {
     // If this is the generated animation that does a FLIP matrix translation
     // from the old position, we need to adjust it from the out of viewport
     // position. If this is going from old to new it only applies to first
     // keyframe. Otherwise it applies to every keyframe.
     moveOldFrameIntoViewport(keyframes[0]);
-  }
-  if (unchangedDimensions && width !== undefined && height !== undefined) {
-    // Read the underlying width/height of the pseudo-element. The previous animation
-    // should have already been cancelled so we should observe the underlying element.
-    const computedStyle = getComputedStyle(targetElement, pseudoElement);
-    if (computedStyle.width === width && computedStyle.height === height) {
-      for (let i = 0; i < keyframes.length; i++) {
-        const keyframe = keyframes[i];
-        delete keyframe.width;
-        delete keyframe.height;
-      }
-    }
   }
 
   // TODO: Reverse the reverse if the original direction is reverse.
