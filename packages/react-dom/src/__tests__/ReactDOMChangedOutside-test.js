@@ -736,6 +736,191 @@ describe('ReactDOMChangedOutside', () => {
     expect(getText()).toBe('two lateend');
   });
 
+  describe('without the comments of a boundary that is not hydrated yet', () => {
+    const removeComments = (element, pattern) => {
+      const walker = document.createTreeWalker(
+        element,
+        NodeFilter.SHOW_COMMENT,
+      );
+      const comments = [];
+      while (walker.nextNode()) {
+        comments.push(walker.currentNode);
+      }
+      comments
+        .filter(comment => pattern.test(comment.data))
+        .forEach(comment => comment.remove());
+    };
+    const changes = {
+      nothing: () => {},
+      'the translator of Firefox': translators.Firefox,
+      'an extension that removes comments': element =>
+        removeComments(element, /^/),
+      'an extension that removes the last comment': element =>
+        removeComments(element, /^\/[$&]$/),
+    };
+
+    // Each update goes from `before` to `after`. The boundary is in both, or only in the first.
+    const updates = {
+      'removes it': [
+        late => ['start', late, <u>end</u>],
+        () => ['start', null, <u>end</u>],
+      ],
+      'changes what is in it': [
+        (late, create) => ['start', create(0), <u>end</u>],
+        (late, create) => ['start', create(1), <u>end</u>],
+      ],
+      'inserts before it': [
+        late => ['start', null, late, <u>end</u>],
+        late => ['start', <i>new</i>, late, <u>end</u>],
+      ],
+      'changes a text next to it': [
+        late => ['start', late, <u>end</u>],
+        late => ['changed', late, <u>end</u>],
+      ],
+      'hides and shows it': [
+        late => [
+          <React.Activity mode="visible">{late}</React.Activity>,
+          <u>end</u>,
+        ],
+        late => [
+          <React.Activity mode="hidden">{late}</React.Activity>,
+          <u>end</u>,
+        ],
+        late => [
+          <React.Activity mode="visible">{late}</React.Activity>,
+          <u>end</u>,
+        ],
+      ],
+      // Only its code arrives.
+      'does not come': [late => ['start', late, <u>end</u>]],
+    };
+
+    async function run(kind, change, steps) {
+      let isClient = false;
+      let resolve;
+      const promise = new Promise(r => (resolve = r));
+      function Late({count}) {
+        if (isClient) {
+          React.use(promise);
+        }
+        return <b>late {count}</b>;
+      }
+      const create = count =>
+        kind === 'Suspense' ? (
+          <Suspense fallback="waits">
+            <Late count={count} />
+            tail
+          </Suspense>
+        ) : (
+          <React.Activity>
+            <Late count={count} />
+            tail
+          </React.Activity>
+        );
+      const late = create(0);
+      const elements = steps.map(step =>
+        React.createElement('p', null, ...step(late, create)),
+      );
+      const element = document.createElement('div');
+      document.body.appendChild(element);
+      element.innerHTML = ReactDOMServer.renderToString(elements[0]);
+      isClient = true;
+      let testRoot;
+      await act(() => {
+        testRoot = ReactDOMClient.hydrateRoot(element, elements[0], {
+          onRecoverableError() {},
+        });
+      });
+      // Something that isn't from the server or from React.
+      element.firstChild.appendChild(document.createElement('hr'));
+      change(element);
+      const texts = [];
+      const readText = () =>
+        texts.push(element.textContent.replace(/[[\]]/g, ''));
+      for (let i = 1; i < elements.length; i++) {
+        await act(() => testRoot.render(elements[i]));
+        readText();
+      }
+      await act(() => resolve());
+      readText();
+      await act(() => testRoot.render(<p>{[<b key="b">done</b>, ' text']}</p>));
+      readText();
+      expect(element.querySelectorAll('hr').length).toBe(1);
+      await act(() => testRoot.unmount());
+      element.remove();
+      return texts;
+    }
+
+    it.each([false, true])(
+      'removes what the server has shown after React looked (in another one: %s)',
+      async isNested => {
+        const never = new Promise(() => {});
+        const Late = () => React.use(never);
+        const late = (
+          <Suspense fallback={<i>waits</i>}>
+            <Late />
+          </Suspense>
+        );
+        const App = ({isThere}) => (
+          <p>
+            start
+            {isThere && (isNested ? <Suspense>{late}</Suspense> : late)}
+            <u>end</u>
+          </p>
+        );
+        const element = document.createElement('div');
+        document.body.appendChild(element);
+        const inner =
+          '<!--$?--><template id="B:0"></template><i>waits</i><!--/$-->';
+        element.innerHTML = `<p>start${
+          isNested ? `<!--$-->${inner}<!--/$-->` : inner
+        }<u>end</u></p>`;
+        jest.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
+        let testRoot;
+        await act(() => {
+          testRoot = ReactDOMClient.hydrateRoot(
+            element,
+            <App isThere={true} />,
+            {onRecoverableError() {}},
+          );
+        });
+        // This is what the server's script does.
+        const comment = element.querySelector('template').previousSibling;
+        element.querySelector('template').remove();
+        element.querySelector('i').remove();
+        comment.data = '$';
+        const shown = document.createElement('b');
+        shown.textContent = 'late';
+        comment.after(shown);
+        await act(() => comment._reactRetry());
+        expect(element.textContent).toBe('startlateend');
+
+        removeComments(element, /^/);
+        await act(() => testRoot.render(<App isThere={false} />));
+        expect(element.innerHTML).toBe('<p>start<u>end</u></p>');
+        jest.restoreAllMocks();
+        await act(() => testRoot.unmount());
+        element.remove();
+      },
+    );
+
+    ['Suspense', 'Activity'].forEach(kind => {
+      Object.keys(updates).forEach(update => {
+        it(`goes on after an update that ${update} (${kind})`, async () => {
+          const texts = {};
+          for (const change in changes) {
+            resetTranslation();
+            texts[change] = await run(kind, changes[change], updates[update]);
+          }
+          for (const change in changes) {
+            expect([change, texts[change]]).toEqual([change, texts.nothing]);
+          }
+          expect(texts.nothing[texts.nothing.length - 1]).toBe('done text');
+        });
+      });
+    });
+  });
+
   it('keeps a text of an element that is hidden while it is repaired', async () => {
     const App = ({mode, text}) => (
       <React.Activity mode={mode}>

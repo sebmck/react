@@ -1216,9 +1216,15 @@ export function removeChildFromContainer(
   removeChild(getParentNodeInContainer(container) as any, child);
 }
 
+// What was last found between the comments of a boundary.
+const nodesOfBoundaries: WeakMap<Node, Array<Node>> = new WeakMap();
+
 // Skips past all nodes within a boundary. There might be nested boundaries, so
 // this keeps track of how deep it is. The first node is the start of the boundary,
 // and the last one is its end if there is one.
+//
+// This is the only place that looks for the end of a boundary. Firefox's translator takes the
+// comments out of the page, and so can an extension. Then these are the nodes from before that.
 export function getNodesOfHydrationBoundary(
   hydrationInstance: SuspenseInstance | ActivityInstance,
 ): Array<Node> {
@@ -1229,13 +1235,21 @@ export function getNodesOfHydrationBoundary(
     nodes.push(node);
     if (isHydrationBoundaryStart(node)) {
       depth++;
+      const inner: any = node;
+      if (inner !== hydrationInstance && inner._reactRetry === undefined) {
+        // The server can still show something else in there. React doesn't know it yet.
+        inner._reactRetry = () => {
+          getNodesOfHydrationBoundary(hydrationInstance);
+        };
+      }
     } else if (isHydrationBoundaryEnd(node) && --depth === 0) {
-      break;
+      nodesOfBoundaries.set(hydrationInstance, nodes);
+      return nodes;
     }
     node = node.nextSibling;
   }
-  // TODO: Warn if we didn't find the end comment boundary.
-  return nodes;
+  // If it never had an end, the HTML was cut off, and everything after the start is in it.
+  return nodesOfBoundaries.get(hydrationInstance) || nodes;
 }
 
 function isHydrationBoundaryStart(node: Node): boolean {
@@ -1267,9 +1281,14 @@ function clearHydrationBoundary(
   rememberFocus();
   // Delete all nodes within this suspense boundary.
   const nodes = getNodesOfHydrationBoundary(hydrationInstance);
+  if (nodes[nodes.length - 1].parentNode !== parentInstance) {
+    // Something else has changed what's in the parent.
+    markChangedOutside(null, hydrationInstance);
+  }
   for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    parentInstance.removeChild(node);
+    const node: any = nodes[i];
+    // It can be in another place by now, or gone.
+    node.remove();
     if (node.nodeType === COMMENT_NODE) {
       // If a preamble contribution marker is found within the bounds of this boundary,
       // then it contributed to the html, head or body tag and we need to reset it.
@@ -3963,10 +3982,15 @@ export function registerSuspenseInstanceRetry(
   callback: () => void,
 ) {
   const ownerDocument = instance.ownerDocument;
+  const retry = () => {
+    // The server has put something else between the comments.
+    getNodesOfHydrationBoundary(instance);
+    callback();
+  };
   if (instance.data === SUSPENSE_QUEUED_START_DATA) {
     // The Fizz runtime has already queued this boundary for reveal. We wait for it
     // to be revealed and then retries.
-    instance._reactRetry = callback;
+    instance._reactRetry = retry;
   } else if (
     // The Fizz runtime must have put this boundary into client render or complete
     // state after the render finished but before it committed. We need to call the
@@ -3983,7 +4007,7 @@ export function registerSuspenseInstanceRetry(
     // a listener to the document load even and expose the retry on the instance for
     // the Fizz runtime to trigger if it ends up resolving this boundary
     const listener = () => {
-      callback();
+      retry();
       ownerDocument.removeEventListener('DOMContentLoaded', listener);
     };
     ownerDocument.addEventListener('DOMContentLoaded', listener);
@@ -4092,9 +4116,8 @@ export function waitForHTML(
     getEndOfLoadingHTML(instance) === end &&
     // What's in a boundary is next to the comment that it starts with.
     !(
-      (instance.nodeType === COMMENT_NODE
-        ? instance.parentNode
-        : instance) as any
+      (instance.nodeType === COMMENT_NODE && instance.parentNode) ||
+      (instance as any)
     ).contains(end)
   ) {
     // The parser is already past it.
@@ -4400,6 +4423,7 @@ export function commitHydratedActivityInstance(
   // The comment stays in the page, but isn't a dehydrated boundary anymore. If it
   // still looked like one, events after it would wait for it.
   detachDeletedInstance(activityInstance as any);
+  nodesOfBoundaries.delete(activityInstance);
   // Retry if any event replaying was blocked on this.
   retryIfBlockedOn(activityInstance);
 }
@@ -4425,6 +4449,7 @@ export function commitHydratedSuspenseInstance(
   // Otherwise, the comment stays in the page, but isn't a dehydrated boundary anymore. If it
   // still looked like one, events after it would wait for it.
   detachDeletedInstance(suspenseInstance as any);
+  nodesOfBoundaries.delete(suspenseInstance);
   // Retry if any event replaying was blocked on this.
   retryIfBlockedOn(suspenseInstance);
 }
