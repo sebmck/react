@@ -617,6 +617,8 @@ function createPage(version, options) {
         renders,
         commits: splitIntoCommits(calls, renders, commits),
         html: [document.head, ...containers].map(getHTML).join('\n'),
+        // One for each root, to find out which one a component is in.
+        roots: containers.map(getHTML),
         elements: [],
         inputs: getFocus(document),
         // Then it's also different from React today.

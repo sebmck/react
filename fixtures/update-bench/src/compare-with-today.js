@@ -61,14 +61,87 @@ const isSameStep = (a, b) =>
   a.commits.join('\n') === b.commits.join('\n') &&
   getEffects(a).join() === getEffects(b).join();
 
-function findFirstDifference(a, b) {
-  const count = Math.max(a.steps.length, b.steps.length);
-  for (let i = 0; i < count; i++) {
-    if (!a.steps[i] || !b.steps[i] || !isSameStep(a.steps[i], b.steps[i])) {
-      return i;
+// Which root each component is in, by the name that it shows, like "c1 3". If one was in more than
+// one root, or never showed its name, it isn't in here.
+function findRoots(runs) {
+  const roots = new Map();
+  for (const step of runs.flatMap(({steps}) => steps)) {
+    step.roots?.forEach((html, root) => {
+      for (const [, name] of html.matchAll(/>(c\d+) /g)) {
+        roots.set(
+          name,
+          roots.has(name) && roots.get(name) !== root ? -1 : root
+        );
+      }
+    });
+  }
+  return roots;
+}
+
+// What a step does in each root, in order, and in the same groups as it committed. Returns null if
+// something in there can't be told apart.
+function splitByRoot(step, roots) {
+  const result = new Map();
+  for (const commit of step.commits) {
+    let last = null;
+    for (const entry of commit.split(' | ')) {
+      const root = roots.get(/\bc\d+/.exec(entry)?.[0]) ?? -1;
+      if (root === -1) {
+        return null;
+      }
+      const all = result.get(root) ?? [];
+      result.set(root, all);
+      // An action isn't part of a commit, and can be before the one of another root.
+      if (last === root && !/^action /.test(all.at(-1).at(-1))) {
+        all.at(-1).push(entry);
+      } else {
+        all.push([entry]);
+      }
+      last = root;
     }
   }
-  return -1;
+  return new Map(
+    [...result].map(([root, all]) => [
+      root,
+      all.map(entries => entries.join(' | ')).join('\n'),
+    ])
+  );
+}
+
+// Nobody can rely on which of two roots renders first, for example if both wait for an action. So
+// it's the same if each root does the same by itself, and the page is the same after it.
+function hasSameRoots(a, b, roots) {
+  if (
+    a.description !== b.description ||
+    !isSamePage(a, b) ||
+    a.errors.join() !== b.errors.join()
+  ) {
+    return false;
+  }
+  const [from, to] = [a, b].map(step => splitByRoot(step, roots));
+  return (
+    from !== null &&
+    to !== null &&
+    from.size > 1 &&
+    from.size === to.size &&
+    [...from].every(([root, all]) => to.get(root) === all)
+  );
+}
+
+function findFirstDifference(a, b) {
+  const count = Math.max(a.steps.length, b.steps.length);
+  let roots = null;
+  for (let i = 0; i < count; i++) {
+    const [from, to] = [a.steps[i], b.steps[i]];
+    if (from && to && isSameStep(from, to)) {
+      continue;
+    }
+    roots ??= findRoots([a, b]);
+    if (!from || !to || !hasSameRoots(from, to, roots)) {
+      return {index: i, hasOtherTurns: false};
+    }
+  }
+  return {index: -1, hasOtherTurns: roots !== null};
 }
 
 const countRenders = ({steps}) =>
@@ -103,9 +176,15 @@ async function compareApp({
   const runToday = async pauses => {
     runs++;
     const todayRun = await run(today, pauses);
-    const index = findFirstDifference(todayRun, newRun);
+    const {index, hasOtherTurns} = findFirstDifference(todayRun, newRun);
     if (furthest === null || index === -1 || index > furthest.index) {
-      furthest = {index, pauses, today: todayRun, version: newRun};
+      furthest = {
+        index,
+        hasOtherTurns,
+        pauses,
+        today: todayRun,
+        version: newRun,
+      };
     }
     return {index, steps: todayRun.steps};
   };
@@ -148,7 +227,7 @@ async function compareApp({
     version: countRenders(newRun),
   };
   if (first.index === -1) {
-    return {kind: 'same', renders};
+    return {kind: furthest.hasOtherTurns ? 'turns' : 'same', renders};
   }
   if (await tryPauses([], 0)) {
     return {kind: 'pauses', renders};

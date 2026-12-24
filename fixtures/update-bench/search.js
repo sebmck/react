@@ -350,6 +350,7 @@ async function compareWithToday(names, folders) {
     hasFailed ||= different.length > 0;
     console.log(
       `${name}: ${results.length} apps, ${withKind('same').length} the same, ` +
+        `${withKind('turns').length} if roots take their turns in another order, ` +
         `${withKind('pauses').length} if today pauses elsewhere, ` +
         `${withKind('unknown').length} unknown, ${different.length} different, ` +
         `${knownCount} different as known. ` +
