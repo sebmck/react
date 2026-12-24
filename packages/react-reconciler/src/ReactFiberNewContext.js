@@ -53,7 +53,7 @@ type ProvidedValue = {
   valueAbove: any,
   // Only in development.
   rendererAbove: Object | null | void,
-  changedAbove: Array<ReactContext<any>>,
+  changedAbove: boolean,
   outer: ProvidedValue | null,
 };
 
@@ -103,17 +103,16 @@ export function exitDisallowedContextReadInDEV(): void {
   }
 }
 
-// The contexts that have a different value here than before. Another provider with the same
-// value as before takes its context out for what's inside of it. The list itself never changes.
-let changedContexts: Array<ReactContext<any>> = [];
+// Only the closest provider of each context matters. Save its previous
+// membership on the provider stack instead of copying all the outer contexts.
+const changedContexts: Set<ReactContext<any>> = new Set();
 
-function withoutContext(
-  contexts: Array<any>,
-  context: ReactContext<any>,
-): Array<any> {
-  return contexts.includes(context)
-    ? contexts.filter(other => other !== context)
-    : contexts;
+function setContextChanged(context: ReactContext<any>, changed: boolean): void {
+  if (changed) {
+    changedContexts.add(context);
+  } else if (changedContexts.size !== 0) {
+    changedContexts.delete(context);
+  }
 }
 
 // Reading the value can throw. This is also asked in a commit, which must not fail, and where
@@ -138,7 +137,7 @@ function didProviderChange(providerFiber: Fiber): boolean {
 // Whether something above has a different value than before that a component
 // could read. Then all children have to be visited, to find out if they do.
 export function hasChangedProvider(): boolean {
-  return changedContexts.length > 0 || didHostTransitionChange();
+  return changedContexts.size > 0 || didHostTransitionChange();
 }
 
 // Whether a permanent fiber, or something in it, may have read a context.
@@ -174,11 +173,8 @@ export function pushProvider<T>(
   context: ReactContext<T>,
   props: any,
 ): void {
-  const changedAbove = changedContexts;
-  const otherChanged = withoutContext(changedAbove, context);
-  const changedInside = didProviderChange(providerFiber)
-    ? otherChanged.concat(context)
-    : otherChanged;
+  const changedAbove = changedContexts.has(context);
+  const changedInside = didProviderChange(providerFiber);
   let rendererAbove;
   // $FlowFixMe[constant-condition]
   if (isPrimaryRenderer) {
@@ -203,7 +199,7 @@ export function pushProvider<T>(
       changedAbove,
       outer: closestProvidedValue,
     };
-    changedContexts = changedInside;
+    setContextChanged(context, changedInside);
     context._currentValue = props.value;
   } else {
     if (__DEV__) {
@@ -227,7 +223,7 @@ export function pushProvider<T>(
       changedAbove,
       outer: closestProvidedValue,
     };
-    changedContexts = changedInside;
+    setContextChanged(context, changedInside);
     context._currentValue2 = props.value;
   }
 }
@@ -253,7 +249,7 @@ export function popProvider(
       context._currentRenderer2 = provided.rendererAbove as any;
     }
   }
-  changedContexts = provided.changedAbove;
+  setContextChanged(context, provided.changedAbove);
   closestProvidedValue = provided.outer;
 }
 
@@ -326,7 +322,7 @@ export function scheduleContextWorkOnFiber(
 // nothing. They can't be taken away later, because the same lanes can also be there for an
 // update or a deferred value. The work can be from another render, also from one that was given
 // up: a new one takes its lanes from the permanent fiber, which always gets them.
-function hasReadNewValues(work: Fiber, contexts: Array<any>): boolean {
+function hasReadNewValues(work: Fiber, contexts: Set<any>): boolean {
   let dependency =
     work.dependencies !== null ? work.dependencies.firstContext : null;
   if (dependency === null) {
@@ -335,7 +331,7 @@ function hasReadNewValues(work: Fiber, contexts: Array<any>): boolean {
   while (dependency !== null) {
     const context: any = dependency.context;
     if (
-      contexts.includes(context) &&
+      contexts.has(context) &&
       !is(readCurrentValue(context), dependency.memoizedValue)
     ) {
       return false;
@@ -347,7 +343,7 @@ function hasReadNewValues(work: Fiber, contexts: Array<any>): boolean {
 
 function propagateContextChanges(
   workInProgress: Fiber,
-  contexts: Array<any>,
+  contexts: Set<any>,
   renderLanes: Lanes,
   forcePropagateEntireTree: boolean,
 ): void {
@@ -360,10 +356,12 @@ function propagateContextChanges(
     // Set the return pointer of the child to the work-in-progress fiber.
     fiber.return = parent;
   }
+  // The path from this ancestor to the root was already marked during
+  // this traversal. Stop there after recording the new child with work.
   let lastParent: Fiber | null = null;
   // Nearby consumers often read the same context. Keep the last match local
   // to this traversal because nested providers can change the list.
-  let lastMatch: ReactContext<mixed> = contexts[contexts.length - 1];
+  let lastMatch: ReactContext<mixed> | null = null;
   while (fiber !== null) {
     let nextFiber;
 
@@ -377,10 +375,7 @@ function propagateContextChanges(
         const dependency = dep;
         const consumer = fiber;
         const context = dependency.context;
-        if (
-          context === lastMatch ||
-          (contexts.length > 1 && contexts.includes(context))
-        ) {
+        if (context === lastMatch || contexts.has(context)) {
           lastMatch = context;
           // Match! Schedule an update on this fiber.
 
@@ -411,7 +406,7 @@ function propagateContextChanges(
             scheduleContextWorkOnParentPath(
               owner,
               renderLanes,
-              parent,
+              lastParent ?? parent,
               consumer,
             );
             lastParent = owner;
@@ -448,7 +443,12 @@ function propagateContextChanges(
       // because we want to schedule this fiber as having work
       // on its children. We'll use the childLanes on
       // this fiber to indicate that a context has changed.
-      scheduleContextWorkOnParentPath(parentSuspense, renderLanes, parent);
+      scheduleContextWorkOnParentPath(
+        parentSuspense,
+        renderLanes,
+        lastParent ?? parent,
+      );
+      lastParent = parentSuspense;
       nextFiber = null;
     } else if (
       fiber.tag === SuspenseComponent &&
@@ -462,7 +462,8 @@ function propagateContextChanges(
       // Mark the Suspense boundary itself for retry. When it re-renders, it
       // will re-mount the primary children, which will read the updated
       // context value.
-      scheduleContextWorkOnFiber(fiber, renderLanes, parent);
+      scheduleContextWorkOnFiber(fiber, renderLanes, lastParent ?? parent);
+      lastParent = fiber.return;
       // If the primary children were already mounted when they suspended,
       // their fibers are still in the tree, hidden, and they are not
       // re-mounted when the boundary re-renders. Traverse down into them,
@@ -475,24 +476,34 @@ function propagateContextChanges(
 
     if (nextFiber !== null) {
       const childrenParent = getParentOfChildren(fiber);
-      // What's inside of another provider reads the value of that one. If that's different as
-      // well, it's found once that provider has rendered. This calls itself at most once for
-      // each of these contexts.
-      const contextsInside =
-        fiber.tag === ContextProvider
-          ? withoutContext(contexts, fiber.type)
-          : contexts;
-      if (contextsInside.length === 0) {
+      // A nested provider masks this context until we visit its siblings.
+      const hidesContext =
+        fiber.tag === ContextProvider && contexts.has(fiber.type);
+      if (hidesContext && contexts.size === 1) {
         nextFiber = null;
-      } else if (childrenParent !== fiber || contextsInside !== contexts) {
-        propagateContextChanges(
-          childrenParent,
-          contextsInside,
-          renderLanes,
-          forcePropagateEntireTree,
-        );
+      } else if (childrenParent !== fiber || hidesContext) {
+        if (hidesContext) {
+          contexts.delete(fiber.type);
+        }
+        try {
+          propagateContextChanges(
+            childrenParent,
+            contexts,
+            renderLanes,
+            forcePropagateEntireTree,
+          );
+        } finally {
+          if (hidesContext) {
+            contexts.add(fiber.type);
+          }
+        }
         if (includesSomeLane(childrenParent.childLanes, renderLanes)) {
-          scheduleContextWorkOnParentPath(fiber, renderLanes, parent);
+          scheduleContextWorkOnParentPath(
+            fiber,
+            renderLanes,
+            lastParent ?? parent,
+          );
+          lastParent = fiber;
         }
         nextFiber = null;
       }
@@ -509,6 +520,10 @@ function propagateContextChanges(
           // We're back to the root of this subtree. Exit.
           nextFiber = null;
           break;
+        }
+        if (nextFiber === lastParent) {
+          // Its siblings only share the path above it.
+          lastParent = nextFiber.return;
         }
         let sibling = nextFiber.sibling;
         if (isPermanent) {
@@ -602,14 +617,23 @@ function propagateParentContextChanges(
   }
 
   // Search through the children and propagate the changes.
-  propagateContextChanges(
-    workInProgress,
-    didHostTransitionChange()
-      ? changedContexts.concat(HostTransitionContext)
-      : changedContexts,
-    renderLanes,
-    forcePropagateEntireTree,
-  );
+  const addHostContext =
+    didHostTransitionChange() && !changedContexts.has(HostTransitionContext);
+  if (addHostContext) {
+    changedContexts.add(HostTransitionContext);
+  }
+  try {
+    propagateContextChanges(
+      workInProgress,
+      changedContexts,
+      renderLanes,
+      forcePropagateEntireTree,
+    );
+  } finally {
+    if (addHostContext) {
+      changedContexts.delete(HostTransitionContext);
+    }
+  }
 
   // This is an optimization so that we only propagate once per subtree. If a
   // deeply nested child bails out, and it calls this propagation function, it

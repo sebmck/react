@@ -41,6 +41,58 @@ describe('ReactLazyContextPropagation', () => {
     return text;
   }
 
+  it('restores changed contexts across nested providers and sibling branches', async () => {
+    const root = ReactNoop.createRoot();
+    const A = React.createContext('a');
+    const B = React.createContext('b');
+    function Reader() {
+      return useContext(A) + useContext(B);
+    }
+    function Branch({children}) {
+      return children;
+    }
+    const tree = (
+      <Branch>
+        <Branch>
+          <Reader />
+        </Branch>
+        <A value="X">
+          <Branch>
+            <Reader />
+          </Branch>
+          <B value="Y">
+            <Reader />
+          </B>
+          <Reader />
+        </A>
+        <Branch>
+          <Reader />
+        </Branch>
+        <B value="Z">
+          <Reader />
+        </B>
+        <Reader />
+      </Branch>
+    );
+    function show(a, b) {
+      return act(() =>
+        root.render(
+          <A value={a}>
+            <B value={b}>{tree}</B>
+          </A>,
+        ),
+      );
+    }
+    await show('1', '2');
+    expect(root).toMatchRenderedOutput('12X2XYX2121Z12');
+    await show('3', '4');
+    expect(root).toMatchRenderedOutput('34X4XYX4343Z34');
+    await show('3', '5');
+    expect(root).toMatchRenderedOutput('35X5XYX5353Z35');
+    await show('6', '5');
+    expect(root).toMatchRenderedOutput('65X5XYX5656Z65');
+  });
+
   it(
     'context change should prevent bailout of memoized component (useMemo -> ' +
       'no intermediate fiber)',
