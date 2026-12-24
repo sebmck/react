@@ -64,17 +64,30 @@ export function isDiscreteEventThatRequiresHydration(
   return discreteReplayableEvents.has(eventType);
 }
 
-function setEventPriorities(
+// Each group shares a constructor, priority and replay policy. Simple events
+// use the React prop suffix (PointerDown yields onPointerDown and pointerdown).
+// For events handled elsewhere, pass null and the exact native event names.
+function registerEventGroup(
+  EventCtor: $FlowFixMe,
   priority: EventPriority,
   isReplayable: boolean,
-  domEventNames: Array<string>,
+  names: string,
 ): void {
-  domEventNames.forEach(domEventName => {
+  const eventNames = names.split(' ');
+  for (let i = 0; i < eventNames.length; i++) {
+    const name = eventNames[i];
+    let domEventName: DOMEventName;
+    if (EventCtor === null) {
+      domEventName = name as any;
+    } else {
+      domEventName = name.toLowerCase() as any;
+      registerSimpleEvent(EventCtor, domEventName, 'on' + name, domEventName);
+    }
     eventPriorities.set(domEventName, priority);
     if (isReplayable) {
       discreteReplayableEvents.add(domEventName);
     }
-  });
+  }
 }
 
 function registerSimpleEvent(
@@ -129,125 +142,128 @@ function registerLateEvents(
 }
 
 export function registerSimpleEvents(): void {
-  // NOTE: Capitalization is important in these lists!
-  //
-  // E.g. it needs "pointerDown", not "pointerdown".
-  // This is because we derive both React name ("onPointerDown")
-  // and DOM name ("pointerdown") from the same list.
-  //
-  // Exceptions that don't match this convention are listed separately.
-  const eventsByPriority: Array<[any, EventPriority, boolean, string]> = [
-    [SyntheticEvent, DiscreteEventPriority, true, 'input reset'],
-    [
-      SyntheticEvent,
-      DiscreteEventPriority,
-      false,
-      'cancel close fullscreenChange fullscreenError invalid pause play ' +
-        'rateChange seeked volumeChange',
-    ],
-    [SyntheticEvent, ContinuousEventPriority, false, 'resize'],
-    [
-      SyntheticEvent,
-      DefaultEventPriority,
-      false,
-      'abort canPlay canPlayThrough durationChange emptied encrypted ended ' +
-        'error load loadedData loadedMetadata loadStart playing progress ' +
-        'seeking stalled suspend timeUpdate waiting',
-    ],
-    [
-      SyntheticMouseEvent,
-      DiscreteEventPriority,
-      true,
-      'auxClick click contextMenu mouseDown mouseUp',
-    ],
-    [
-      SyntheticMouseEvent,
-      ContinuousEventPriority,
-      false,
-      'mouseMove mouseOut mouseOver',
-    ],
-    [
-      SyntheticPointerEvent,
-      DiscreteEventPriority,
-      true,
-      'pointerCancel pointerDown pointerUp',
-    ],
-    [
-      SyntheticPointerEvent,
-      ContinuousEventPriority,
-      false,
-      'pointerMove pointerOut pointerOver',
-    ],
-    [
-      SyntheticPointerEvent,
-      DefaultEventPriority,
-      false,
-      'gotPointerCapture lostPointerCapture',
-    ],
-    [
-      SyntheticTouchEvent,
-      DiscreteEventPriority,
-      true,
-      'touchCancel touchEnd touchStart',
-    ],
-    [SyntheticTouchEvent, ContinuousEventPriority, false, 'touchMove'],
-    [SyntheticDragEvent, DiscreteEventPriority, true, 'dragEnd dragStart drop'],
-    [
-      SyntheticDragEvent,
-      ContinuousEventPriority,
-      false,
-      'drag dragEnter dragExit dragLeave dragOver',
-    ],
-    [
-      SyntheticKeyboardEvent,
-      DiscreteEventPriority,
-      true,
-      'keyDown keyPress keyUp',
-    ],
-    [SyntheticClipboardEvent, DiscreteEventPriority, true, 'copy cut paste'],
-    [
-      SyntheticSubmitEvent,
-      DiscreteEventPriority,
-      // stopPropagation blocks the replay mechanism
-      false,
-      'submit',
-    ],
-    [
-      SyntheticToggleEvent,
-      // MDN claims <details> should not receive ToggleEvent contradicting the spec: https://html.spec.whatwg.org/multipage/indices.html#event-toggle
-      DiscreteEventPriority,
-      false,
-      'beforeToggle toggle',
-    ],
-    [SyntheticUIEvent, ContinuousEventPriority, false, 'scroll'],
-    [SyntheticWheelEvent, ContinuousEventPriority, false, 'wheel'],
-  ];
+  registerEventGroup(
+    SyntheticEvent,
+    DiscreteEventPriority,
+    true,
+    'Input Reset',
+  );
+  registerEventGroup(
+    SyntheticEvent,
+    DiscreteEventPriority,
+    false,
+    'Cancel Close FullscreenChange FullscreenError Invalid Pause Play ' +
+      'RateChange Seeked VolumeChange',
+  );
+  registerEventGroup(SyntheticEvent, ContinuousEventPriority, false, 'Resize');
+  registerEventGroup(
+    SyntheticEvent,
+    DefaultEventPriority,
+    false,
+    'Abort CanPlay CanPlayThrough DurationChange Emptied Encrypted Ended ' +
+      'Error Load LoadedData LoadedMetadata LoadStart Playing Progress ' +
+      'Seeking Stalled Suspend TimeUpdate Waiting',
+  );
+  registerEventGroup(
+    SyntheticMouseEvent,
+    DiscreteEventPriority,
+    true,
+    'AuxClick Click ContextMenu MouseDown MouseUp',
+  );
+  registerEventGroup(
+    SyntheticMouseEvent,
+    ContinuousEventPriority,
+    false,
+    'MouseMove MouseOut MouseOver',
+  );
+  registerEventGroup(
+    SyntheticPointerEvent,
+    DiscreteEventPriority,
+    true,
+    'PointerCancel PointerDown PointerUp',
+  );
+  registerEventGroup(
+    SyntheticPointerEvent,
+    ContinuousEventPriority,
+    false,
+    'PointerMove PointerOut PointerOver',
+  );
+  registerEventGroup(
+    SyntheticPointerEvent,
+    DefaultEventPriority,
+    false,
+    'GotPointerCapture LostPointerCapture',
+  );
+  registerEventGroup(
+    SyntheticTouchEvent,
+    DiscreteEventPriority,
+    true,
+    'TouchCancel TouchEnd TouchStart',
+  );
+  registerEventGroup(
+    SyntheticTouchEvent,
+    ContinuousEventPriority,
+    false,
+    'TouchMove',
+  );
+  registerEventGroup(
+    SyntheticDragEvent,
+    DiscreteEventPriority,
+    true,
+    'DragEnd DragStart Drop',
+  );
+  registerEventGroup(
+    SyntheticDragEvent,
+    ContinuousEventPriority,
+    false,
+    'Drag DragEnter DragExit DragLeave DragOver',
+  );
+  registerEventGroup(
+    SyntheticKeyboardEvent,
+    DiscreteEventPriority,
+    true,
+    'KeyDown KeyPress KeyUp',
+  );
+  registerEventGroup(
+    SyntheticClipboardEvent,
+    DiscreteEventPriority,
+    true,
+    'Copy Cut Paste',
+  );
+  registerEventGroup(
+    SyntheticSubmitEvent,
+    DiscreteEventPriority,
+    // stopPropagation blocks the replay mechanism
+    false,
+    'Submit',
+  );
+  registerEventGroup(
+    SyntheticToggleEvent,
+    // MDN claims <details> should not receive ToggleEvent contradicting the spec: https://html.spec.whatwg.org/multipage/indices.html#event-toggle
+    DiscreteEventPriority,
+    false,
+    'BeforeToggle Toggle',
+  );
+  registerEventGroup(
+    SyntheticUIEvent,
+    ContinuousEventPriority,
+    false,
+    'Scroll',
+  );
+  registerEventGroup(
+    SyntheticWheelEvent,
+    ContinuousEventPriority,
+    false,
+    'Wheel',
+  );
   if (!enableScrollEndPolyfill) {
-    eventsByPriority.push([
+    registerEventGroup(
       SyntheticUIEvent,
       DefaultEventPriority,
       false,
-      'scrollEnd',
-    ]);
+      'ScrollEnd',
+    );
   }
-  eventsByPriority.forEach(
-    ([EventCtor, priority, isReplayable, eventNames]) => {
-      setEventPriorities(
-        priority,
-        isReplayable,
-        eventNames.split(' ').map(eventName => {
-          const domEventName: DOMEventName = eventName.toLowerCase() as any;
-          registerSimpleEvent(
-            EventCtor,
-            domEventName,
-            'on' + eventName[0].toUpperCase() + eventName.slice(1),
-            domEventName,
-          );
-          return domEventName;
-        }),
-      );
-    },
-  );
 
   // Special cases where event names don't match.
   registerSimpleEvent(
@@ -272,25 +288,26 @@ export function registerSimpleEvents(): void {
   );
 
   // Besides `dblclick`, these are used by polyfills. The one in camelCase is intentional.
-  setEventPriorities(
+  registerEventGroup(
+    null,
     DiscreteEventPriority,
     true,
-    'dblclick change textInput compositionstart compositionend'.split(' '),
+    'dblclick change textInput compositionstart compositionend',
   );
   // The first line has `onFocus`, `onBlur` and events for polyfills. React doesn't use the
   // others, but user code could.
-  setEventPriorities(
+  registerEventGroup(
+    null,
     DiscreteEventPriority,
     false,
-    (
-      'focusin focusout selectionchange compositionupdate ' +
-      'afterblur beforeblur beforeinput blur focus hashchange popstate select selectstart'
-    ).split(' '),
+    'focusin focusout selectionchange compositionupdate ' +
+      'afterblur beforeblur beforeinput blur focus hashchange popstate select selectstart',
   );
   // Not used by React but could be by user code:
-  setEventPriorities(
+  registerEventGroup(
+    null,
     ContinuousEventPriority,
     false,
-    'mouseenter mouseleave pointerenter pointerleave'.split(' '),
+    'mouseenter mouseleave pointerenter pointerleave',
   );
 }
