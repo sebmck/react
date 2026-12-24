@@ -264,7 +264,7 @@ function repairParent(
     }
     // It isn't found in something hidden, or if the browser has no WeakRef.
     addHostContainer(fiber).forEach(collect);
-  } else if (shouldSetTextContent(fiber.type, fiber.memoizedProps)) {
+  } else if (shouldSetTextContent(fiber.elementType, fiber.memoizedProps)) {
     // Its only text isn't a node of ours, and is already right.
     return false;
   } else {

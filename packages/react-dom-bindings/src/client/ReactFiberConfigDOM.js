@@ -723,7 +723,7 @@ export function finalizeInitialChildren(
         parent = parent.return;
       }
       // A <picture> that isn't created yet sets the source itself.
-      if (parent.type !== 'picture' || parent.stateNode !== null) {
+      if (parent.elementType !== 'picture' || parent.stateNode !== null) {
         setInitialImageSource(domElement, props);
       }
       return true;
@@ -5024,7 +5024,7 @@ function requestFormReset(form: HTMLFormElement) {
   if (
     formInst !== null &&
     formInst.tag === HostComponent &&
-    formInst.type === 'form'
+    formInst.elementType === 'form'
   ) {
     requestFormResetOnFiber(formInst);
   } else {

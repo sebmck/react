@@ -7,34 +7,468 @@
  * @flow
  */
 
-import type {Fiber} from './ReactInternalTypes';
+import type {Dependencies, Fiber, FiberRef} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
+import type {TypeOfMode} from './ReactTypeOfMode';
+import type {WorkTag} from './ReactWorkTags';
 
 import {
+  HasDeletionsMode,
+  HasDependenciesMode,
+  HasExternalRefMode,
+  HasInlineRefMode,
+  HasResolvedTypeMode,
+  HasUpdateQueueMode,
   NoMode,
   PartialChildrenMode,
+  RenderIdMask,
+  SettledModeMask,
   TrackedChildrenMode,
 } from './ReactTypeOfMode';
 import {
   ClassComponent,
   ContextConsumer,
   ForwardRef,
+  Fragment,
   FunctionComponent,
+  HostComponent,
+  HostSingleton,
   SimpleMemoComponent,
 } from './ReactWorkTags';
 
 // This doesn't import the rest of the reconciler, because some of what uses it
 // is loaded before that.
 
-// The renderId of a permanent fiber that a render has worked on. The fibers of a
-// render have its id.
+// The render slot bits of a permanent fiber that a render has worked on. The fibers of a
+// render have its shifted slot bits in `mode`.
 export const PermanentFiberId = 0;
+
+export function getFiberRenderId(fiber: Fiber): number {
+  return fiber.mode & RenderIdMask;
+}
+
+export function setFiberRenderId(fiber: Fiber, renderIdBits: number): void {
+  fiber.mode = (fiber.mode & ~RenderIdMask) | renderIdBits;
+}
+
+function setMapField<T>(
+  map: WeakMap<Fiber, T>,
+  fiber: Fiber,
+  bit: TypeOfMode,
+  value: T | null,
+): void {
+  if (value === null) {
+    if ((fiber.mode & bit) !== NoMode) {
+      fiber.mode &= ~bit;
+      map.delete(fiber);
+    }
+  } else {
+    fiber.mode |= bit;
+    map.set(fiber, value);
+  }
+}
+
+function syncMapField<T>(
+  map: WeakMap<Fiber, T>,
+  work: Fiber,
+  permanent: Fiber,
+  workMode: TypeOfMode,
+  combined: TypeOfMode,
+  bit: TypeOfMode,
+): void {
+  if ((combined & bit) !== NoMode) {
+    if ((workMode & bit) !== NoMode) {
+      const value = map.get(work);
+      if (value !== undefined) {
+        map.set(permanent, value);
+      }
+    } else {
+      map.delete(permanent);
+    }
+  }
+}
+
+// Only work fibers that delete children have an entry here.
+const fiberDeletions: WeakMap<Fiber, Array<Fiber>> = new WeakMap();
+
+/** @noinline */
+export function getFiberDeletions(fiber: Fiber): Array<Fiber> | null {
+  return (fiber.mode & HasDeletionsMode) !== NoMode
+    ? fiberDeletions.get(fiber) || null
+    : null;
+}
+
+/** @noinline */
+export function setFiberDeletions(
+  fiber: Fiber,
+  deletions: Array<Fiber> | null,
+): void {
+  setMapField(fiberDeletions, fiber, HasDeletionsMode, deletions);
+}
+
+/** @noinline */
+export function addFiberDeletion(fiber: Fiber, childToDelete: Fiber): void {
+  const deletions = getFiberDeletions(fiber);
+  if (deletions === null) {
+    fiber.mode |= HasDeletionsMode;
+    fiberDeletions.set(fiber, [childToDelete]);
+  } else {
+    deletions.push(childToDelete);
+  }
+}
+
+// Only fibers whose resolved `type` differs from `elementType` (LazyComponent
+// before/after resolution, and DEV Fast Refresh) have an entry here.
+// SimpleMemoComponent stores the memo wrapper in `elementType` and unwraps `.type`.
+const fiberResolvedTypes: WeakMap<Fiber, any> = new WeakMap();
+
+/** @noinline */
+function getResolvedFiberType(fiber: Fiber): any {
+  return fiberResolvedTypes.get(fiber);
+}
+
+/** @noinline */
+export function getFiberType(fiber: Fiber): any {
+  if ((fiber.mode & HasResolvedTypeMode) !== NoMode) {
+    return getResolvedFiberType(fiber);
+  }
+  return fiber.tag === SimpleMemoComponent
+    ? fiber.elementType.type
+    : fiber.elementType;
+}
+
+/** @noinline */
+export function setFiberType(fiber: Fiber, type: any): void {
+  const defaultType =
+    fiber.tag === SimpleMemoComponent && fiber.elementType !== null
+      ? fiber.elementType.type
+      : fiber.elementType;
+  if (type === defaultType) {
+    if ((fiber.mode & HasResolvedTypeMode) !== NoMode) {
+      fiber.mode &= ~HasResolvedTypeMode;
+      fiberResolvedTypes.delete(fiber);
+    }
+  } else {
+    fiber.mode |= HasResolvedTypeMode;
+    fiberResolvedTypes.set(fiber, type);
+  }
+}
+
+// Only non-inline refs (forms, classes, forwardRefs, etc.) use this map.
+const HasAnyRefMode: TypeOfMode = HasInlineRefMode | HasExternalRefMode;
+const fiberRefs: WeakMap<Fiber, FiberRef> = new WeakMap();
+
+/** @noinline */
+function getExternalFiberRef(fiber: Fiber): FiberRef {
+  return fiberRefs.get(fiber) || null;
+}
+
+export function canStoreRefInline(fiber: Fiber): boolean {
+  const tag = fiber.tag;
+  return (
+    (tag === HostComponent && fiber.elementType !== 'form') ||
+    tag === Fragment ||
+    tag === HostSingleton
+  );
+}
+
+/** @noinline */
+export function getFiberRef(fiber: Fiber): FiberRef {
+  const mode = fiber.mode;
+  if ((mode & HasInlineRefMode) !== NoMode) {
+    return fiber.memoizedState;
+  }
+  return (mode & HasExternalRefMode) !== NoMode
+    ? getExternalFiberRef(fiber)
+    : null;
+}
+
+/** @noinline */
+export function hasSameFiberRef(fiber: Fiber, nextRef: FiberRef): boolean {
+  const mode = fiber.mode;
+  if (nextRef === null) {
+    return (mode & HasAnyRefMode) === NoMode;
+  }
+  if ((mode & HasInlineRefMode) !== NoMode) {
+    return fiber.memoizedState === nextRef;
+  }
+  return (
+    (mode & HasExternalRefMode) !== NoMode &&
+    getExternalFiberRef(fiber) === nextRef
+  );
+}
+
+/** @noinline */
+export function setFiberRef(fiber: Fiber, ref: FiberRef): void {
+  const mode = fiber.mode;
+  if (ref === null) {
+    if ((mode & HasInlineRefMode) !== NoMode) {
+      fiber.mode = mode & ~HasInlineRefMode;
+      fiber.memoizedState = null;
+    } else if ((mode & HasExternalRefMode) !== NoMode) {
+      fiber.mode = mode & ~HasExternalRefMode;
+      fiberRefs.delete(fiber);
+    }
+    return;
+  }
+  if (canStoreRefInline(fiber)) {
+    fiber.mode = (mode & ~HasExternalRefMode) | HasInlineRefMode;
+    fiber.memoizedState = ref;
+  } else {
+    fiber.mode = (mode & ~HasInlineRefMode) | HasExternalRefMode;
+    fiberRefs.set(fiber, ref);
+  }
+}
+
+// FunctionComponent, SimpleMemoComponent, ForwardRef and ContextConsumer store
+// updateQueue and/or dependencies inline on `stateNode` (never using WeakMaps).
+// Other tags (HostRoot, ClassComponent, Suspense, Offscreen, Activity, etc.)
+// store them here only when present.
+const fiberUpdateQueues: WeakMap<Fiber, any> = new WeakMap();
+const fiberDependencies: WeakMap<Fiber, Dependencies> = new WeakMap();
+
+const FunctionQueueTagsMask =
+  (1 << FunctionComponent) | (1 << SimpleMemoComponent) | (1 << ForwardRef);
+const FunctionDepTagsMask = FunctionQueueTagsMask | (1 << ContextConsumer);
+
+export function usesStateNodeForUpdateQueue(tag: WorkTag): boolean {
+  return ((1 << tag) & FunctionQueueTagsMask) !== 0;
+}
+
+export function usesStateNodeForDependencies(tag: WorkTag): boolean {
+  return ((1 << tag) & FunctionDepTagsMask) !== 0;
+}
+
+/** @noinline */
+function getExternalUpdateQueue(fiber: Fiber): any {
+  return fiberUpdateQueues.get(fiber) || null;
+}
+
+/** @noinline */
+function getExternalDependencies(fiber: Fiber): Dependencies | null {
+  return fiberDependencies.get(fiber) || null;
+}
+
+/** @noinline */
+function cloneFunctionQueueWithDeps(prev: any, deps: Dependencies): any {
+  return {
+    lastEffect: prev.lastEffect,
+    events: prev.events,
+    stores: prev.stores,
+    memoCache: prev.memoCache,
+    propsWithoutRef: prev.propsWithoutRef,
+    dependencies: deps,
+  };
+}
+
+/** @noinline */
+export function getFiberUpdateQueue(fiber: Fiber): any {
+  if ((fiber.mode & HasUpdateQueueMode) === NoMode) {
+    return null;
+  }
+  return usesStateNodeForUpdateQueue(fiber.tag)
+    ? fiber.stateNode
+    : getExternalUpdateQueue(fiber);
+}
+
+/** @noinline */
+function setComplexUpdateQueue(fiber: Fiber, queue: any): void {
+  const mode = fiber.mode;
+  if (usesStateNodeForUpdateQueue(fiber.tag)) {
+    if (queue === null) {
+      fiber.mode = mode & ~HasUpdateQueueMode;
+      fiber.stateNode =
+        fiber.stateNode !== null ? fiber.stateNode.dependencies : null;
+      return;
+    }
+    const deps =
+      (mode & HasUpdateQueueMode) !== NoMode
+        ? fiber.stateNode.dependencies
+        : fiber.stateNode;
+    if (
+      fiber.alternate !== null &&
+      queue === fiber.alternate.stateNode &&
+      queue.dependencies !== deps
+    ) {
+      queue = cloneFunctionQueueWithDeps(queue, deps);
+    } else {
+      queue.dependencies = deps;
+    }
+    fiber.mode = mode | HasUpdateQueueMode;
+    fiber.stateNode = queue;
+    return;
+  }
+  setMapField(fiberUpdateQueues, fiber, HasUpdateQueueMode, queue);
+}
+
+/** @noinline */
+export function setFiberUpdateQueue(fiber: Fiber, queue: any): void {
+  const mode = fiber.mode;
+  if (queue === null && (mode & HasUpdateQueueMode) === NoMode) {
+    return;
+  }
+  if (
+    (mode & HasDependenciesMode) === NoMode &&
+    usesStateNodeForUpdateQueue(fiber.tag)
+  ) {
+    fiber.mode =
+      queue === null ? mode & ~HasUpdateQueueMode : mode | HasUpdateQueueMode;
+    fiber.stateNode = queue;
+    return;
+  }
+  setComplexUpdateQueue(fiber, queue);
+}
+
+/** @noinline */
+export function getFiberDependencies(fiber: Fiber): Dependencies | null {
+  const mode = fiber.mode;
+  if ((mode & HasDependenciesMode) === NoMode) {
+    return null;
+  }
+  if (usesStateNodeForDependencies(fiber.tag)) {
+    return (mode & HasUpdateQueueMode) !== NoMode
+      ? fiber.stateNode.dependencies
+      : fiber.stateNode;
+  }
+  return getExternalDependencies(fiber);
+}
+
+/** @noinline */
+function setComplexDependencies(fiber: Fiber, deps: Dependencies | null): void {
+  const mode = fiber.mode;
+  if (usesStateNodeForDependencies(fiber.tag)) {
+    if (deps === null) {
+      fiber.mode = mode & ~HasDependenciesMode;
+      if (
+        fiber.stateNode !== null &&
+        (fiber.alternate === null ||
+          fiber.stateNode !== fiber.alternate.stateNode)
+      ) {
+        fiber.stateNode.dependencies = null;
+      }
+      return;
+    }
+    fiber.mode = mode | HasDependenciesMode;
+    if (
+      fiber.alternate !== null &&
+      fiber.stateNode === fiber.alternate.stateNode &&
+      fiber.stateNode.dependencies !== deps
+    ) {
+      fiber.stateNode = cloneFunctionQueueWithDeps(fiber.stateNode, deps);
+    } else {
+      fiber.stateNode.dependencies = deps;
+    }
+    return;
+  }
+  setMapField(fiberDependencies, fiber, HasDependenciesMode, deps);
+}
+
+/** @noinline */
+export function setFiberDependencies(
+  fiber: Fiber,
+  deps: Dependencies | null,
+): void {
+  const mode = fiber.mode;
+  if (deps === null && (mode & HasDependenciesMode) === NoMode) {
+    return;
+  }
+  if (
+    (mode & HasUpdateQueueMode) === NoMode &&
+    usesStateNodeForDependencies(fiber.tag)
+  ) {
+    fiber.mode =
+      deps === null ? mode & ~HasDependenciesMode : mode | HasDependenciesMode;
+    fiber.stateNode = deps;
+    return;
+  }
+  setComplexDependencies(fiber, deps);
+}
+
+/** @noinline */
+export function copyExternalSideStorage(from: Fiber, to: Fiber): void {
+  const mode = from.mode;
+  if ((mode & HasResolvedTypeMode) !== NoMode) {
+    fiberResolvedTypes.set(to, fiberResolvedTypes.get(from));
+  }
+  if (!usesStateNodeForUpdateQueue(from.tag)) {
+    syncMapField(fiberUpdateQueues, from, to, mode, mode, HasUpdateQueueMode);
+  }
+  if (!usesStateNodeForDependencies(from.tag)) {
+    syncMapField(fiberDependencies, from, to, mode, mode, HasDependenciesMode);
+  }
+}
+
+/** @noinline */
+export function settleExternalSideStorage(work: Fiber, permanent: Fiber): void {
+  const combined = (work.mode | permanent.mode) & SettledModeMask;
+  if (combined === NoMode) {
+    return;
+  }
+  const workMode = work.mode;
+  permanent.mode =
+    (permanent.mode & ~SettledModeMask) | (workMode & SettledModeMask);
+  if ((combined & HasResolvedTypeMode) !== NoMode) {
+    if ((workMode & HasResolvedTypeMode) !== NoMode) {
+      fiberResolvedTypes.set(permanent, fiberResolvedTypes.get(work));
+    } else {
+      fiberResolvedTypes.delete(permanent);
+    }
+  }
+  syncMapField(
+    fiberRefs,
+    work,
+    permanent,
+    workMode,
+    combined,
+    HasExternalRefMode,
+  );
+  if (!usesStateNodeForUpdateQueue(permanent.tag)) {
+    syncMapField(
+      fiberUpdateQueues,
+      work,
+      permanent,
+      workMode,
+      combined,
+      HasUpdateQueueMode,
+    );
+  }
+  if (!usesStateNodeForDependencies(permanent.tag)) {
+    syncMapField(
+      fiberDependencies,
+      work,
+      permanent,
+      workMode,
+      combined,
+      HasDependenciesMode,
+    );
+  }
+}
+
+// DEV-only pending props overrides from DevTools (overrideProps).
+const overriddenPropsInDEV: WeakMap<Fiber, any> = new WeakMap();
+
+export function setOverriddenPropsInDEV(fiber: Fiber, props: any): void {
+  if (__DEV__) {
+    overriddenPropsInDEV.set(fiber, props);
+  }
+}
+
+export function getPendingPropsInDEV(fiber: Fiber): any {
+  if (__DEV__) {
+    const props = overriddenPropsInDEV.get(fiber);
+    if (props !== undefined) {
+      overriddenPropsInDEV.delete(fiber);
+      return props;
+    }
+  }
+  return fiber.memoizedProps;
+}
 
 // Something may still have a fiber that was only used for one render. Returns
 // the one that stays.
 export function getPermanentFiber(fiber: Fiber): Fiber {
   const alternate = fiber.alternate;
-  if (alternate !== null && fiber.renderId !== PermanentFiberId) {
+  if (alternate !== null && (fiber.mode & RenderIdMask) !== PermanentFiberId) {
     return alternate;
   }
   return fiber;
@@ -54,7 +488,7 @@ export function hasPartialChildren(workInProgress: Fiber): boolean {
 // through them, use what this returns as their parent.
 export function getParentOfChildren(fiber: Fiber): Fiber {
   const permanent = fiber.alternate;
-  return fiber.renderId !== PermanentFiberId &&
+  return (fiber.mode & RenderIdMask) !== PermanentFiberId &&
     permanent !== null &&
     permanent.child === fiber.child
     ? permanent
@@ -64,9 +498,9 @@ export function getParentOfChildren(fiber: Fiber): Fiber {
 // If a fiber was worked on in the render that's committing, returns the fiber
 // that has the result.
 function getFinishedFiber(fiber: Fiber | null, renderId: number): Fiber | null {
-  if (fiber !== null && fiber.renderId !== renderId) {
+  if (fiber !== null && (fiber.mode & RenderIdMask) !== renderId) {
     const work = fiber.alternate;
-    if (work !== null && work.renderId === renderId) {
+    if (work !== null && (work.mode & RenderIdMask) === renderId) {
       return work;
     }
   }
@@ -76,7 +510,7 @@ function getFinishedFiber(fiber: Fiber | null, renderId: number): Fiber | null {
 // An earlier attempt of the same render can have worked on a child that the parent
 // left out in the end. That one has another parent.
 function getFinishedChild(child: Fiber | null, parent: Fiber): Fiber | null {
-  const finished = getFinishedFiber(child, parent.renderId);
+  const finished = getFinishedFiber(child, parent.mode & RenderIdMask);
   return finished !== null && finished !== child && finished.return !== parent
     ? child
     : finished;
@@ -97,9 +531,9 @@ export function getSiblingInFinishedTree(
   parent: Fiber,
 ): Fiber | null {
   if (hasPartialChildren(parent)) {
-    const renderId = parent.renderId;
+    const renderId = parent.mode & RenderIdMask;
     const permanent: Fiber =
-      fiber.alternate !== null && fiber.renderId === renderId
+      fiber.alternate !== null && (fiber.mode & RenderIdMask) === renderId
         ? fiber.alternate
         : fiber;
     return getFinishedChild(permanent.sibling, parent);
@@ -116,7 +550,7 @@ export let unsettledRootFiber: Fiber | null = null;
 let committedParents: Set<Fiber> | null = null;
 
 export function markTreeUnsettled(finishedWork: Fiber): void {
-  unsettledRenderId = finishedWork.renderId;
+  unsettledRenderId = finishedWork.mode & RenderIdMask;
   unsettledRootFiber = finishedWork;
 }
 
@@ -127,6 +561,7 @@ export function warnIfPermanentFibersPointElsewhereInDEV(
   finishedWork: Fiber,
 ): void {
   if (__DEV__) {
+    const finishedRenderId = finishedWork.mode & RenderIdMask;
     const nodes = [finishedWork];
     while (nodes.length > 0) {
       const node: Fiber = nodes.pop() as any;
@@ -139,7 +574,10 @@ export function warnIfPermanentFibersPointElsewhereInDEV(
         return;
       }
       let child = node.child;
-      while (child !== null && child.renderId === finishedWork.renderId) {
+      while (
+        child !== null &&
+        (child.mode & RenderIdMask) === finishedRenderId
+      ) {
         nodes.push(child);
         child = child.sibling;
       }

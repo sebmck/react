@@ -503,7 +503,7 @@ function findAncestor(parent: null | Fiber, tagName: string): null | Fiber {
       case HostComponent:
       case HostHoistable:
       case HostSingleton:
-        if (parent.type === tagName) {
+        if (parent.elementType === tagName) {
           return parent;
         }
     }

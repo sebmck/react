@@ -139,7 +139,7 @@ function extractEvents(
     // Only a checkbox or radio button can fire onChange on a click.
     if (
       domEventName !== 'click' ||
-      (targetInst !== null && targetInst.type === 'input')
+      (targetInst !== null && targetInst.elementType === 'input')
     ) {
       ChangeEventPlugin.extractEvents(
         dispatchQueue,

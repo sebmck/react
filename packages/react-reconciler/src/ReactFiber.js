@@ -15,7 +15,7 @@ import type {
   ActivityProps,
   ReactKey,
 } from 'shared/ReactTypes';
-import type {Fiber} from './ReactInternalTypes';
+import type {Fiber, FiberRef} from './ReactInternalTypes';
 import type {WorkTag} from './ReactWorkTags';
 import type {TypeOfMode} from './ReactTypeOfMode';
 import type {Lanes} from './ReactFiberLane';
@@ -67,7 +67,26 @@ import {
 } from './ReactWorkTags';
 import {getComponentNameFromOwner} from 'react-reconciler/src/getComponentNameFromFiber';
 import {isDevToolsPresent} from './ReactFiberDevToolsHook';
-import {currentRenderId, markFiberOwner} from './ReactFiberPausedRender';
+import {
+  currentRenderSlotBits,
+  markFiberOwner,
+  markRenderSlotDirty,
+} from './ReactFiberPausedRender';
+import {
+  canStoreRefInline,
+  copyExternalSideStorage,
+  getFiberDependencies,
+  getFiberRef,
+  getFiberType,
+  getFiberUpdateQueue,
+  setFiberDeletions,
+  setFiberDependencies,
+  setFiberRef,
+  setFiberType,
+  setFiberUpdateQueue,
+  usesStateNodeForDependencies,
+} from './ReactFiberPermanentFiber';
+import {clearClassRenderedProps} from './ReactFiberClassComponent';
 import {resolveTypeForHotReloading} from './ReactFiberHotReloading';
 import {getLanesForFiber, NoLanes} from './ReactFiberLane';
 import {
@@ -78,10 +97,17 @@ import {
   StrictEffectsMode,
   SuspenseyImagesMode,
   InsideViewTransitionMode,
+  InheritedModeMask,
+  HasDeletionsMode,
+  HasDependenciesMode,
+  HasExternalRefMode,
+  HasInlineRefMode,
+  HasResolvedTypeMode,
+  HasUpdateQueueMode,
   IncompleteMode,
-  ModesOfOneFiber,
   NotStartedMode,
   PartialChildrenMode,
+  RenderIdMask,
 } from './ReactTypeOfMode';
 import {
   REACT_FORWARD_REF_TYPE,
@@ -134,11 +160,12 @@ function createFiber(
   elementType: any,
   type: any,
 ): Fiber {
-  // Keep the links, props and flags used on every traversal together in
-  // the first slots. SpiderMonkey stores later fields out of line.
+  markRenderSlotDirty();
+  // Exactly 16 fields so every fiber fits in SpiderMonkey's inline fixed slots
+  // without a second dynamic-slots allocation.
   const fiber: Fiber = {
     tag,
-    type,
+    elementType,
     stateNode: null,
 
     return: null,
@@ -146,25 +173,20 @@ function createFiber(
     sibling: null,
     alternate: null,
 
-    pendingProps,
-    memoizedProps: null,
-    mode: mode & ~ModesOfOneFiber,
+    memoizedProps: pendingProps,
+    mode: (mode & InheritedModeMask) | currentRenderSlotBits,
     flags: NoFlags,
     subtreeFlags: NoFlags,
     lanes: getLanesForFiber(lanes),
     childLanes: NoLanes,
 
     key,
-    elementType,
     index: 0,
-    ref: null,
-
-    updateQueue: null,
     memoizedState: null,
-    dependencies: null,
-    deletions: null,
-    renderId: currentRenderId,
   };
+  if (type !== elementType) {
+    setFiberType(fiber, type);
+  }
   return addDevelopmentFields(fiber);
 }
 
@@ -229,15 +251,36 @@ function copyCurrent(workInProgress: Fiber, current: Fiber): void {
   // If this began before a pause, something may have committed since then in which the
   // component read a context for the first time.
   workInProgress.flags |= current.flags & StaticMask;
-  workInProgress.type = current.type;
+  if (((workInProgress.mode | current.mode) & HasResolvedTypeMode) !== NoMode) {
+    setFiberType(workInProgress, getFiberType(current));
+  }
   workInProgress.stateNode = current.stateNode;
   workInProgress.childLanes = current.childLanes;
   workInProgress.lanes = current.lanes;
   workInProgress.child = current.child;
-  workInProgress.memoizedProps = current.memoizedProps;
-  workInProgress.memoizedState = current.memoizedState;
-  workInProgress.updateQueue = current.updateQueue;
-  workInProgress.dependencies = current.dependencies;
+  if ((workInProgress.mode & HasInlineRefMode) === NoMode) {
+    workInProgress.memoizedState =
+      (current.mode & HasInlineRefMode) !== NoMode
+        ? null
+        : current.memoizedState;
+  }
+  if (
+    ((workInProgress.mode | current.mode) &
+      (HasUpdateQueueMode | HasDependenciesMode)) !==
+    NoMode
+  ) {
+    if (usesStateNodeForDependencies(workInProgress.tag)) {
+      workInProgress.mode =
+        (workInProgress.mode & ~(HasUpdateQueueMode | HasDependenciesMode)) |
+        (current.mode & (HasUpdateQueueMode | HasDependenciesMode));
+    } else {
+      setFiberUpdateQueue(workInProgress, getFiberUpdateQueue(current));
+      setFiberDependencies(workInProgress, getFiberDependencies(current));
+    }
+  }
+  if (workInProgress.tag === ClassComponent) {
+    clearClassRenderedProps(workInProgress);
+  }
   if (enableProfilerTimer) {
     // The actual times aren't reset. They add up over several passes.
     workInProgress.selfBaseDuration = current.selfBaseDuration;
@@ -253,7 +296,7 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
     pendingProps,
     current.return,
     current.sibling,
-    current.ref,
+    getFiberRef(current),
   );
 }
 
@@ -264,13 +307,36 @@ export function createWorkInProgressWithLinks(
   pendingProps: any,
   returnFiber: Fiber | null,
   sibling: Fiber | null,
-  ref: Fiber['ref'],
+  ref: FiberRef,
 ): Fiber {
-  // The same fields in the same order as in createFiber. A render creates one for each
-  // component, so this sets each of them only once.
+  const currentMode = current.mode;
+  let nextMode =
+    (currentMode &
+      ~(
+        IncompleteMode |
+        NotStartedMode |
+        HasDeletionsMode |
+        HasInlineRefMode |
+        HasExternalRefMode |
+        RenderIdMask
+      )) |
+    currentRenderSlotBits;
+  let nextMemoizedState =
+    (currentMode & HasInlineRefMode) !== NoMode ? null : current.memoizedState;
+  let hasExternalRef = false;
+  if (ref !== null) {
+    if (canStoreRefInline(current)) {
+      nextMode |= HasInlineRefMode;
+      nextMemoizedState = ref;
+    } else {
+      nextMode |= HasExternalRefMode;
+      hasExternalRef = true;
+    }
+  }
+  // The same 16 fields in the same order as in createFiber.
   const workInProgress: Fiber = {
     tag: current.tag,
-    type: current.type,
+    elementType: current.elementType,
     stateNode: current.stateNode,
 
     return: returnFiber,
@@ -278,25 +344,27 @@ export function createWorkInProgressWithLinks(
     sibling,
     alternate: current,
 
-    pendingProps,
-    memoizedProps: current.memoizedProps,
-    mode: current.mode & ~(IncompleteMode | NotStartedMode),
+    memoizedProps: pendingProps,
+    mode: nextMode,
     flags: current.flags & StaticMask,
     subtreeFlags: NoFlags,
     lanes: current.lanes,
     childLanes: current.childLanes,
 
     key: current.key,
-    elementType: current.elementType,
     index: current.index,
-    ref,
-
-    updateQueue: current.updateQueue,
-    memoizedState: current.memoizedState,
-    dependencies: current.dependencies,
-    deletions: null,
-    renderId: currentRenderId,
+    memoizedState: nextMemoizedState,
   };
+  if (hasExternalRef) {
+    setFiberRef(workInProgress, ref);
+  }
+  if (
+    (currentMode & HasResolvedTypeMode) !== NoMode ||
+    ((currentMode & (HasUpdateQueueMode | HasDependenciesMode)) !== NoMode &&
+      !usesStateNodeForDependencies(current.tag))
+  ) {
+    copyExternalSideStorage(current, workInProgress);
+  }
   addDevelopmentFields(workInProgress);
   markFiberOwner(current);
   if (enableProfilerTimer) {
@@ -317,9 +385,14 @@ export function createWorkInProgressWithLinks(
       case SimpleMemoComponent:
       case MemoComponent:
       case ClassComponent:
-      case ForwardRef:
-        workInProgress.type = resolveTypeForHotReloading(current.type);
+      case ForwardRef: {
+        const currentType = getFiberType(current);
+        const resolvedType = resolveTypeForHotReloading(currentType);
+        if (resolvedType !== currentType) {
+          setFiberType(workInProgress, resolvedType);
+        }
         break;
+      }
       default:
         break;
     }
@@ -349,20 +422,23 @@ export function resetWorkInProgress(
 
   // The effects are no longer valid.
   workInProgress.subtreeFlags = NoFlags;
-  workInProgress.deletions = null;
+  setFiberDeletions(workInProgress, null);
 
   const current = workInProgress.alternate;
   if (current === null) {
-    // Reset to createFiber's initial values.
+    // Reset to createFiber's initial values (keeping incoming memoizedProps).
     workInProgress.childLanes = NoLanes;
     workInProgress.lanes = getLanesForFiber(renderLanes);
 
     workInProgress.child = null;
-    workInProgress.memoizedProps = null;
-    workInProgress.memoizedState = null;
-    workInProgress.updateQueue = null;
-
-    workInProgress.dependencies = null;
+    if ((workInProgress.mode & HasInlineRefMode) === NoMode) {
+      workInProgress.memoizedState = null;
+    }
+    setFiberUpdateQueue(workInProgress, null);
+    setFiberDependencies(workInProgress, null);
+    if (workInProgress.tag === ClassComponent) {
+      clearClassRenderedProps(workInProgress);
+    }
 
     // These get their instance when the fiber is created. For all others, it's
     // created while they render.
@@ -550,7 +626,7 @@ export function createFiberFromTypeAndProps(
             'components) or a class/function (for composite components) ' +
             `but got: ${typeString}.${info}`,
         );
-        resolvedType = null;
+        resolvedType = type;
       }
     }
   }
@@ -632,7 +708,7 @@ function createFiberFromProfiler(
     mode | ProfileMode,
     lanes,
     REACT_PROFILER_TYPE,
-    null,
+    REACT_PROFILER_TYPE,
   );
 
   if (enableProfilerTimer) {
@@ -658,7 +734,7 @@ export function createFiberFromSuspense(
     mode,
     lanes,
     REACT_SUSPENSE_TYPE,
-    null,
+    REACT_SUSPENSE_TYPE,
   );
 }
 
@@ -676,7 +752,7 @@ export function createFiberFromSuspenseList(
     mode,
     lanes,
     REACT_SUSPENSE_LIST_TYPE,
-    null,
+    REACT_SUSPENSE_LIST_TYPE,
   );
 }
 
@@ -713,7 +789,7 @@ export function createFiberFromActivity(
     mode,
     lanes,
     REACT_ACTIVITY_TYPE,
-    null,
+    REACT_ACTIVITY_TYPE,
   );
 }
 
@@ -733,7 +809,7 @@ export function createFiberFromViewTransition(
     mode,
     lanes,
     REACT_VIEW_TRANSITION_TYPE,
-    null,
+    REACT_VIEW_TRANSITION_TYPE,
   );
 }
 

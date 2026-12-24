@@ -15,7 +15,10 @@ import {
 import {getDispatcherRef} from 'react-devtools-shared/src/backend/shared/DevToolsReactDispatcher';
 import {inspectHooksOfFiberWithoutDefaultDispatcher} from 'react-debug-tools';
 
-import type {Fiber, FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
+import type {
+  Fiber,
+  FiberRoot,
+} from 'react-devtools-shared/src/backend/fiber/shared/DevToolsFiberTypes';
 import type {WorkTagMap} from 'react-devtools-shared/src/backend/types';
 import type {HooksTree, HooksNode} from 'react-debug-tools/src/ReactDebugHooks';
 import type {RendererInternals} from './DevToolsFacade';

@@ -12,6 +12,10 @@ import type {Lanes, Lane} from './ReactFiberLane';
 import type {StateUpdates} from './ReactFiberStateQueue';
 
 import {
+  getFiberUpdateQueue,
+  setFiberUpdateQueue,
+} from './ReactFiberPermanentFiber';
+import {
   NoLane,
   NoLanes,
   OffscreenLane,
@@ -101,10 +105,13 @@ function createUpdateQueue<State>(
 }
 
 export function initializeUpdateQueue(fiber: Fiber): void {
-  fiber.updateQueue = createUpdateQueue(fiber.memoizedState, null, {
-    pending: null,
-    hiddenCallbacks: null,
-  });
+  setFiberUpdateQueue(
+    fiber,
+    createUpdateQueue(fiber.memoizedState, null, {
+      pending: null,
+      hiddenCallbacks: null,
+    }),
+  );
 }
 
 export function cloneUpdateQueue(
@@ -112,12 +119,13 @@ export function cloneUpdateQueue(
   workInProgress: Fiber,
 ): void {
   // Clone the update queue from current. Unless it's already a clone.
-  const queue: ClassUpdateQueue<any> = workInProgress.updateQueue as any;
-  if (current !== null && queue === current.updateQueue) {
-    workInProgress.updateQueue = createUpdateQueue(
-      queue.baseState,
-      queue.baseQueue,
-      queue.queue,
+  const queue: ClassUpdateQueue<any> = getFiberUpdateQueue(
+    workInProgress,
+  ) as any;
+  if (current !== null && queue === getFiberUpdateQueue(current)) {
+    setFiberUpdateQueue(
+      workInProgress,
+      createUpdateQueue(queue.baseState, queue.baseQueue, queue.queue),
     );
   }
 }
@@ -131,7 +139,9 @@ export function enqueueUpdate(
   update: ClassUpdate,
   lane: Lane,
 ): FiberRoot | null {
-  const updateQueue: ClassUpdateQueue<any> | null = fiber.updateQueue as any;
+  const updateQueue: ClassUpdateQueue<any> | null = getFiberUpdateQueue(
+    fiber,
+  ) as any;
   if (updateQueue === null) {
     // Only occurs if the fiber has been unmounted.
     return null;
@@ -180,7 +190,7 @@ export function scheduleClassUpdate(
     if (isTransitionLane(lane)) {
       entangleTransitionsOfQueue(
         root,
-        (fiber.updateQueue as any as ClassUpdateQueue<any>).queue,
+        (getFiberUpdateQueue(fiber) as any as ClassUpdateQueue<any>).queue,
         lane,
       );
     }
@@ -201,7 +211,7 @@ export function enqueueCapturedUpdate(
   // fiber that then captures an error thrown by a child.
   cloneUpdateQueue(workInProgress.alternate, workInProgress);
   addBaseUpdates(
-    workInProgress.updateQueue as any,
+    getFiberUpdateQueue(workInProgress) as any,
     createStateUpdate(lane, capturedUpdate),
   );
 }
@@ -292,8 +302,9 @@ export function processUpdateQueue<State>(
   hasForceUpdate = false;
 
   // This is always non-null on a ClassComponent or HostRoot
-  const updateQueue: ClassUpdateQueue<State> =
-    workInProgress.updateQueue as any;
+  const updateQueue: ClassUpdateQueue<State> = getFiberUpdateQueue(
+    workInProgress,
+  ) as any;
   const current = workInProgress.alternate;
 
   if (__DEV__) {
@@ -306,7 +317,7 @@ export function processUpdateQueue<State>(
       workInProgress.memoizedState = applyUpdates<State, ClassUpdate>(
         workInProgress,
         updateQueue,
-        current !== null ? (current.updateQueue as any) : null,
+        current !== null ? (getFiberUpdateQueue(current) as any) : null,
         (prevState, update) => {
           const callback = update.callback;
           // If an earlier render already showed this update, its callback was called.

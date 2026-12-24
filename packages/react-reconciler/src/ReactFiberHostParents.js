@@ -13,6 +13,7 @@ import {REACT_ELEMENT_TYPE, isOptimisticKey} from 'shared/ReactSymbols';
 import {enableOptimisticKey} from 'shared/ReactFeatureFlags';
 import {canReuseHostParent, setInstanceProps} from './ReactFiberConfig';
 import {hasSameAttributes} from './ReactFiberHostUpdate';
+import {hasSameFiberRef} from './ReactFiberPermanentFiber';
 import {HostComponent} from './ReactWorkTags';
 
 function isHostElement(child: any): boolean {
@@ -40,9 +41,9 @@ export function tryReuseHostParents(mount: Fiber, props: any): boolean {
     if (
       node.stateNode === null ||
       node.alternate !== null ||
-      node.ref !== null ||
+      !hasSameFiberRef(node, null) ||
       prev === null ||
-      !canReuseHostParent(node.type, next) ||
+      !canReuseHostParent(node.elementType, next) ||
       !hasSameAttributes(prev, next)
     ) {
       return false;
@@ -75,7 +76,7 @@ export function tryReuseHostParents(mount: Fiber, props: any): boolean {
   // Keep the latest props on the instances and release the old elements.
   let current = mount;
   while (true) {
-    current.memoizedProps = current.pendingProps = props;
+    current.memoizedProps = props;
     setInstanceProps(current.stateNode, props);
     if (current === node) {
       break;

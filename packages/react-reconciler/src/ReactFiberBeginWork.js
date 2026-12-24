@@ -153,6 +153,7 @@ import {
   PartialChildrenMode,
   StrictLegacyMode,
   TrackedChildrenMode,
+  HasInlineRefMode,
 } from './ReactTypeOfMode';
 import {
   shouldSetTextContent,
@@ -177,6 +178,18 @@ import {
   canRenderPartialChildren,
   markViewTransitionInParents,
 } from './ReactFiberPermanentTree';
+import {
+  getFiberDeletions,
+  getFiberDependencies,
+  getFiberRef,
+  getFiberType,
+  getFiberUpdateQueue,
+  hasSameFiberRef,
+  setFiberDeletions,
+  setFiberDependencies,
+  setFiberRef,
+  setFiberType,
+} from './ReactFiberPermanentFiber';
 import {
   pushHostContext,
   pushHostContainer,
@@ -423,7 +436,7 @@ function updateMemoComponent(
       // and with only the default shallow comparison, we upgrade it
       // to a SimpleMemoComponent to allow fast path updates.
       workInProgress.tag = SimpleMemoComponent;
-      workInProgress.type = resolvedType;
+      setFiberType(workInProgress, resolvedType);
       if (__DEV__) {
         validateFunctionComponentInDev(workInProgress, type);
       }
@@ -443,7 +456,7 @@ function updateMemoComponent(
       workInProgress.mode,
       renderLanes,
     );
-    child.ref = workInProgress.ref;
+    setFiberRef(child, getFiberRef(workInProgress));
     child.return = workInProgress;
     workInProgress.child = child;
     return child;
@@ -462,7 +475,7 @@ function updateMemoComponent(
       (compare !== null
         ? compareMemo(current, compare, nextProps)
         : shallowEqual(prevProps, nextProps)) &&
-      current.ref === workInProgress.ref
+      hasSameFiberRef(current, getFiberRef(workInProgress))
     ) {
       return bailoutOnAlreadyFinishedWork(current, workInProgress, renderLanes);
     }
@@ -471,7 +484,7 @@ function updateMemoComponent(
   workInProgress.flags |= PerformedWork;
   // It may have rendered already, before something in it needed a fiber.
   const newChild = reuseOrCreateWork(currentChild, nextProps);
-  newChild.ref = workInProgress.ref;
+  setFiberRef(newChild, getFiberRef(workInProgress));
   newChild.return = workInProgress;
   workInProgress.child = newChild;
   return newChild;
@@ -497,9 +510,9 @@ function updateSimpleMemoComponent(
     const prevProps = current.memoizedProps;
     if (
       shallowEqual(prevProps, nextProps) &&
-      current.ref === workInProgress.ref &&
+      hasSameFiberRef(current, getFiberRef(workInProgress)) &&
       // Prevent bailout if the implementation changed due to hot reload.
-      (__DEV__ ? workInProgress.type === current.type : true)
+      (__DEV__ ? getFiberType(workInProgress) === getFiberType(current) : true)
     ) {
       didReceiveUpdate = false;
 
@@ -518,7 +531,7 @@ function updateSimpleMemoComponent(
       // like forwardRef (MemoComponent). But this is an implementation detail.
       // Wrapping a component in forwardRef (or React.lazy, etc) shouldn't
       // affect whether the props object is reused during a bailout.
-      workInProgress.pendingProps = nextProps = prevProps;
+      workInProgress.memoizedProps = nextProps = prevProps;
 
       if (!checkScheduledUpdateOrContext(current, renderLanes)) {
         // The pending lanes were cleared at the beginning of beginWork. We're
@@ -951,7 +964,7 @@ function updateActivityChildren(
     workInProgress,
     offscreenChildProps,
   );
-  primaryChildFragment.ref = workInProgress.ref;
+  setFiberRef(primaryChildFragment, getFiberRef(workInProgress));
   return primaryChildFragment;
 }
 
@@ -960,7 +973,7 @@ function updateActivityComponent(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ) {
-  const nextProps: ActivityProps = workInProgress.pendingProps;
+  const nextProps: ActivityProps = workInProgress.memoizedProps;
 
   // Check if the first pass suspended.
   const didSuspend = (workInProgress.flags & DidCapture) !== NoFlags;
@@ -997,7 +1010,7 @@ function updateFragment(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ) {
-  const nextChildren = workInProgress.pendingProps;
+  const nextChildren = workInProgress.memoizedProps;
   markRef(current, workInProgress);
   reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   return workInProgress.child;
@@ -1008,7 +1021,7 @@ function updateMode(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ) {
-  const nextChildren = workInProgress.pendingProps.children;
+  const nextChildren = workInProgress.memoizedProps.children;
   reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   return workInProgress.child;
 }
@@ -1034,7 +1047,7 @@ function updateProfiler(
       stateNode.passiveEffectDuration = -0;
     }
   }
-  const nextProps: ProfilerProps = workInProgress.pendingProps;
+  const nextProps: ProfilerProps = workInProgress.memoizedProps;
   const nextChildren = nextProps.children;
   reconcileChildren(current, workInProgress, nextChildren, renderLanes);
   return workInProgress.child;
@@ -1042,9 +1055,9 @@ function updateProfiler(
 
 function markRef(current: Fiber | null, workInProgress: Fiber) {
   // TODO: Check props.ref instead of fiber.ref when enableRefAsProp is on.
-  const ref = workInProgress.ref;
+  const ref = getFiberRef(workInProgress);
   if (ref === null) {
-    if (current !== null && current.ref !== null) {
+    if (current !== null && !hasSameFiberRef(current, null)) {
       // Schedule a Ref effect
       workInProgress.flags |= Ref | RefStatic;
     }
@@ -1054,7 +1067,7 @@ function markRef(current: Fiber | null, workInProgress: Fiber) {
         'Expected ref to be a function, an object returned by React.createRef(), or undefined/null.',
       );
     }
-    if (current === null || current.ref !== ref) {
+    if (current === null || !hasSameFiberRef(current, ref)) {
       // Schedule a Ref effect
       workInProgress.flags |= Ref | RefStatic;
     }
@@ -1085,7 +1098,7 @@ export function renderFunctionComponent(
       }
     }
     Component = render;
-    ref = workInProgress.ref;
+    ref = getFiberRef(workInProgress);
 
     // `ref` is just a prop now, but `forwardRef` expects it to not appear in the props
     // object. This used to happen in the JSX runtime, but now we do it here.
@@ -1148,7 +1161,7 @@ function checkFunctionComponentInDEV(
     if (current === null) {
       // Some validations were previously done in mountIndeterminateComponent however and are now run
       // in updateFuntionComponent but only on mount
-      validateFunctionComponentInDev(workInProgress, workInProgress.type);
+      validateFunctionComponentInDev(workInProgress, Component);
 
       if (Component.contextTypes) {
         const componentName = getComponentNameFromType(Component) || 'Unknown';
@@ -1257,7 +1270,7 @@ function updateClassComponent(
         // so the instance must have been constructed in a previous
         // commit.
         const instance = workInProgress.stateNode;
-        const ctor = workInProgress.type;
+        const ctor = getFiberType(workInProgress);
         // TODO This way of resetting the error boundary state is a hack.
         // Is there a better way to do this?
         const tempInstance = new ctor(
@@ -1296,7 +1309,7 @@ function updateClassComponent(
     current,
     workInProgress,
     Component,
-    workInProgress.pendingProps,
+    workInProgress.memoizedProps,
     renderLanes,
   );
 
@@ -1439,7 +1452,7 @@ function updateHostRoot(
     throw new Error('Should have a current fiber. This is a bug in React.');
   }
 
-  const nextProps = workInProgress.pendingProps;
+  const nextProps = workInProgress.memoizedProps;
   const prevState: RootState = workInProgress.memoizedState;
   const prevChildren = prevState.element;
   cloneUpdateQueue(current, workInProgress);
@@ -1488,8 +1501,9 @@ export function updateDehydratedHostRoot(
     element: nextChildren,
     isDehydrated: false,
   };
-  const updateQueue: ClassUpdateQueue<RootState> =
-    workInProgress.updateQueue as any;
+  const updateQueue: ClassUpdateQueue<RootState> = getFiberUpdateQueue(
+    workInProgress,
+  ) as any;
   // `baseState` can always be the last state because the root doesn't
   // have reducer functions so it doesn't need rebasing.
   updateQueue.baseState = overrideState;
@@ -1541,8 +1555,8 @@ function updateHostComponent(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ) {
-  const type = workInProgress.type;
-  const nextProps = workInProgress.pendingProps;
+  const type = workInProgress.elementType;
+  const nextProps = workInProgress.memoizedProps;
   const prevProps = current !== null ? current.memoizedProps : null;
 
   // Hydration already checks this to know whether to look for children.
@@ -1566,7 +1580,10 @@ function updateHostComponent(
     }
   }
 
-  const memoizedState = workInProgress.memoizedState;
+  const memoizedState =
+    (workInProgress.mode & HasInlineRefMode) !== NoMode
+      ? null
+      : workInProgress.memoizedState;
   if (
     memoizedState === null &&
     (current === null
@@ -1627,8 +1644,8 @@ function updateHostHoistable(
 ) {
   markRef(current, workInProgress);
 
-  const type = workInProgress.type;
-  const nextProps = workInProgress.pendingProps;
+  const type = workInProgress.elementType;
+  const nextProps = workInProgress.memoizedProps;
   // Get Resource may or may not return a resource. either way we stash the result
   // on memoized state.
   const resource = getResource(
@@ -1669,7 +1686,7 @@ function updateHostSingleton(
     hydration.claimHydratableSingleton(workInProgress);
   }
 
-  const nextProps = workInProgress.pendingProps;
+  const nextProps = workInProgress.memoizedProps;
   const nextChildren = nextProps.children;
   if (current !== null) {
     const prevProps = current.memoizedProps;
@@ -1677,9 +1694,9 @@ function updateHostSingleton(
       // Text in a singleton always has its own fiber. So without children, this
       // is content that only the host knows about.
       prevProps.children == null &&
-      shouldSetTextContent(workInProgress.type, prevProps) &&
+      shouldSetTextContent(getFiberType(workInProgress), prevProps) &&
       (nextChildren != null ||
-        !shouldSetTextContent(workInProgress.type, nextProps))
+        !shouldSetTextContent(getFiberType(workInProgress), nextProps))
     ) {
       workInProgress.flags |= ContentReset;
     }
@@ -1708,14 +1725,14 @@ function mountLazyComponent(
   elementType: any,
   renderLanes: Lanes,
 ) {
-  const props = workInProgress.pendingProps;
+  const props = workInProgress.memoizedProps;
   const lazyComponent: LazyComponentType<any, any> = elementType;
   let Component = resolveLazy(lazyComponent);
   if (__DEV__) {
     Component = resolveTypeForHotReloading(Component);
   }
-  // Store the unwrapped component in the type.
-  workInProgress.type = Component;
+  // Store the unwrapped component in the resolved type.
+  setFiberType(workInProgress, Component);
 
   if (typeof Component === 'function') {
     if (isFunctionClassComponent(Component)) {
@@ -1760,7 +1777,7 @@ function mountLazyComponent(
       // $FlowFixMe[invalid-compare]
     } else if ($$typeof === REACT_CONTEXT_TYPE) {
       workInProgress.tag = ContextProvider;
-      workInProgress.type = Component;
+      setFiberType(workInProgress, Component);
       return updateContextProvider(null, workInProgress, renderLanes);
     }
   }
@@ -1912,7 +1929,7 @@ function updateSuspenseComponent(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ) {
-  const nextProps: SuspenseProps = workInProgress.pendingProps;
+  const nextProps: SuspenseProps = workInProgress.memoizedProps;
 
   // This is used by DevTools to force a boundary to suspend.
   if (__DEV__) {
@@ -2145,7 +2162,7 @@ function updateSuspenseFallbackChildren(
 
   let fallbackChildFragment;
   if (currentFallbackChildFragment !== null) {
-    if (workInProgress.deletions === null) {
+    if (getFiberDeletions(workInProgress) === null) {
       // The attempt to show the content was going to delete the fallback. It stays now, so
       // this commit deletes nothing.
       workInProgress.flags &= ~ChildDeletion;
@@ -2180,13 +2197,13 @@ export function mountHydratingBoundary(
   renderLanes: Lanes,
 ): null | Fiber {
   const isActivity = workInProgress.tag === ActivityComponent;
-  if (isActivity && workInProgress.pendingProps.mode === 'hidden') {
+  if (isActivity && workInProgress.memoizedProps.mode === 'hidden') {
     // The server doesn't render these, so it renders on the client, at the same priority as
     // everything that's hidden.
     const primaryChildFragment = updateActivityChildren(
       null,
       workInProgress,
-      workInProgress.pendingProps,
+      workInProgress.memoizedProps,
       renderLanes,
     );
     workInProgress.lanes = laneToLanes(OffscreenLane);
@@ -2233,7 +2250,7 @@ export function updateDehydratedBoundary(
   renderLanes: Lanes,
 ): null | Fiber {
   const isActivity = workInProgress.tag === ActivityComponent;
-  const nextProps = workInProgress.pendingProps;
+  const nextProps = workInProgress.memoizedProps;
   // Of an Activity, this has the same fields.
   const prevState: SuspenseState = current.memoizedState;
   const instance: SuspenseInstance = prevState.dehydrated as any;
@@ -2311,7 +2328,7 @@ export function updateDehydratedBoundary(
       );
       if (canHydrateFallback) {
         // Rendering the content without hydrating wanted to delete the HTML.
-        workInProgress.deletions = null;
+        setFiberDeletions(workInProgress, null);
         workInProgress.flags &= ~ChildDeletion;
         fallbackChildFragment.flags |= Hydrating | PlacementDEV;
         workInProgress.memoizedState = prevState;
@@ -2698,7 +2715,7 @@ function updateSuspenseListComponent(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ) {
-  const nextProps: SuspenseListProps = workInProgress.pendingProps;
+  const nextProps: SuspenseListProps = workInProgress.memoizedProps;
   const revealOrder: SuspenseListRevealOrder = nextProps.revealOrder;
   const tailMode: SuspenseListTailMode = nextProps.tail;
   const newChildren = nextProps.children;
@@ -2890,7 +2907,7 @@ function updateViewTransition(
     markViewTransitionInParents(workInProgress);
   }
 
-  const pendingProps: ViewTransitionProps = workInProgress.pendingProps;
+  const pendingProps: ViewTransitionProps = workInProgress.memoizedProps;
   if (pendingProps.name != null && pendingProps.name !== 'auto') {
     // Explicitly named boundary. We track it so that we can pair it up with another explicit
     // boundary if we get deleted.
@@ -2942,7 +2959,7 @@ function updatePortalComponent(
   renderLanes: Lanes,
 ) {
   pushHostContainer(workInProgress, workInProgress.stateNode.containerInfo);
-  const nextChildren = workInProgress.pendingProps;
+  const nextChildren = workInProgress.memoizedProps;
   if (current === null) {
     // Portals are special because we don't append the children during mount
     // but at commit. Therefore we need to track insertions which the normal
@@ -2968,8 +2985,8 @@ function updateContextProvider(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ) {
-  const context: ReactContext<any> = workInProgress.type;
-  const newProps = workInProgress.pendingProps;
+  const context: ReactContext<any> = getFiberType(workInProgress);
+  const newProps = workInProgress.memoizedProps;
 
   if (__DEV__) {
     if (!('value' in newProps)) {
@@ -3037,8 +3054,8 @@ function updateContextConsumer(
   const newChildren = renderContextConsumer(
     current,
     workInProgress,
-    workInProgress.type,
-    workInProgress.pendingProps,
+    getFiberType(workInProgress),
+    workInProgress.memoizedProps,
     renderLanes,
   );
 
@@ -3062,15 +3079,18 @@ function bailoutOnAlreadyFinishedWork(
   renderLanes: Lanes,
 ): Fiber | null {
   if (current !== null) {
-    const dependencies = current.dependencies;
-    if (dependencies !== null && workInProgress.dependencies !== dependencies) {
+    const dependencies = getFiberDependencies(current);
+    if (
+      dependencies !== null &&
+      getFiberDependencies(workInProgress) !== dependencies
+    ) {
       // It rendered, maybe because a parent found that it reads a context that
       // changed. Then the parent left what's inside to us. Reading a context
       // sets this flag too, but not if it's only one of the children.
       workInProgress.flags |= NeedsPropagation;
     }
     // Reuse previous dependencies
-    workInProgress.dependencies = dependencies;
+    setFiberDependencies(workInProgress, dependencies);
   }
 
   if (enableProfilerTimer) {
@@ -3130,7 +3150,7 @@ function remountFiber(
     newWorkInProgress.index = oldWorkInProgress.index;
     newWorkInProgress.sibling = oldWorkInProgress.sibling;
     newWorkInProgress.return = oldWorkInProgress.return;
-    newWorkInProgress.ref = oldWorkInProgress.ref;
+    setFiberRef(newWorkInProgress, getFiberRef(oldWorkInProgress));
 
     // $FlowFixMe[constant-condition]
     if (__DEV__) {
@@ -3187,7 +3207,7 @@ function checkScheduledUpdateOrContext(
   }
   // No pending update, but because context is propagated lazily, we need
   // to check for a context change before we bail out.
-  const dependencies = current.dependencies;
+  const dependencies = getFiberDependencies(current);
   if (dependencies !== null && checkIfContextChanged(dependencies)) {
     return true;
   }
@@ -3243,7 +3263,7 @@ export function pushResumedWork(
     case ContextProvider:
       pushProvider(
         workInProgress,
-        workInProgress.type,
+        getFiberType(workInProgress),
         workInProgress.memoizedProps,
       );
       break;
@@ -3286,7 +3306,7 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
       pushHostContainer(workInProgress, workInProgress.stateNode.containerInfo);
       break;
     case ContextProvider: {
-      const context: ReactContext<any> = workInProgress.type;
+      const context: ReactContext<any> = getFiberType(workInProgress);
       pushProvider(workInProgress, context, workInProgress.memoizedProps);
       break;
     }
@@ -3508,7 +3528,7 @@ function attemptEarlyBailoutIfNoScheduledUpdate(
         current,
         workInProgress,
         renderLanes,
-        workInProgress.pendingProps,
+        workInProgress.memoizedProps,
       );
     }
   }
@@ -3528,7 +3548,7 @@ function beginWork(
         // any inner types to their latest implementations.
         resolveTypeForHotReloading(workInProgress.elementType),
         workInProgress.key,
-        workInProgress.pendingProps,
+        workInProgress.memoizedProps,
         workInProgress._debugOwner || null,
         workInProgress.mode,
         workInProgress.lanes,
@@ -3541,14 +3561,15 @@ function beginWork(
 
   if (current !== null) {
     const oldProps = current.memoizedProps;
-    const newProps = workInProgress.pendingProps;
+    const newProps = workInProgress.memoizedProps;
 
     if (
       oldProps !== newProps ||
       // Fragment's pendingProps is its children, so a ref change doesn't change props.
-      (workInProgress.tag === Fragment && current.ref !== workInProgress.ref) ||
+      (workInProgress.tag === Fragment &&
+        !hasSameFiberRef(current, getFiberRef(workInProgress))) ||
       // Force a re-render if the implementation changed due to hot reload:
-      (__DEV__ ? workInProgress.type !== current.type : false)
+      (__DEV__ ? getFiberType(workInProgress) !== getFiberType(current) : false)
     ) {
       // If props or context changed, mark the fiber as having performed work.
       // This may be unset if the props are determined to be equal later (memo).
@@ -3613,12 +3634,12 @@ function beginWork(
     }
     case ForwardRef:
     case FunctionComponent: {
-      const Component = workInProgress.type;
+      const Component = getFiberType(workInProgress);
       return updateFunctionComponent(
         current,
         workInProgress,
         Component,
-        workInProgress.pendingProps,
+        workInProgress.memoizedProps,
         renderLanes,
       );
     }
@@ -3626,7 +3647,7 @@ function beginWork(
       return updateClassComponent(
         current,
         workInProgress,
-        workInProgress.type,
+        getFiberType(workInProgress),
         renderLanes,
       );
     }
@@ -3664,8 +3685,8 @@ function beginWork(
       return updateMemoComponent(
         current,
         workInProgress,
-        workInProgress.type,
-        workInProgress.pendingProps,
+        getFiberType(workInProgress),
+        workInProgress.memoizedProps,
         renderLanes,
       );
     }
@@ -3673,8 +3694,8 @@ function beginWork(
       return updateSimpleMemoComponent(
         current,
         workInProgress,
-        workInProgress.type,
-        workInProgress.pendingProps,
+        getFiberType(workInProgress),
+        workInProgress.memoizedProps,
         renderLanes,
       );
     }
@@ -3689,7 +3710,7 @@ function beginWork(
         current,
         workInProgress,
         renderLanes,
-        workInProgress.pendingProps,
+        workInProgress.memoizedProps,
       );
     }
     case ViewTransitionComponent: {
@@ -3698,7 +3719,7 @@ function beginWork(
     case Throw: {
       // This represents a Component that threw in the reconciliation phase.
       // So we'll rethrow here. This might be a Thenable.
-      throw workInProgress.pendingProps;
+      throw workInProgress.memoizedProps;
     }
   }
 

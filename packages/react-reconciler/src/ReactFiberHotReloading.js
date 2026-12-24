@@ -20,6 +20,7 @@ import {
 import {enqueueConcurrentRenderForLane} from './ReactFiberConcurrentUpdates';
 import {updateContainerSync} from './ReactFiberReconciler';
 import {SyncLane} from './ReactFiberLane';
+import {getFiberType} from './ReactFiberPermanentFiber';
 import {
   ClassComponent,
   FunctionComponent,
@@ -217,7 +218,8 @@ function scheduleFibersWithFamiliesRecursively(
 ): void {
   if (__DEV__) {
     do {
-      const {alternate, child, sibling, tag, type, elementType} = fiber;
+      const {alternate, child, sibling, tag, elementType} = fiber;
+      const type = getFiberType(fiber);
 
       let candidateType = null;
       // Wrapper fibers (memo, forwardRef) resolve their family through the

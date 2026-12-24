@@ -11,22 +11,34 @@ import type {Fiber, FiberRoot} from './ReactInternalTypes';
 import type {ReactComponentInfo, ReactDebugInfo} from 'shared/ReactTypes';
 
 import {
+  getFiberRef,
+  getFiberRenderId,
   getFirstChildInFinishedTree,
   getPermanentFiber,
   getSiblingInFinishedTree,
   hasPartialChildren,
 } from './ReactFiberPermanentFiber';
 import {
+  HasDependenciesMode,
+  HasInlineRefMode,
+  HasUpdateQueueMode,
   NoMode,
   StrictEffectsMode,
   StrictLegacyMode,
   SuspenseyImagesMode,
 } from './ReactTypeOfMode';
 import {
+  ActivityComponent,
   ForwardRef,
   FunctionComponent,
   HostRoot,
+  LazyComponent,
+  Profiler,
   SimpleMemoComponent,
+  SuspenseComponent,
+  SuspenseListComponent,
+  Throw,
+  ViewTransitionComponent,
 } from './ReactWorkTags';
 
 // This is what DevTools get to know about the tree. They never get a fiber, so how those
@@ -229,23 +241,43 @@ export function createDevToolsReader(
       tag === FunctionComponent ||
       tag === ForwardRef ||
       tag === SimpleMemoComponent;
-    const updateQueue: any = (fiber as any)[updateQueueName];
+    const updateQueue: any =
+      isFunction && (mode & HasUpdateQueueMode) !== NoMode
+        ? fiber.stateNode
+        : ((fiber as any)[updateQueueName] ?? null);
     info.node = node;
     info.children = children;
     info.didRender = didRender;
     info.selfDuration = selfDuration;
     info.treeDuration = fiber.treeBaseDuration;
     info.kind = tag;
-    info.type = fiber.type;
+    info.type =
+      tag === SimpleMemoComponent
+        ? fiber.elementType.type
+        : tag === SuspenseComponent ||
+            tag === SuspenseListComponent ||
+            tag === ActivityComponent ||
+            tag === ViewTransitionComponent ||
+            tag === Profiler ||
+            tag === LazyComponent ||
+            tag === Throw
+          ? null
+          : fiber.elementType;
     info.elementType = fiber.elementType;
     info.key = fiber.key;
     info.index = (fiber as any)[indexName];
-    info.ref = fiber.ref;
+    info.ref = getFiberRef(fiber);
     info.props = (fiber as any)[memoizedPropsName];
-    info.state = fiber.memoizedState;
-    // Function components can have a list of updates there.
+    info.state =
+      (mode & HasInlineRefMode) !== NoMode ? null : fiber.memoizedState;
+    // Function components can store their updateQueue and/or dependencies on stateNode.
     info.instance = isFunction || tag === HostRoot ? null : fiber.stateNode;
-    info.dependencies = (fiber as any)[dependenciesName];
+    info.dependencies =
+      isFunction && (mode & HasDependenciesMode) !== NoMode
+        ? (mode & HasUpdateQueueMode) !== NoMode
+          ? (fiber.stateNode as any)[dependenciesName]
+          : fiber.stateNode
+        : null;
     info.memoCache =
       isFunction && updateQueue !== null
         ? (updateQueue as any)[memoCacheName]
@@ -361,7 +393,7 @@ export function createDevToolsReader(
         didOwnChildrenChange = true;
       }
       // The others are only next to something that was worked on.
-      if (child.renderId === fiber.renderId) {
+      if (getFiberRenderId(child) === getFiberRenderId(fiber)) {
         selfDuration -= (child as any)[actualDurationName] as any;
         if (child.alternate !== null) {
           pending.push(child);

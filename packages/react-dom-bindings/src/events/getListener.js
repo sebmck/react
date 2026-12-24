@@ -45,7 +45,7 @@ export default function getListener(
   const listener = props[registrationName];
   if (
     listener != null &&
-    isInteractive(inst.type) &&
+    isInteractive(inst.elementType) &&
     mouseEventPropPattern.test(registrationName) &&
     (props.disabled ||
       // A fieldset can disable it too. Without one, don't ask for :disabled. Older

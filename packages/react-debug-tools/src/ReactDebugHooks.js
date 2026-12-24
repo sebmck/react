@@ -27,6 +27,12 @@ import ErrorStackParser from 'error-stack-parser';
 import assign from 'shared/assign';
 import ReactSharedInternals from 'shared/ReactSharedInternals';
 import {
+  getFiberDependencies,
+  getFiberRef,
+  getFiberType,
+  getFiberUpdateQueue,
+} from 'react-reconciler/src/ReactFiberPermanentFiber';
+import {
   FunctionComponent,
   SimpleMemoComponent,
   ContextProvider,
@@ -1311,7 +1317,7 @@ function setupContexts(contextMap: Map<ReactContext<any>, any>, fiber: Fiber) {
   let current: null | Fiber = fiber;
   while (current) {
     if (current.tag === ContextProvider) {
-      let context: ReactContext<any> = current.type;
+      let context: ReactContext<any> = getFiberType(current);
       if ((context as any)._context !== undefined) {
         // Support inspection of pre-19+ providers.
         context = (context as any)._context;
@@ -1397,7 +1403,9 @@ function inspectHooksOfFiberImpl(
   // current state from them.
   currentHook = fiber.memoizedState as Hook;
   currentFiber = fiber;
-  const updateQueue: any = fiber.updateQueue;
+  const updateQueue: any = hasOwnProperty.call(fiber, 'updateQueue')
+    ? (fiber as any).updateQueue
+    : getFiberUpdateQueue(fiber);
   currentMemoCache =
     updateQueue != null && updateQueue.memoCache != null
       ? {
@@ -1407,8 +1415,10 @@ function inspectHooksOfFiberImpl(
           index: 0,
         }
       : null;
-  const thenableState =
-    fiber.dependencies && fiber.dependencies._debugThenableState;
+  const fiberDeps = hasOwnProperty.call(fiber, 'dependencies')
+    ? (fiber as any).dependencies
+    : getFiberDependencies(fiber);
+  const thenableState = fiberDeps && fiberDeps._debugThenableState;
   // In DEV the thenableState is an inner object.
   const usedThenables: any = thenableState
     ? thenableState.thenables || thenableState
@@ -1417,8 +1427,8 @@ function inspectHooksOfFiberImpl(
   currentThenableIndex = 0;
 
   if (hasOwnProperty.call(currentFiber, 'dependencies')) {
-    // $FlowFixMe[incompatible-use]: Flow thinks hasOwnProperty might have nulled `currentFiber`
-    const dependencies = currentFiber.dependencies;
+    const dependencies: Dependencies | null = (currentFiber as any)
+      .dependencies;
     currentContextDependency =
       dependencies !== null ? dependencies.firstContext : null;
   } else if (hasOwnProperty.call(currentFiber, 'dependencies_old')) {
@@ -1435,13 +1445,20 @@ function inspectHooksOfFiberImpl(
     const contextDependencies = (currentFiber as any).contextDependencies;
     currentContextDependency =
       contextDependencies !== null ? contextDependencies.first : null;
+  } else if (hasOwnProperty.call(currentFiber, 'mode')) {
+    const dependencies =
+      currentFiber !== null ? getFiberDependencies(currentFiber) : null;
+    currentContextDependency =
+      dependencies !== null ? dependencies.firstContext : null;
   } else {
     throw new Error(
       'Unsupported React version. This is a bug in React Debug Tools.',
     );
   }
 
-  const type = fiber.type;
+  const type = hasOwnProperty.call(fiber, 'type')
+    ? (fiber as any).type
+    : getFiberType(fiber);
   let props = fiber.memoizedProps;
   if (type !== fiber.elementType) {
     props = resolveDefaultProps(type, props);
@@ -1461,7 +1478,9 @@ function inspectHooksOfFiberImpl(
       return inspectHooksOfForwardRef(
         type.render,
         props,
-        fiber.ref,
+        hasOwnProperty.call(fiber, 'ref')
+          ? (fiber as any).ref
+          : getFiberRef(fiber),
         currentDispatcher,
       );
     }

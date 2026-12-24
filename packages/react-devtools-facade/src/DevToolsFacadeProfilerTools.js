@@ -9,7 +9,10 @@
 
 import {didFiberRender} from 'react-devtools-shared/src/backend/fiber/shared/DevToolsFiberChangeDetection';
 
-import type {Fiber, FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
+import type {
+  Fiber,
+  FiberRoot,
+} from 'react-devtools-shared/src/backend/fiber/shared/DevToolsFiberTypes';
 import type {RendererInternals, ProfilingState} from './DevToolsFacade';
 import type {ToolError} from './DevToolsFacadeTreeTools';
 

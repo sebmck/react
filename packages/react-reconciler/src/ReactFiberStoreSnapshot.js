@@ -14,6 +14,7 @@ import is from 'shared/objectIs';
 import isArray from 'shared/isArray';
 
 import {NoFlags, StoreConsistency} from './ReactFiberFlags';
+import {getFiberUpdateQueue} from './ReactFiberPermanentFiber';
 import {
   ForwardRef,
   FunctionComponent,
@@ -36,8 +37,9 @@ export function readsChangedStore(fiber: Fiber): boolean {
   ) {
     return false;
   }
-  const updateQueue: FunctionComponentUpdateQueue | null =
-    fiber.updateQueue as any;
+  const updateQueue: FunctionComponentUpdateQueue | null = getFiberUpdateQueue(
+    fiber,
+  ) as any;
   const checks = updateQueue !== null ? updateQueue.stores : null;
   if (checks === null) {
     return false;

@@ -49,9 +49,16 @@ import {
   enableDefaultTransitionIndicator,
 } from 'shared/ReactFeatureFlags';
 import {
+  getFiberDeletions,
+  getFiberRenderId,
+  getFiberUpdateQueue,
   getFirstChildInFinishedTree,
   getPermanentFiber,
   getSiblingInFinishedTree,
+  setFiberDeletions,
+  setFiberDependencies,
+  setFiberRef,
+  setFiberUpdateQueue,
 } from './ReactFiberPermanentFiber';
 import {
   discardBehindFallback,
@@ -142,7 +149,12 @@ import {
   pushDeepEquality,
   popDeepEquality,
 } from './ReactFiberPerformanceTrack';
-import {NoMode, ProfileMode} from './ReactTypeOfMode';
+import {
+  HasDeletionsMode,
+  HasUpdateQueueMode,
+  NoMode,
+  ProfileMode,
+} from './ReactTypeOfMode';
 import {deferHiddenCallbacks} from './ReactFiberClassUpdateQueue';
 import {
   supportsMutation,
@@ -371,7 +383,7 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
 
     if (isViewTransitionEligible) {
       // TODO: Should wrap this in flags check, too, as optimization
-      const deletions = fiber.deletions;
+      const deletions = getFiberDeletions(fiber);
       if (deletions !== null) {
         // The children of an Offscreen that was hidden were not on the screen,
         // so a boundary in them does not exit when it is deleted. This is so
@@ -434,7 +446,7 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
       (fiber.subtreeFlags & subtreeMask) !== NoFlags &&
       child !== null &&
       // If it shares its children with the permanent fiber, it's only about its list.
-      child.renderId === fiber.renderId
+      getFiberRenderId(child) === getFiberRenderId(fiber)
     ) {
       child.return = fiber;
       nextEffect = child;
@@ -956,7 +968,7 @@ function detachFiberAfterEffects(fiber: Fiber) {
   // the fiber tree via a single link at the root. So if this level alone is
   // sufficient to fix memory issues, that bodes well for our plans.
   fiber.child = null;
-  fiber.deletions = null;
+  setFiberDeletions(fiber, null);
   fiber.sibling = null;
 
   // The `stateNode` is cyclical because on host nodes it points to the host
@@ -987,6 +999,9 @@ function detachFiberAfterEffects(fiber: Fiber) {
       cache.boundary = cache.wakeables = null;
     }
   }
+  setFiberDependencies(fiber, null);
+  setFiberUpdateQueue(fiber, null);
+  setFiberRef(fiber, null);
   fiber.stateNode = null;
 
   if (__DEV__) {
@@ -997,13 +1012,9 @@ function detachFiberAfterEffects(fiber: Fiber) {
   // disconnected the fiber from the tree. So even if something leaks this
   // particular fiber, it won't leak anything else.
   fiber.return = null;
-  fiber.dependencies = null;
   fiber.memoizedProps = null;
   fiber.memoizedState = null;
-  fiber.pendingProps = null;
   fiber.stateNode = null;
-  // TODO: Move to `commitPassiveUnmountInsideDeletedTreeOnFiber` instead.
-  fiber.updateQueue = null;
 }
 
 // These are tracked on the stack as we recursively traverse a
@@ -1092,7 +1103,7 @@ function recursivelyTraverseDeletionEffects(
       child !== null &&
       child.sibling === null &&
       child.tag === FunctionComponent &&
-      child.updateQueue === null
+      (child.mode & HasUpdateQueueMode) === NoMode
     ) {
       onCommitUnmount(child);
       child = child.child;
@@ -1155,7 +1166,7 @@ function commitDeletionEffectsOnFiber(
         );
 
         const prevHostParent = hostParent;
-        if (isSingletonScope(deletedFiber.type)) {
+        if (isSingletonScope(deletedFiber.elementType)) {
           hostParent = deletedFiber;
         }
         recursivelyTraverseDeletionEffects(
@@ -1367,7 +1378,8 @@ export function commitHydrationCallbacks(finishedWork: Fiber) {
     current !== null &&
     (newState === null ||
       // It hydrated its fallback, and didn't delete it.
-      (newState.dehydrated === null && finishedWork.deletions === null))
+      (newState.dehydrated === null &&
+        getFiberDeletions(finishedWork) === null))
   ) {
     const prevState: ActivityState | SuspenseState | null =
       current.memoizedState;
@@ -1378,9 +1390,11 @@ export function commitHydrationCallbacks(finishedWork: Fiber) {
 }
 
 function listenForRetries(finishedWork: Fiber): void {
-  const retryQueue: RetryQueue | null = finishedWork.updateQueue as any;
+  const retryQueue: RetryQueue | null = getFiberUpdateQueue(
+    finishedWork,
+  ) as any;
   if (retryQueue !== null) {
-    finishedWork.updateQueue = null;
+    setFiberUpdateQueue(finishedWork, null);
     attachSuspenseRetryListeners(finishedWork, retryQueue);
   }
 }
@@ -1472,7 +1486,7 @@ function skipToEffect(fiber: Fiber, mask: Flags): Fiber {
   if (!__DEV__ && !enableProfilerTimer) {
     while (
       fiber.tag === FunctionComponent &&
-      fiber.updateQueue === null &&
+      (fiber.mode & HasUpdateQueueMode) === NoMode &&
       (fiber.flags & (mask | Callback)) === NoFlags &&
       (fiber.subtreeFlags & mask) !== NoFlags
     ) {
@@ -1480,7 +1494,7 @@ function skipToEffect(fiber: Fiber, mask: Flags): Fiber {
       if (
         child === null ||
         child.sibling !== null ||
-        child.renderId !== fiber.renderId
+        getFiberRenderId(child) !== getFiberRenderId(fiber)
       ) {
         break;
       }
@@ -1497,7 +1511,7 @@ function recursivelyTraverseMutationEffects(
 ) {
   // Deletions effects can be scheduled on any fiber type. They need to happen
   // before the children effects have fired.
-  const deletions = parentFiber.deletions;
+  const deletions = getFiberDeletions(parentFiber);
   if (deletions !== null) {
     for (let i = 0; i < deletions.length; i++) {
       const childToDelete = deletions[i];
@@ -1516,7 +1530,7 @@ function recursivelyTraverseMutationEffects(
         effect.tag === HostComponent &&
         (effect.flags & MutationMask) === HostUpdate &&
         (effect.subtreeFlags & MutationMask) === NoFlags &&
-        effect.deletions === null &&
+        (effect.mode & HasDeletionsMode) === NoMode &&
         effect.stateNode != null &&
         effect.alternate !== null
       ) {
@@ -1558,7 +1572,7 @@ function commitMutationEffectsOnHoistable(
 
   if (flags & (Update | HostUpdate)) {
     const hoistableRoot = getHoistableRoot(currentHoistableContainer);
-    const type = finishedWork.type;
+    const type = finishedWork.elementType;
     const props = finishedWork.memoizedProps;
     const currentResource = current !== null ? current.memoizedState : null;
     const newResource = finishedWork.memoizedState;
@@ -1933,8 +1947,9 @@ function commitMutationEffectsOnBoundary(
 
       // TODO: Move to passive phase
       if (flags & Update) {
-        const offscreenQueue: OffscreenQueue | null =
-          finishedWork.updateQueue as any;
+        const offscreenQueue: OffscreenQueue | null = getFiberUpdateQueue(
+          finishedWork,
+        ) as any;
         if (offscreenQueue !== null) {
           const retryQueue = offscreenQueue.retryQueue;
           if (retryQueue !== null) {
@@ -1994,8 +2009,9 @@ function commitMutationEffectsOnFiber(
       }
 
       if (flags & Callback && offscreenSubtreeIsHidden) {
-        const updateQueue: ClassUpdateQueue<mixed> | null =
-          finishedWork.updateQueue as any;
+        const updateQueue: ClassUpdateQueue<mixed> | null = getFiberUpdateQueue(
+          finishedWork,
+        ) as any;
         if (updateQueue !== null) {
           deferHiddenCallbacks(updateQueue);
         }
@@ -2053,7 +2069,7 @@ function commitMutationEffectsOnFiber(
           }
           formsToReset.push(finishedWork.stateNode);
           if (__DEV__) {
-            if (finishedWork.type !== 'form') {
+            if (finishedWork.elementType !== 'form') {
               // Paranoid coding. In case we accidentally start using the
               // FormReset bit for something else.
               console.error(
@@ -2791,7 +2807,7 @@ function reappearLayoutEffects(
           // hoisted to document.head, which always lives in ownerDocument.
           mountHoistable(
             getHoistableRoot(instance.ownerDocument),
-            finishedWork.type,
+            finishedWork.elementType,
             instance,
           );
         }
@@ -3128,7 +3144,7 @@ function commitPassiveMountOnRareFiber(
         ) {
           // This was dehydrated but is no longer dehydrated. We may have now either hydrated it
           // or client rendered it.
-          const deletions = finishedWork.deletions;
+          const deletions = getFiberDeletions(finishedWork);
           if (
             deletions !== null &&
             deletions.length > 0 &&
@@ -3793,7 +3809,7 @@ function accumulateSuspenseyCommitOnFiber(
         suspendedState,
       );
       if (fiber.flags & suspenseyCommitFlag) {
-        const type = fiber.type;
+        const type = fiber.elementType;
         const props = fiber.memoizedProps;
         if (fiber.tag === HostHoistable && fiber.memoizedState !== null) {
           suspendResource(
@@ -3898,7 +3914,7 @@ function accumulateSuspenseyCommitOnFiber(
 function commitPassiveUnmountDeletions(parentFiber: Fiber): void {
   // Deletion effects can be scheduled on any fiber type. They need to happen
   // before the effects of the remaining children.
-  const deletions = parentFiber.deletions;
+  const deletions = getFiberDeletions(parentFiber);
   if (deletions !== null) {
     for (let i = 0; i < deletions.length; i++) {
       const childToDelete = deletions[i];

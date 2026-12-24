@@ -426,9 +426,16 @@ import {repairPage} from './ReactFiberMutationTracking';
 import type {PausedRender} from './ReactFiberPausedRender';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
+  getFiberRef,
+  getFiberRenderId,
+  getFiberType,
+  getFiberUpdateQueue,
   getParentOfChildren,
   getPermanentFiber,
+  hasSameFiberRef,
   markTreeUnsettled,
+  setFiberDeletions,
+  setFiberUpdateQueue,
   warnIfPermanentFibersPointElsewhereInDEV,
 } from './ReactFiberPermanentFiber';
 import {
@@ -3009,8 +3016,8 @@ function continueAfterSuspending(
             // Assigning this to a constant so Flow knows the binding won't
             // be mutated by `preloadInstance`.
             const hostFiber = unitOfWork;
-            const type = hostFiber.type;
-            const props = hostFiber.pendingProps;
+            const type = hostFiber.elementType;
+            const props = hostFiber.memoizedProps;
             const isReady = resource
               ? preloadResource(resource)
               : preloadInstance(hostFiber.stateNode, type, props);
@@ -3249,7 +3256,7 @@ function continueResumedWork(unitOfWork: Fiber): boolean {
       if (
         unitOfWork.child !== null &&
         // Otherwise it shares its children with the permanent fiber.
-        unitOfWork.child.renderId === unitOfWork.renderId
+        getFiberRenderId(unitOfWork.child) === getFiberRenderId(unitOfWork)
       ) {
         workInProgress = unitOfWork.child;
       } else {
@@ -3274,11 +3281,11 @@ function tryUpdateTextLeaf(current: Fiber, unitOfWork: Fiber): boolean {
     current.child !== null ||
     current.subtreeFlags !== NoFlags ||
     current.childLanes !== NoLanes ||
-    current.ref !== null ||
-    unitOfWork.ref !== null ||
+    !hasSameFiberRef(current, null) ||
+    !hasSameFiberRef(unitOfWork, null) ||
     unitOfWork.memoizedState !== null ||
     unitOfWork.stateNode === null ||
-    unitOfWork.pendingProps === current.memoizedProps ||
+    unitOfWork.memoizedProps === current.memoizedProps ||
     (unitOfWork.flags & ~StaticMask) !== NoFlags ||
     resumedRender !== null ||
     getIsHydrating() ||
@@ -3286,7 +3293,7 @@ function tryUpdateTextLeaf(current: Fiber, unitOfWork: Fiber): boolean {
   ) {
     return false;
   }
-  const children = unitOfWork.pendingProps.children;
+  const children = unitOfWork.memoizedProps.children;
   if (
     typeof children !== 'string' &&
     typeof children !== 'number' &&
@@ -3296,7 +3303,6 @@ function tryUpdateTextLeaf(current: Fiber, unitOfWork: Fiber): boolean {
   }
   unitOfWork.lanes = NoLanes;
   unitOfWork.flags = (unitOfWork.flags & ~MaySuspendCommit) | HostUpdate;
-  unitOfWork.memoizedProps = unitOfWork.pendingProps;
   const sibling = unitOfWork.sibling;
   if (sibling !== null) {
     workInProgress = sibling;
@@ -3365,7 +3371,6 @@ function beginUnitOfWork(unitOfWork: Fiber): Fiber | null {
 
 // Called after a unit of work began. `next` is its first child.
 function continueWith(unitOfWork: Fiber, next: Fiber | null): void {
-  unitOfWork.memoizedProps = unitOfWork.pendingProps;
   const current = unitOfWork.alternate;
   if (
     next === null ||
@@ -3412,12 +3417,12 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
       // TODO: Consider moving this switch statement into that module. Also,
       // could maybe use this as an opportunity to say `use` doesn't work with
       // `defaultProps` :)
-      const Component = unitOfWork.type;
+      const Component = getFiberType(unitOfWork);
       let context: any;
       next = replayFunctionComponent(
         current,
         unitOfWork,
-        unitOfWork.pendingProps,
+        unitOfWork.memoizedProps,
         Component,
         context,
         entangledRenderLanes,
@@ -3429,13 +3434,13 @@ function replayBeginWork(unitOfWork: Fiber): null | Fiber {
       // TODO: Consider moving this switch statement into that module. Also,
       // could maybe use this as an opportunity to say `use` doesn't work with
       // `defaultProps` :)
-      const Component = unitOfWork.type.render;
+      const Component = getFiberType(unitOfWork).render;
       next = replayFunctionComponent(
         current,
         unitOfWork,
-        unitOfWork.pendingProps,
+        unitOfWork.memoizedProps,
         Component,
-        unitOfWork.ref,
+        getFiberRef(unitOfWork),
         entangledRenderLanes,
       );
       break;
@@ -3671,12 +3676,13 @@ function panicOnRootError(root: FiberRoot, error: mixed) {
 
 function beginAgain(unitOfWork: Fiber): void {
   resetDuration(unitOfWork);
-  const {flags, memoizedState, updateQueue} = unitOfWork;
+  const {flags, memoizedState} = unitOfWork;
+  const updateQueue = getFiberUpdateQueue(unitOfWork);
   keepMemoCache(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
   if (rendersWithKeptHooks(unitOfWork)) {
     unitOfWork.memoizedState = memoizedState;
-    unitOfWork.updateQueue = updateQueue;
+    setFiberUpdateQueue(unitOfWork, updateQueue);
   }
   // The parent set this, and may not render again.
   unitOfWork.flags |= flags & PlacementDEV;
@@ -3819,7 +3825,7 @@ function unwindUnitOfWork(unitOfWork: Fiber, skipSiblings: boolean): void {
         returnFiber.tag !== SuspenseListComponent ||
         (returnFiber.flags & ShouldCapture) === NoFlags
       ) {
-        returnFiber.deletions = null;
+        setFiberDeletions(returnFiber, null);
       } // Otherwise it goes on without the new row, and doesn't look at its children again.
     }
 
@@ -5191,7 +5197,7 @@ export function captureCommitPhaseError(
       captureCommitPhaseErrorOnRoot(fiber, sourceFiber, error);
       return;
     } else if (fiber.tag === ClassComponent) {
-      const ctor = fiber.type;
+      const ctor = getFiberType(fiber);
       const instance = fiber.stateNode;
       if (
         typeof ctor.getDerivedStateFromError === 'function' ||
@@ -5268,7 +5274,7 @@ function isRetryingPendingPromise(
   ) {
     return false;
   }
-  const queue: RetryQueue | null = shell.updateQueue as any;
+  const queue: RetryQueue | null = getFiberUpdateQueue(shell) as any;
   const first = queue === null ? null : queue.first;
   const threads = pingCache.get(first === null ? wakeable : first);
   return (
@@ -5656,7 +5662,7 @@ function doubleInvokeEffectsOnFiber(fiber: Fiber) {
 function doubleInvokeEffectsOfStrictDescendantsInDEV(parentFiber: Fiber) {
   let child = parentFiber.child;
   while (child !== null) {
-    if (child.type === REACT_STRICT_MODE_TYPE) {
+    if (child.elementType === REACT_STRICT_MODE_TYPE) {
       runWithFiberInDEV(child, doubleInvokeEffectsOnFiber, child);
     } else if (
       child.tag !== OffscreenComponent ||
@@ -5672,7 +5678,7 @@ function doubleInvokeEffectsInDEVIfNecessary(
   fiber: Fiber,
   parentIsInStrictMode: boolean,
 ) {
-  const isStrictModeFiber = fiber.type === REACT_STRICT_MODE_TYPE;
+  const isStrictModeFiber = fiber.elementType === REACT_STRICT_MODE_TYPE;
   const isInStrictMode = parentIsInStrictMode || isStrictModeFiber;
 
   // First case: the fiber **is not** of type OffscreenComponent. No
@@ -5928,7 +5934,7 @@ function getSuspenseRevealTime(boundary: Fiber): number {
     return 0;
   }
   const fallbackTime = instance._mostRecentFallbackTime;
-  const props: SuspenseProps = boundary.pendingProps;
+  const props: SuspenseProps = boundary.memoizedProps;
   const throttle =
     getValidSuspenseThrottle(props.unstable_throttle) ?? root.suspenseThrottle;
   return fallbackTime + throttle;

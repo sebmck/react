@@ -80,19 +80,14 @@ export type MemoCache = {
   index: number,
 };
 
+export type FiberRef =
+  | null
+  | (((handle: mixed) => void) & {_stringRef: ?string, ...})
+  | RefObject;
+
 // A Fiber is work on a Component that needs to be done or was done. There can
 // be more than one per component.
 export type Fiber = {
-  // These first fields are conceptually members of an Instance. This used to
-  // be split into a separate type and intersected with the other Fiber fields,
-  // but until Flow fixes its intersection bugs, we've merged them into a
-  // single type.
-
-  // An Instance is shared between all versions of a component. We can easily
-  // break this out into a separate object to avoid copying so much to the
-  // alternate versions of the tree. We put this on a single object for now to
-  // minimize the number of objects created during the initial render.
-
   // Tag identifying the type of fiber.
   tag: WorkTag,
 
@@ -100,25 +95,16 @@ export type Fiber = {
   key: ReactKey,
 
   // The value of element.type which is used to preserve the identity during
-  // reconciliation of this child.
+  // reconciliation of this child. Also serves as the resolved type except for
+  // lazy/hot-reloaded fibers (stored via HasResolvedTypeMode) and SimpleMemoComponent.
   elementType: any,
 
-  // The resolved function/class/ associated with this fiber.
-  type: any,
-
-  // The local state associated with this fiber.
+  // The local state associated with this fiber. For FunctionComponent,
+  // SimpleMemoComponent, ForwardRef, and ContextConsumer, this also holds the
+  // updateQueue and/or context dependencies (flagged in `mode`).
   stateNode: any,
 
-  // Conceptual aliases
-  // parent : Instance -> return The parent happens to be the same as the
-  // return fiber since we've merged the fiber and instance.
-
-  // Remaining fields belong to Fiber
-
   // The Fiber to return to after finishing processing this one.
-  // This is effectively the parent, but there can be multiple parents (two)
-  // so this is only the parent of the thing we're currently processing.
-  // It is conceptually the same as the return address of a stack frame.
   return: Fiber | null,
 
   // Singly Linked List Tree Structure.
@@ -126,41 +112,21 @@ export type Fiber = {
   sibling: Fiber | null,
   index: number,
 
-  // The ref last used to attach this node.
-  // I'll avoid adding an owner field for prod and model that as functions.
-  ref:
-    | null
-    | (((handle: mixed) => void) & {_stringRef: ?string, ...})
-    | RefObject,
+  // The props used to create the output (and incoming props on a work fiber).
+  memoizedProps: any,
 
-  // It's in ReactFiberCommitEffects.
-  refCleanup?: null | (() => void),
-
-  // Input is the data coming into process this fiber. Arguments. Props.
-  pendingProps: any, // This type will be more specific once we overload the tag.
-  memoizedProps: any, // The props used to create the output.
-
-  // A queue of state updates and callbacks.
-  updateQueue: mixed,
-
-  // The state used to create the output
+  // The state used to create the output. For non-form HostComponent,
+  // HostSingleton, and Fragment fibers with a ref, this holds the ref
+  // (flagged by HasInlineRefMode in `mode`).
   memoizedState: any,
 
-  // Dependencies (contexts, events) for this fiber, if it has any
-  dependencies: Dependencies | null,
-
-  // Bitfield that describes properties about the fiber and its subtree. E.g.
-  // the ConcurrentMode flag indicates whether the subtree should be async-by-
-  // default. When a fiber is created, it inherits the mode of its
-  // parent. Additional flags can be set at creation time, but after that the
-  // value should remain unchanged throughout the fiber's lifetime, particularly
-  // before its child fibers are created.
+  // Bitfield that describes properties about the fiber and its subtree.
+  // Also packs per-fiber storage flags and the render slot.
   mode: TypeOfMode,
 
   // Effect
   flags: Flags,
   subtreeFlags: Flags,
-  deletions: Array<Fiber> | null,
 
   lanes: Lanes,
   childLanes: Lanes,
@@ -168,10 +134,6 @@ export type Fiber = {
   // Every node has one permanent fiber. A render can create a temporary one for it, and
   // until that commits or is abandoned, each points to the other.
   alternate: Fiber | null,
-
-  // The render that this fiber is used by. See
-  // ReactFiberPermanentFiber.
-  renderId: number,
 
   // Time spent rendering this Fiber and its descendants for the current update.
   // This tells us how well the tree makes use of sCU for memoization.

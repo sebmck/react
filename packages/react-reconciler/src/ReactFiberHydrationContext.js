@@ -253,7 +253,7 @@ function warnNonHydratedInstance(
 
 function tryHydrateText(fiber: Fiber, nextInstance: any) {
   // fiber is a HostText Fiber
-  const text = fiber.pendingProps;
+  const text = fiber.memoizedProps;
   const textInstance = canHydrateTextInstance(
     nextInstance,
     text,
@@ -356,8 +356,8 @@ function claimHydratableSingleton(fiber: Fiber): void {
     let instance;
     try {
       instance = fiber.stateNode = resolveSingletonInstance(
-        fiber.type,
-        fiber.pendingProps,
+        fiber.elementType,
+        fiber.memoizedProps,
         currentRootContainer,
         currentHostContext,
         false,
@@ -373,8 +373,8 @@ function claimHydratableSingleton(fiber: Fiber): void {
         const differences = diffHydratedPropsForDevWarnings(
           // $FlowFixMe[invalid-compare]
           instance,
-          fiber.type,
-          fiber.pendingProps,
+          fiber.elementType,
+          fiber.memoizedProps,
           currentHostContext,
         );
         // $FlowFixMe[invalid-compare]
@@ -388,7 +388,7 @@ function claimHydratableSingleton(fiber: Fiber): void {
     hydrationParentFiber = fiber;
     rootOrSingletonContext = true;
     nextHydratableInstance = getFirstHydratableChildWithinSingleton(
-      fiber.type,
+      fiber.elementType,
       instance,
       nextHydratableInstance,
     );
@@ -397,8 +397,8 @@ function claimHydratableSingleton(fiber: Fiber): void {
 
 // Returns whether the host handles its text directly, without a child fiber.
 function tryToClaimNextHydratableInstance(fiber: Fiber): boolean {
-  const type = fiber.type;
-  const props = fiber.pendingProps;
+  const type = fiber.elementType;
+  const props = fiber.memoizedProps;
   // Validate that this is ok to render here before any mismatches.
   const hostContext = getHostContext();
   const shouldKeepWarning = validateHydratableInstance(
@@ -442,7 +442,7 @@ function tryToClaimNextHydratableInstance(fiber: Fiber): boolean {
 }
 
 function tryToClaimNextHydratableTextInstance(fiber: Fiber): void {
-  const text = fiber.pendingProps;
+  const text = fiber.memoizedProps;
 
   let shouldKeepWarning = true;
   // Validate that this is ok to render here before any mismatches.
@@ -532,7 +532,7 @@ function prepareToHydrateHostInstance(
   const instance: Instance = fiber.stateNode;
   const didHydrate = hydrateInstance(
     instance,
-    fiber.type,
+    fiber.elementType,
     fiber.memoizedProps,
     hostContext,
     fiber,
@@ -663,7 +663,7 @@ function popHydrationParent(fiber: Fiber): boolean {
     // already consumed the entire contents of their parent.
     nextInstance &&
     !(supportsSingletons && tag === HostSingleton) &&
-    shouldDeleteUnhydratedTailInstances(fiber.type, nextInstance)
+    shouldDeleteUnhydratedTailInstances(fiber.elementType, nextInstance)
   ) {
     warnIfUnhydratedTailNodes(fiber);
     throwOnHydrationMismatch(fiber);
@@ -673,7 +673,7 @@ function popHydrationParent(fiber: Fiber): boolean {
     nextHydratableInstance = skipPastDehydratedBoundary(fiber);
   } else if (supportsSingletons && tag === HostSingleton) {
     nextHydratableInstance = getNextHydratableSiblingAfterSingleton(
-      fiber.type,
+      fiber.elementType,
       nextHydratableInstance,
     );
   } else {
@@ -759,7 +759,7 @@ function popHydrationParentOnInterruptedWork(fiber: Fiber): void {
     // singleton it saves the correct outer cursor again instead of
     // overwriting it with a cursor from inside the scope.
     nextHydratableInstance = getNextHydratableSiblingAfterSingleton(
-      fiber.type,
+      fiber.elementType,
       nextHydratableInstance,
     );
   }

@@ -38,7 +38,8 @@ function read(object, name) {
 }
 
 function describe(fiber) {
-  const {type, key, tag} = fiber;
+  const {key, tag} = fiber;
+  const type = fiber.type !== undefined ? fiber.type : fiber.elementType;
   const name =
     typeof type === 'string'
       ? type
@@ -57,7 +58,7 @@ function getRootFiber(container) {
   return (key !== undefined && container[key]) || null;
 }
 
-const isBranch = fiber => 'renderId' in fiber;
+const isBranch = fiber => 'renderId' in fiber || !('pendingProps' in fiber);
 
 // Returns what's wrong with the root in a container. If something else than React changes the
 // page, it only looks at the tree. Returns null if there's nothing that can be checked now.

@@ -7,7 +7,7 @@
  * @flow
  */
 
-import type {Fiber, FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
+import type {Fiber, FiberRoot} from './shared/DevToolsFiberTypes';
 import type {
   DevToolsNode,
   DevToolsNodeInfo,

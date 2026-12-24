@@ -48,7 +48,7 @@ function isChangeEvent(
   targetInst: Fiber,
   target: any,
 ): boolean {
-  const {type} = targetInst;
+  const type = targetInst.elementType;
   if (type === 'input' && target.type === 'text') {
     return domEventName !== 'click' && updateValueIfChanged(target);
   }
@@ -110,7 +110,7 @@ function extractEvents(
         targetInst !== null &&
         targetInst.stateNode === nativeEventTarget &&
         // Scripts and custom elements can have an event of their own with this name.
-        targetInst.type === 'form'
+        targetInst.elementType === 'form'
       ) {
         // The browser resets the fields after this event, but only if no handler
         // prevents that. Handlers can still find every field in the form.

@@ -78,6 +78,7 @@ import {
   Layout as HookLayout,
 } from './ReactHookEffectTags';
 import {
+  getFiberUpdateQueue,
   getFirstChildInFinishedTree,
   getPermanentFiber,
   getSiblingInFinishedTree,
@@ -94,7 +95,7 @@ import {
 } from './ReactFiberFragmentInstance';
 
 export function commitHostMount(finishedWork: Fiber) {
-  const type = finishedWork.type;
+  const type = finishedWork.elementType;
   const props = finishedWork.memoizedProps;
   const instance: Instance = finishedWork.stateNode;
   try {
@@ -141,7 +142,7 @@ export function commitHostHydratedInstances(parent: Fiber): Flags {
 }
 
 function commitHostHydratedInstance(finishedWork: Fiber) {
-  const type = finishedWork.type;
+  const type = finishedWork.elementType;
   const props = finishedWork.memoizedProps;
   const instance: Instance = finishedWork.stateNode;
   try {
@@ -167,7 +168,7 @@ export function commitHostUpdate(
   newProps: any,
   oldProps: any,
 ): void {
-  const {type, stateNode: instance} = finishedWork;
+  const {elementType: type, stateNode: instance} = finishedWork;
   try {
     if (!needsHostUpdate(type, oldProps, newProps)) {
       // Only something inside of it changed.
@@ -193,8 +194,9 @@ export function commitHostUpdate(
 
 // Parents and siblings can call these in an effect, so they change before anything else.
 export function commitEffectEvents(finishedWork: Fiber): void {
-  const updateQueue: FunctionComponentUpdateQueue | null =
-    finishedWork.updateQueue as any;
+  const updateQueue: FunctionComponentUpdateQueue | null = getFiberUpdateQueue(
+    finishedWork,
+  ) as any;
   const eventPayloads = updateQueue !== null ? updateQueue.events : null;
   if (eventPayloads !== null) {
     for (let i = 0; i < eventPayloads.length; i++) {
@@ -346,7 +348,7 @@ export function isHostParent(fiber: Fiber): boolean {
     fiber.tag === HostRoot ||
     (supportsResources ? fiber.tag === HostHoistable : false) ||
     (supportsSingletons
-      ? fiber.tag === HostSingleton && isSingletonScope(fiber.type)
+      ? fiber.tag === HostSingleton && isSingletonScope(fiber.elementType)
       : false) ||
     fiber.tag === HostPortal
   );
@@ -429,7 +431,7 @@ function getHostSibling(fiber: Fiber): ?Instance {
       if (
         supportsSingletons &&
         node.tag === HostSingleton &&
-        isSingletonScope(node.type)
+        isSingletonScope(node.elementType)
       ) {
         continue siblings;
       }
@@ -642,7 +644,7 @@ function insertOrAppendPlacementNode(
     // attributed to the fragment instances above it.
     commitNewChildToFragmentInstances(node, parentFragmentInstances);
     parentFragmentInstances = null;
-    if (isSingletonScope(node.type)) {
+    if (isSingletonScope(node.elementType)) {
       // This singleton is the parent of deeper nodes and needs to become
       // the parent for child insertions and appends
       hostParent = node;
@@ -874,13 +876,18 @@ export function commitHostSingletonAcquisition(finishedWork: Fiber) {
       runWithFiberInDEV(
         finishedWork,
         acquireSingletonInstance,
-        finishedWork.type,
+        finishedWork.elementType,
         props,
         singleton,
         permanent,
       );
     } else {
-      acquireSingletonInstance(finishedWork.type, props, singleton, permanent);
+      acquireSingletonInstance(
+        finishedWork.elementType,
+        props,
+        singleton,
+        permanent,
+      );
     }
   } catch (error) {
     captureCommitPhaseError(finishedWork, finishedWork.return, error);
@@ -893,13 +900,13 @@ export function commitHostSingletonRelease(releasingWork: Fiber) {
       releasingWork,
       releaseSingletonInstance,
       releasingWork.stateNode,
-      releasingWork.type,
+      releasingWork.elementType,
       releasingWork.memoizedProps,
     );
   } else {
     releaseSingletonInstance(
       releasingWork.stateNode,
-      releasingWork.type,
+      releasingWork.elementType,
       releasingWork.memoizedProps,
     );
   }

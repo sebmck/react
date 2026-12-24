@@ -1723,7 +1723,7 @@ describe('ReactHooksInspectionIntegration', () => {
         });
       });
       const childFiber = renderer.root.findByType(Foo)._currentFiber();
-      const {memoCache} = childFiber.updateQueue;
+      const {memoCache} = childFiber.updateQueue || childFiber.stateNode;
       const value = memoCache.data[0][0];
       cached.length = 0;
       ReactDebugTools.inspectHooksOfFiber(childFiber);

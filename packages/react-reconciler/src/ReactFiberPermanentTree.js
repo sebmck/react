@@ -15,11 +15,15 @@ import {
   enableProfilerTimer,
 } from 'shared/ReactFeatureFlags';
 
-import {currentRootRenderLanes} from './ReactFiberPausedRender';
+import {
+  currentRootRenderLanes,
+  onPermanentTreeSettled,
+} from './ReactFiberPausedRender';
 import {
   hasPartialChildren,
   forgetChildrenWithWork,
   markTreeSettled,
+  settleExternalSideStorage,
   unsettledRootFiber,
 } from './ReactFiberPermanentFiber';
 import {
@@ -49,6 +53,7 @@ import {
   HasViewTransitionMode,
   InsideViewTransitionMode,
   NoMode,
+  SettledModeMask,
 } from './ReactTypeOfMode';
 // Every node has one permanent fiber. A render creates temporary work fibers, and
 // once it has committed, and its effects have run, their content moves into the
@@ -120,7 +125,6 @@ export function markViewTransitionInParents(viewTransition: Fiber): void {
 
 // Moves everything but the pointers to other fibers.
 function moveContent(work: Fiber, permanent: Fiber): void {
-  permanent.pendingProps = work.pendingProps;
   permanent.memoizedProps = work.memoizedProps;
   permanent.flags = work.flags;
   permanent.lanes = work.lanes;
@@ -140,17 +144,15 @@ function moveContent(work: Fiber, permanent: Fiber): void {
   }
   permanent.childLanes = work.childLanes;
   permanent.subtreeFlags = work.subtreeFlags;
-  permanent.ref = work.ref;
-  // Elements have some if a context is their child.
-  permanent.dependencies = work.dependencies;
   if (enableOptimisticKey) {
     // It may have been filled in.
     permanent.key = work.key;
   }
-  permanent.type = work.type;
   permanent.stateNode = work.stateNode;
-  permanent.updateQueue = work.updateQueue;
   permanent.memoizedState = work.memoizedState;
+  if (((work.mode | permanent.mode) & SettledModeMask) !== NoMode) {
+    settleExternalSideStorage(work, permanent);
+  }
 }
 
 // Nodes that are too deep to continue with recursion. The order in which nodes
@@ -159,18 +161,50 @@ const deepWork: Array<Fiber> = [];
 const MAX_DEPTH = 500;
 
 function settle(work: Fiber, permanent: Fiber, depth: number): void {
-  const firstChild = work.child;
-  const isShared = firstChild === permanent.child;
-  moveContent(work, permanent);
-  if (permanent.tag === Fragment && permanent.stateNode !== null) {
-    updateFragmentInstanceFiber(permanent, permanent.stateNode);
-  }
-  if (isShared) {
-    // It bailed out.
-  } else if (depth > MAX_DEPTH) {
-    deepWork.push(work, permanent);
-  } else {
-    settleChildren(work, firstChild, permanent, depth + 1);
+  for (;;) {
+    const firstChild = work.child;
+    const isShared = firstChild === permanent.child;
+    moveContent(work, permanent);
+    if (permanent.tag === Fragment && permanent.stateNode !== null) {
+      updateFragmentInstanceFiber(permanent, permanent.stateNode);
+    }
+    if (isShared) {
+      // It bailed out.
+      return;
+    }
+    if (firstChild === null) {
+      if (!hasPartialChildren(work)) {
+        permanent.child = null;
+      }
+      return;
+    }
+    if (firstChild.sibling === null) {
+      if (hasPartialChildren(work)) {
+        work = firstChild;
+        permanent = firstChild.alternate as any;
+        continue;
+      }
+      const childPermanent = firstChild.alternate;
+      if (childPermanent !== null) {
+        childPermanent.index = firstChild.index;
+        childPermanent.return = permanent;
+        permanent.child = childPermanent;
+        childPermanent.sibling = null;
+        work = firstChild;
+        permanent = childPermanent;
+        continue;
+      }
+      firstChild.return = permanent;
+      permanent.child = firstChild;
+      firstChild.sibling = null;
+      return;
+    }
+    if (depth > MAX_DEPTH) {
+      deepWork.push(work, permanent);
+    } else {
+      settleChildren(work, firstChild, permanent, depth + 1);
+    }
+    return;
   }
 }
 
@@ -246,4 +280,5 @@ export function settlePermanentTree(): void {
   }
   const root: FiberRoot = permanent.stateNode;
   root.current = permanent;
+  onPermanentTreeSettled();
 }

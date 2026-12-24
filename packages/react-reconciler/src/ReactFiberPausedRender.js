@@ -30,12 +30,22 @@ import {
 import {tryReuseHostParents} from './ReactFiberHostParents';
 import {canRenderPartialChildren} from './ReactFiberPermanentTree';
 import {
-  PermanentFiberId,
+  getFiberDeletions,
+  getFiberDependencies,
+  getFiberRef,
+  getFiberRenderId,
+  getFiberType,
+  getFiberUpdateQueue,
   getFirstChildInFinishedTree,
   getPermanentFiber,
   getSiblingInFinishedTree,
   hasPartialChildren,
+  hasSameFiberRef,
   isComponentFiber,
+  setFiberDeletions,
+  setFiberRef,
+  setFiberRenderId,
+  setFiberUpdateQueue,
 } from './ReactFiberPermanentFiber';
 import {
   getOwnDuration,
@@ -93,10 +103,14 @@ import {
   removeLanes,
 } from './ReactFiberLane';
 import {
+  HasInlineRefMode,
   HasViewTransitionMode,
   IncompleteMode,
+  MaxRenderSlot,
   NoMode,
   NotStartedMode,
+  RenderIdMask,
+  RenderIdShift,
 } from './ReactTypeOfMode';
 import {
   ActivityComponent,
@@ -144,6 +158,7 @@ export type NodeChanges = {
 
 export type PausedRender = {
   id: number,
+  slotBits: number,
   root: Fiber,
   // The lanes that were rendered, and those including entangled ones.
   lanes: Lanes,
@@ -221,6 +236,123 @@ let changeOfInstances: number = 0;
 
 // The render in progress.
 export let currentRenderId: number = 0;
+// Pre-shifted 13-bit render slot stored inside fiber.mode (0 = permanent).
+export let currentRenderSlotBits: number = 0;
+let lastRenderSlot: number = 0;
+let canReuseLastSlot: boolean = false;
+let currentRenderHadDirtyWork: boolean = false;
+let activePausedRenderCount: number = 0;
+const rootsWithDirtySlots: Set<any> = new Set();
+const registeredRoots: WeakSet<FiberRoot> = new WeakSet();
+
+export function markRenderSlotDirty(): void {
+  currentRenderHadDirtyWork = true;
+}
+
+export function onPermanentTreeSettled(): void {
+  if (!currentRenderHadDirtyWork && currentRenderSlotBits !== 0) {
+    canReuseLastSlot = true;
+  }
+}
+
+function registerRootForSlotSweep(root: FiberRoot): void {
+  if (!registeredRoots.has(root)) {
+    registeredRoots.add(root);
+    rootsWithDirtySlots.add(
+      typeof WeakRef === 'function' ? new WeakRef(root) : root,
+    );
+  }
+}
+
+function forEachLiveRoot(callback: (root: FiberRoot) => void): void {
+  rootsWithDirtySlots.forEach(entry => {
+    const root: FiberRoot | void =
+      typeof WeakRef === 'function' ? entry.deref() : entry;
+    if (root === undefined) {
+      rootsWithDirtySlots.delete(entry);
+    } else {
+      callback(root);
+    }
+  });
+}
+
+/** @noinline */
+function isSlotInUse(slotBits: number): boolean {
+  if (activePausedRenderCount === 0) {
+    return false;
+  }
+  let inUse = false;
+  forEachLiveRoot(root => {
+    const paused = root.pausedRenders;
+    if (paused !== null) {
+      for (let i = 0; i < paused.length; i++) {
+        if (paused[i].slotBits === slotBits) {
+          inUse = true;
+        }
+      }
+    }
+  });
+  return inUse;
+}
+
+/** @noinline */
+function sweepRenderSlots(): void {
+  const activePausedSlots: Set<number> = new Set();
+  const liveRoots: Array<FiberRoot> = [];
+  forEachLiveRoot(root => {
+    liveRoots.push(root);
+    const paused = root.pausedRenders;
+    if (paused !== null) {
+      for (let i = 0; i < paused.length; i++) {
+        activePausedSlots.add(paused[i].slotBits);
+      }
+    }
+  });
+  for (let i = 0; i < liveRoots.length; i++) {
+    const rootFiber = liveRoots[i].current;
+    if (rootFiber == null) {
+      continue;
+    }
+    const stack: Array<Fiber> = [rootFiber];
+    while (stack.length > 0) {
+      const node: Fiber = stack.pop() as any;
+      node.mode &= ~RenderIdMask;
+      const alt = node.alternate;
+      if (alt !== null && !activePausedSlots.has(alt.mode & RenderIdMask)) {
+        node.alternate = null;
+      }
+      let child = node.child;
+      while (child !== null) {
+        stack.push(child);
+        child = child.sibling;
+      }
+    }
+  }
+  lastRenderSlot = 0;
+}
+
+function allocateRenderSlotBits(root: FiberRoot): number {
+  registerRootForSlotSweep(root);
+  if (
+    canReuseLastSlot &&
+    currentRenderSlotBits !== 0 &&
+    !isSlotInUse(currentRenderSlotBits)
+  ) {
+    canReuseLastSlot = false;
+    currentRenderHadDirtyWork = false;
+    return currentRenderSlotBits;
+  }
+  canReuseLastSlot = false;
+  currentRenderHadDirtyWork = false;
+  let slotBits: number;
+  do {
+    if (lastRenderSlot >= MaxRenderSlot) {
+      sweepRenderSlots();
+    }
+    slotBits = ++lastRenderSlot << RenderIdShift;
+  } while (isSlotInUse(slotBits));
+  return slotBits;
+}
 // The last render that didn't commit, or didn't yet. What rendered after it is what's on
 // the screen.
 export let lastUncommittedRenderId: number = 0;
@@ -292,6 +424,7 @@ export function getAttemptToKeep(): PausedRender {
     // The type is for what it has after that.
     attempt = {
       id: currentRenderId,
+      slotBits: currentRenderSlotBits,
       root: null as any,
       lanes: NoLanes,
       entangledLanes: NoLanes,
@@ -353,7 +486,7 @@ function getNodeChanges(root: FiberRoot, permanent: Fiber): NodeChanges {
 }
 
 export function markFiberOwner(current: Fiber): void {
-  current.renderId = PermanentFiberId;
+  current.mode &= ~RenderIdMask;
   // Only a resumed render can collect children for later reuse.
   if (resumedRender !== null && childrenToReuse.size !== 0) {
     childrenToReuse.delete(current);
@@ -414,9 +547,9 @@ function didChange(previous: Fiber, finished: Fiber): boolean {
     (finished.memoizedProps !== previous.memoizedProps &&
       finished.tag !== MemoComponent) ||
     finished.memoizedState !== previous.memoizedState ||
-    finished.updateQueue !== previous.updateQueue ||
-    finished.ref !== previous.ref ||
-    finished.type !== previous.type
+    getFiberUpdateQueue(finished) !== getFiberUpdateQueue(previous) ||
+    !hasSameFiberRef(previous, getFiberRef(finished)) ||
+    getFiberType(finished) !== getFiberType(previous)
   );
 }
 
@@ -454,7 +587,7 @@ export function trackChangesOfCommit(
         finished.tag === ContextProvider &&
         !hasSameValue(finished.memoizedProps, permanent.memoizedProps)
       ) {
-        markContextChanged(pausedRenders, finished.type);
+        markContextChanged(pausedRenders, getFiberType(finished));
       } else if (isTransitionAwareForm(finished)) {
         markContextChanged(pausedRenders, HostTransitionContext);
       }
@@ -481,7 +614,11 @@ function markContextChanged(
 
 // These provide what useFormStatus reads.
 function isTransitionAwareForm(fiber: Fiber): boolean {
-  return fiber.tag === HostComponent && fiber.memoizedState !== null;
+  return (
+    fiber.tag === HostComponent &&
+    (fiber.mode & HasInlineRefMode) === NoMode &&
+    fiber.memoizedState !== null
+  );
 }
 
 // Called when a node throws. It has to begin again to find out whether it still
@@ -495,13 +632,14 @@ export function markUnwound(
   workInProgress: Fiber,
   didSkipSiblings: boolean,
 ): void {
+  markRenderSlotDirty();
   if (didSkipSiblings) {
     markNotStarted(workInProgress.sibling);
   }
   const parent = workInProgress.return;
   if (parent !== null) {
     parent.mode |= IncompleteMode;
-    const deletedChildren = parent.deletions;
+    const deletedChildren = getFiberDeletions(parent);
     if (
       deletedChildren !== null &&
       !includesBlockingLane(currentRootRenderLanes)
@@ -599,7 +737,7 @@ function collectMounts(
   let hasMounts = false;
   let child = parent.child;
   // The others are permanent fibers, because this render didn't get to them.
-  while (child !== null && child.renderId === currentRenderId) {
+  while (child !== null && getFiberRenderId(child) === currentRenderSlotBits) {
     if (child.alternate === null) {
       // A child that threw or was skipped has no work to resume. In
       // particular, a boundary can suspend before any sibling has begun.
@@ -741,7 +879,7 @@ function hasDroppedRows(fiber: Fiber, queue: RetryQueue): boolean {
 // A single instrumented thenable tells us exactly when to resume. For
 // several promises or ones with no status, go back to the checkpoint.
 function getPendingPromise(fiber: Fiber): Wakeable | null {
-  const queue: RetryQueue | null = fiber.updateQueue as any;
+  const queue: RetryQueue | null = getFiberUpdateQueue(fiber) as any;
   if (
     queue !== null &&
     queue.first !== null &&
@@ -803,7 +941,7 @@ function keepWaitingForFallback(
         }
       }
     } else {
-      const queue: RetryQueue | null = fiber.updateQueue as any;
+      const queue: RetryQueue | null = getFiberUpdateQueue(fiber) as any;
       if (queue === null) {
         return true;
       }
@@ -844,8 +982,9 @@ function canKeepWaitingMount(primary: Fiber): boolean {
   while (node !== null) {
     if (
       node.alternate !== null ||
-      node.dependencies !== null ||
-      node.memoizedState !== null ||
+      getFiberDependencies(node) !== null ||
+      ((node.mode & HasInlineRefMode) === NoMode &&
+        node.memoizedState !== null) ||
       includesUpdate(node.lanes) ||
       (node.tag !== FunctionComponent &&
         node.tag !== HostComponent &&
@@ -910,7 +1049,7 @@ function canKeepPendingFallback(paused: PausedRender, fiber: Fiber): boolean {
     return false;
   }
   const child = children[0];
-  const queue: RetryQueue | null = child.updateQueue as any;
+  const queue: RetryQueue | null = getFiberUpdateQueue(child) as any;
   return (
     child.tag === SuspenseListComponent &&
     queue !== null &&
@@ -995,16 +1134,18 @@ export function pauseRender(
   // and revealing it needs no adjustment to deferred lanes. The only
   // scheduled deletion must be the fallback of the surrounding shell.
   const previous = primary === null ? null : primary.alternate;
+  const primaryParentDeletions =
+    primary !== null && primary.return !== null
+      ? getFiberDeletions(primary.return)
+      : null;
   paused.retryingPrimary =
     previous !== null &&
     previous.child === null &&
     previous.memoizedState !== null &&
     previous.memoizedState.deferredLanes === null &&
-    primary !== null &&
-    primary.return !== null &&
-    primary.return.deletions !== null &&
-    primary.return.deletions.length === 1 &&
-    primary.return.deletions[0] === previous.sibling
+    primaryParentDeletions !== null &&
+    primaryParentDeletions.length === 1 &&
+    primaryParentDeletions[0] === previous.sibling
       ? primary
       : null;
   paused.retryingParent =
@@ -1091,8 +1232,8 @@ export function pauseRender(
     }
     // These were set so that it would begin again and show the fallback.
     fiber.lanes = NoLanes;
-    fiber.updateQueue = null;
-    fiber.deletions = null;
+    setFiberUpdateQueue(fiber, null);
+    setFiberDeletions(fiber, null);
     primaryChild.flags &= ~flagsOfSuspended;
     if (primaryChild.alternate !== null) {
       // It got another fiber when the fallback was rendered.
@@ -1121,7 +1262,7 @@ export function pauseRender(
       const didHydrateFallback =
         state !== null &&
         state.dehydrated === null &&
-        boundary.deletions === null;
+        getFiberDeletions(boundary) === null;
       if (didHydrateFallback) {
         // When its content suspended, it still wanted to replace the HTML.
         deletions.delete(boundary);
@@ -1155,16 +1296,19 @@ export function pauseRender(
   clearIfNotEmpty(boundariesToRestart);
   clearIfNotEmpty(boundariesWithoutData);
   deletions.forEach((deletionsOfFiber, fiber) => {
-    fiber.deletions = deletionsOfFiber;
+    setFiberDeletions(fiber, deletionsOfFiber);
   });
   clearIfNotEmpty(deletions);
   paused.root.mode |= IncompleteMode;
+  markRenderSlotDirty();
 
   const pausedRenders = root.pausedRenders;
   if (pausedRenders === null) {
     root.pausedRenders = [paused];
+    activePausedRenderCount++;
   } else if (!pausedRenders.includes(paused)) {
     pausedRenders.push(paused);
+    activePausedRenderCount++;
   }
 }
 
@@ -1179,7 +1323,11 @@ export function keepFinishedRetry(finished: PausedRender): void {
 }
 
 export function discardPausedRenders(root: FiberRoot): void {
-  root.pausedRenders = null;
+  markRenderSlotDirty();
+  if (root.pausedRenders !== null) {
+    activePausedRenderCount -= root.pausedRenders.length;
+    root.pausedRenders = null;
+  }
   root.changedNodes = null;
 }
 
@@ -1312,6 +1460,7 @@ export function startRender(
 ): PausedRender | null {
   forgetComparisons();
   currentRenderId = ++lastRenderId;
+  currentRenderSlotBits = allocateRenderSlotBits(root);
   changeOfInstances = ++lastChange;
   currentRootRenderLanes = lanes;
   currentRoot = root;
@@ -1348,10 +1497,13 @@ function resumePausedRender(
       resumed = paused;
     }
   }
+  activePausedRenderCount -= pausedRenders.length - remaining.length;
   root.pausedRenders = remaining.length > 0 ? remaining : null;
   if (resumed !== null) {
     resumedRender = attempt = resumed;
     currentRenderId = resumed.id;
+    currentRenderSlotBits = resumed.slotBits;
+    markRenderSlotDirty();
     keptFibers.add(resumed.root);
     connectToPermanent(resumed.root);
     resumed.replacedWork.forEach(work => {
@@ -1409,6 +1561,7 @@ function releaseFinishedRenders(
       (includesSomeLane(paused.entangledLanes, DeferredLane) &&
         includesDeferredWork(root.pendingLanes)),
   );
+  activePausedRenderCount -= pausedRenders.length - remaining.length;
   root.pausedRenders = remaining.length > 0 ? remaining : null;
 }
 
@@ -1484,7 +1637,10 @@ function markOutdatedReadsInTree(
         nodes.push(child);
         child = getSiblingInFinishedTree(child, node);
       }
-    } else if (node.child !== null && node.child.renderId === node.renderId) {
+    } else if (
+      node.child !== null &&
+      getFiberRenderId(node.child) === getFiberRenderId(node)
+    ) {
       let child: Fiber | null = node.child;
       while (child !== null) {
         nodes.push(child);
@@ -1507,8 +1663,8 @@ function readsChangedContext(
   fiber: Fiber,
   changedContexts: Set<ReactContext<any>>,
 ): boolean {
-  let dependency =
-    fiber.dependencies !== null ? fiber.dependencies.firstContext : null;
+  const deps = getFiberDependencies(fiber);
+  let dependency = deps !== null ? deps.firstContext : null;
   while (dependency !== null) {
     if (changedContexts.has(dependency.context as any)) {
       return true;
@@ -1545,11 +1701,11 @@ function collectChildrenToReuse(
   let child = workInProgress.child;
   if (
     child === null ||
-    child.renderId !== workInProgress.renderId ||
+    getFiberRenderId(child) !== getFiberRenderId(workInProgress) ||
     didHydrateBefore(resumed, workInProgress) ||
     // They're already in an instance that is going to be replaced.
     (hasUnmountedInstance(workInProgress) &&
-      !canMoveInitialChildren(workInProgress.type))
+      !canMoveInitialChildren(workInProgress.elementType))
   ) {
     return;
   }
@@ -1616,12 +1772,12 @@ function isNewPureComponent(child: Fiber): boolean {
   return (
     child.tag === ClassComponent &&
     child.alternate === null &&
-    child.type.prototype.isPureReactComponent === true
+    getFiberType(child).prototype.isPureReactComponent === true
   );
 }
 
 function rendersTheSame(child: Fiber, nextProps: any, nextRef: any): boolean {
-  if (child.ref !== nextRef) {
+  if (!hasSameFiberRef(child, nextRef)) {
     return false;
   }
   const finishedProps: any = child.memoizedProps;
@@ -1636,11 +1792,11 @@ function rendersTheSame(child: Fiber, nextProps: any, nextRef: any): boolean {
   );
 }
 
-function getPausedRender(id: number): PausedRender | null {
+function getPausedRender(slotBits: number): PausedRender | null {
   const pausedRenders = currentRoot !== null ? currentRoot.pausedRenders : null;
   if (pausedRenders !== null) {
     for (let i = 0; i < pausedRenders.length; i++) {
-      if (pausedRenders[i].id === id) {
+      if (pausedRenders[i].slotBits === slotBits) {
         return pausedRenders[i];
       }
     }
@@ -1648,13 +1804,13 @@ function getPausedRender(id: number): PausedRender | null {
   return null;
 }
 
-export function isPausedRenderId(id: number): boolean {
-  return getPausedRender(id) !== null;
+export function isPausedRenderId(slotBits: number): boolean {
+  return getPausedRender(slotBits) !== null;
 }
 
 // Called when a component gets other work, but its parent may not get any.
 function rememberReplacedWork(work: Fiber | null): void {
-  const paused = work !== null ? getPausedRender(work.renderId) : null;
+  const paused = work !== null ? getPausedRender(getFiberRenderId(work)) : null;
   if (work !== null && paused !== null) {
     paused.replacedWork.add(work);
   }
@@ -1708,13 +1864,14 @@ export function reuseChild(current: Fiber, nextProps: any): Fiber | null {
   // The ref of an element is one of its props. Only fragments get their children
   // instead.
   const nextRef =
-    child.tag === Fragment ? current.ref : (nextProps && nextProps.ref) || null;
+    child.tag === Fragment
+      ? getFiberRef(current)
+      : (nextProps && nextProps.ref) || null;
   if (!rendersTheSame(child, nextProps, nextRef)) {
     childrenToReuse.delete(current);
     reuseOnlyChildren(root, child, nextProps, current);
     return null;
   }
-  child.pendingProps = child.memoizedProps;
   // It may have moved since. And if its parent doesn't render now, it doesn't get the
   // key that it had before the pause.
   child.index = current.index;
@@ -1740,7 +1897,7 @@ function reuseOnlyChildren(
     !hasSameValue(child.memoizedProps, nextProps)
   ) {
     // What's below it read the value from before.
-    markOutdatedReadsInTree(root, child, new Set([child.type]), true);
+    markOutdatedReadsInTree(root, child, new Set([getFiberType(child)]), true);
   }
   collectChildrenToReuse(child, parent);
 }
@@ -1781,6 +1938,7 @@ function keepBehindFallbacks(render: PausedRender, isDeferred: boolean): void {
     // Nothing suspended.
     return;
   }
+  markRenderSlotDirty();
   behindFallback.forEach((mounts, boundary) => {
     if (boundary.memoizedState !== null) {
       keptBehindFallback.set(getPermanentFiber(boundary), {
@@ -1793,9 +1951,8 @@ function keepBehindFallbacks(render: PausedRender, isDeferred: boolean): void {
 }
 
 function hasDifferentContext(fiber: Fiber): boolean {
-  return (
-    fiber.dependencies !== null && checkIfContextChanged(fiber.dependencies)
-  );
+  const deps = getFiberDependencies(fiber);
+  return deps !== null && checkIfContextChanged(deps);
 }
 
 // The providers inside a kept tree haven't begun yet. Keep the nearest
@@ -1812,8 +1969,8 @@ function hasDifferentContextInTree(
   fiber: Fiber,
   providers: KeptProviders | null,
 ): boolean {
-  let dependency =
-    fiber.dependencies !== null ? fiber.dependencies.firstContext : null;
+  const deps = getFiberDependencies(fiber);
+  let dependency = deps !== null ? deps.firstContext : null;
   while (dependency !== null) {
     const context: any = dependency.context;
     const parent = providers === null ? undefined : providers.get(context);
@@ -1824,7 +1981,7 @@ function hasDifferentContextInTree(
     const value =
       parent === undefined
         ? readCurrentValue(context)
-        : parent.pendingProps.value;
+        : parent.memoizedProps.value;
     if (!is(value, dependency.memoizedValue)) {
       return true;
     }
@@ -1836,7 +1993,7 @@ function hasDifferentContextInTree(
 function isWaitingForData(fiber: Fiber): boolean {
   return (
     isShowingFallback(fiber) ||
-    (fiber.tag === SuspenseListComponent && fiber.updateQueue !== null)
+    (fiber.tag === SuspenseListComponent && getFiberUpdateQueue(fiber) !== null)
   );
 }
 
@@ -1847,7 +2004,7 @@ function isShowingFallback(fiber: Fiber): boolean {
 // A checkpoint can ask just about the promises, without rechecking
 // the suspended component or looking for skipped siblings.
 function isWaiting(boundary: Fiber): boolean {
-  const retryQueue: RetryQueue | null = boundary.updateQueue as any;
+  const retryQueue: RetryQueue | null = getFiberUpdateQueue(boundary) as any;
   if (retryQueue === null) {
     return false;
   }
@@ -1954,7 +2111,7 @@ function hasReadyChild(boundary: Fiber): boolean {
       }
     }
     if (isWaitingForData(child)) {
-      const queue: RetryQueue | null = child.updateQueue as any;
+      const queue: RetryQueue | null = getFiberUpdateQueue(child) as any;
       if (queue === null) {
         continue;
       }
@@ -2095,7 +2252,7 @@ function continueWithMounts(
       scope = scope.outer;
     }
     const node: Fiber = nodes.pop() as any;
-    node.renderId = currentRenderId;
+    setFiberRenderId(node, currentRenderSlotBits);
     if (isBehindFallback) {
       // Its time was reported when the fallback committed.
       resetDuration(node);
@@ -2113,8 +2270,9 @@ function continueWithMounts(
     // A nested boundary can get further even while its first promise is
     // pending. A list revealing the same shell can keep waiting for its
     // first row, including any promises of rows that were dropped.
+    const nodeQueue = getFiberUpdateQueue(node);
     const waitingList =
-      node.tag === SuspenseListComponent && node.updateQueue !== null;
+      node.tag === SuspenseListComponent && nodeQueue !== null;
     const revealingList =
       waitingList &&
       retryRoot !== null &&
@@ -2122,17 +2280,16 @@ function continueWithMounts(
       isRevealingShell(getShellBoundary());
     const retryList =
       waitingList &&
-      (prerender ||
-        (revealingList && isFirstPromiseSettled(node.updateQueue as any)));
+      (prerender || (revealingList && isFirstPromiseSettled(nodeQueue as any)));
     const restartBoundary =
       isShowingFallback(node) || (waitingList && !prerender && !revealingList);
     if (restartBoundary || retryList) {
-      node.updateQueue = null;
+      setFiberUpdateQueue(node, null);
     }
     const mustRestart =
       restartBoundary ||
       (node.mode & NotStartedMode) !== NoMode ||
-      (node.dependencies !== null &&
+      (getFiberDependencies(node) !== null &&
         hasDifferentContextInTree(node, providers)) ||
       (readsStore && readsChangedStore(node)) ||
       gotUpdateBeforeMount(node) ||
@@ -2148,7 +2305,7 @@ function continueWithMounts(
       node.alternate === null &&
       (node.flags & ScheduleRetry) === NoFlags &&
       (getPendingPromise(node) !== null ||
-        hasDroppedRows(node, node.updateQueue as any));
+        hasDroppedRows(node, getFiberUpdateQueue(node) as any));
     if (mustRestart || retryList || revisitWrapper) {
       if (mustRestart || retryList) {
         node.mode |= mustRestart ? NotStartedMode : IncompleteMode;
@@ -2164,7 +2321,9 @@ function continueWithMounts(
       (node.tag === ContextProvider || isTransitionAwareForm(node))
     ) {
       const context =
-        node.tag === ContextProvider ? node.type : HostTransitionContext;
+        node.tag === ContextProvider
+          ? getFiberType(node)
+          : HostTransitionContext;
       if (providers === null) {
         providers = new Map();
       }
@@ -2259,12 +2418,13 @@ function replaceCreatedChildren(
       isSameKindOfMount(created, mounted)
     ) {
       mounts.delete(keyOrIndex);
+      const createdRef = getFiberRef(created);
       if (
-        rendersTheSame(mounted, created.pendingProps, created.ref) ||
+        rendersTheSame(mounted, created.memoizedProps, createdRef) ||
         (isContent &&
           (mounted.mode & IncompleteMode) === NoMode &&
-          created.ref === null &&
-          tryReuseHostParents(mounted, created.pendingProps))
+          createdRef === null &&
+          tryReuseHostParents(mounted, created.memoizedProps))
       ) {
         child = mounted;
         replaceCreatedChild(created, child);
@@ -2276,13 +2436,13 @@ function replaceCreatedChildren(
         keptFibers.add(child);
       } else if (
         resumed !== null &&
-        canKeepHooks(mounted, created.pendingProps)
+        canKeepHooks(mounted, created.memoizedProps)
       ) {
         child = mounted;
-        const {pendingProps, ref} = created;
+        const pendingProps = created.memoizedProps;
         replaceCreatedChild(created, child);
-        child.pendingProps = pendingProps;
-        child.ref = ref;
+        child.memoizedProps = pendingProps;
+        setFiberRef(child, createdRef);
         if (previous === null) {
           first = child;
         } else {
@@ -2292,7 +2452,7 @@ function replaceCreatedChildren(
         resumed.mountsWithHooks.add(child);
       } else {
         created.mode |= mounted.mode & HasViewTransitionMode;
-        reuseOnlyChildren(root, mounted, created.pendingProps, created);
+        reuseOnlyChildren(root, mounted, created.memoizedProps, created);
       }
     }
     previous = child;
@@ -2348,7 +2508,6 @@ function isSameKindOfMount(created: Fiber, mounted: Fiber): boolean {
 /** @noinline */
 function replaceCreatedChild(created: Fiber, mounted: Fiber): void {
   const flagsFromParent = Placement | PlacementDEV | Forked;
-  mounted.pendingProps = mounted.memoizedProps;
   mounted.return = created.return;
   mounted.sibling = created.sibling;
   mounted.index = created.index;
@@ -2379,7 +2538,10 @@ function connectToPermanent(tree: Fiber): void {
       permanent.alternate = node;
       let child = node.child;
       // The others are permanent fibers.
-      while (child !== null && child.renderId === node.renderId) {
+      while (
+        child !== null &&
+        getFiberRenderId(child) === getFiberRenderId(node)
+      ) {
         nodes.push(child);
         child = child.sibling;
       }
@@ -2434,7 +2596,10 @@ function findOutdatedChildren(
       if (changes.self > since || changes.below > since) {
         outdated = outdated || new Map();
         if (!outdated.has(child)) {
-          outdated.set(child, {props: child.memoizedProps, ref: child.ref});
+          outdated.set(child, {
+            props: child.memoizedProps,
+            ref: getFiberRef(child),
+          });
         }
       }
       child = child.sibling;
@@ -2464,7 +2629,10 @@ function markRenderedNow(
       // It may begin again because something in it suspended. The number isn't true for
       // the children that it didn't get to.
       let child = workInProgress.child;
-      while (child !== null && child.renderId === workInProgress.renderId) {
+      while (
+        child !== null &&
+        getFiberRenderId(child) === getFiberRenderId(workInProgress)
+      ) {
         if (!renderedAt.has(child)) {
           renderedAt.set(child, lastRendered);
         }
@@ -2478,31 +2646,33 @@ function markRenderedNow(
 // Called before a component begins again. What it memoized is still right for the
 // same inputs, and it checks those.
 export function keepMemoCache(workInProgress: Fiber): void {
+  const resumed = resumedRender;
   if (
-    resumedRender === null ||
+    resumed === null ||
     (workInProgress.tag !== FunctionComponent &&
       workInProgress.tag !== ForwardRef &&
       workInProgress.tag !== SimpleMemoComponent)
   ) {
     return;
   }
-  const updateQueue: FunctionComponentUpdateQueue | null =
-    workInProgress.updateQueue as any;
+  const updateQueue: FunctionComponentUpdateQueue | null = getFiberUpdateQueue(
+    workInProgress,
+  ) as any;
+  const memoCache = updateQueue !== null ? updateQueue.memoCache : null;
   const current = workInProgress.alternate;
   if (
-    updateQueue !== null &&
-    updateQueue.memoCache != null &&
+    memoCache != null &&
     // If it was mounting, it gets new state and refs. What's memoized can still
     // use the old ones, because the compiler doesn't compare those.
     current !== null &&
     // Otherwise it's from the current fiber, because it hasn't rendered yet.
-    current.updateQueue !== updateQueue
+    getFiberUpdateQueue(current) !== updateQueue
   ) {
-    const data = updateQueue.memoCache.data;
-    if (resumedRender.memoCaches === undefined) {
-      resumedRender.memoCaches = new WeakMap();
+    const data = memoCache.data;
+    if (resumed.memoCaches === undefined) {
+      resumed.memoCaches = new WeakMap();
     }
-    resumedRender.memoCaches.set(workInProgress, data);
+    resumed.memoCaches.set(workInProgress, data);
   }
 }
 
@@ -2531,8 +2701,9 @@ export function keepDroppedRowPromises(
   while (child !== null) {
     if (isWaitingForData(child)) {
       // The list already has the dropped row's own queue.
-      if (child !== row && child.updateQueue !== null) {
-        queue.addDroppedRow(child.updateQueue as any);
+      const childQueue = getFiberUpdateQueue(child);
+      if (child !== row && childQueue !== null) {
+        queue.addDroppedRow(childQueue as any);
       }
       if (
         child.tag === SuspenseComponent &&
@@ -2596,10 +2767,10 @@ export function keepDroppedRowPromises(
 export function continueWithRows(suspenseList: Fiber): void {
   resumedRender = getAttempt();
   const handler = getSuspenseHandler();
-  const queue: RetryQueue | null = suspenseList.updateQueue as any;
+  const queue: RetryQueue | null = getFiberUpdateQueue(suspenseList) as any;
   const nested =
     suspenseList.alternate === null &&
-    suspenseList.pendingProps.revealOrder === 'together' &&
+    suspenseList.memoizedProps.revealOrder === 'together' &&
     handler !== null &&
     (handler.tag === SuspenseComponent ||
       handler.tag === SuspenseListComponent) &&
@@ -2609,14 +2780,15 @@ export function continueWithRows(suspenseList: Fiber): void {
   while (row !== null) {
     // The second pass forces all the rows to show their fallbacks. If an
     // outer boundary suspends, keep the other rows' promises too.
+    const rowQueue = getFiberUpdateQueue(row);
     if (
       nested &&
       queue !== null &&
       isWaitingForData(row) &&
-      row.updateQueue !== null
+      rowQueue !== null
     ) {
-      if (row.updateQueue !== queue) {
-        queue.addDroppedRow(row.updateQueue as any);
+      if (rowQueue !== queue) {
+        queue.addDroppedRow(rowQueue as any);
       }
       keepDroppedRowPromises(suspenseList, row, queue);
     }
@@ -2665,7 +2837,10 @@ function markBoundariesToHide(fiber: Fiber, visited: Set<Fiber | null>): void {
     return;
   }
   let child = fiber.child;
-  while (child !== null && child.renderId === fiber.renderId) {
+  while (
+    child !== null &&
+    getFiberRenderId(child) === getFiberRenderId(fiber)
+  ) {
     markBoundariesToHide(child, visited);
     child = child.sibling;
   }
@@ -2773,7 +2948,9 @@ export function getResumedWorkStatus(
   }
   let child = workInProgress.child;
   // Whether it shares its children with what was current then.
-  const isShared = child !== null && child.renderId !== workInProgress.renderId;
+  const isShared =
+    child !== null &&
+    getFiberRenderId(child) !== getFiberRenderId(workInProgress);
   const primary = resumed.retryingPrimary;
   const isRevealing = primary != null && primary.return === workInProgress;
   if (
@@ -2785,7 +2962,7 @@ export function getResumedWorkStatus(
     // move its children into a new one.
     (hasUnmountedInstance(workInProgress) &&
       (workInProgress !== resumed.retryingParent ||
-        !canMoveInitialChildren(workInProgress.type) ||
+        !canMoveInitialChildren(workInProgress.elementType) ||
         isTransitionAwareForm(workInProgress))) ||
     ((isShared || hasPartialChildren(workInProgress)) &&
       !canAddChildrenWithWork(workInProgress, renderLanes))
@@ -2797,7 +2974,7 @@ export function getResumedWorkStatus(
   if (isRevealing) {
     // Completing the reveal will schedule the fallback's deletion again.
     workInProgress.flags &= ~ChildDeletion;
-    workInProgress.deletions = null;
+    setFiberDeletions(workInProgress, null);
   }
   outdatedChildren = findOutdatedChildren(
     root,

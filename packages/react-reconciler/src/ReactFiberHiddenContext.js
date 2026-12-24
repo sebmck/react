@@ -36,7 +36,7 @@ export function isInRevealedTree(): boolean {
 }
 
 export function pushHiddenContext(fiber: Fiber, baseLanes: Lanes): void {
-  if (fiber.pendingProps.mode !== 'hidden') {
+  if (fiber.memoizedProps.mode !== 'hidden') {
     revealedTrees++;
   }
   const prevEntangledRenderLanes = getEntangledRenderLanes();
@@ -56,7 +56,7 @@ export function popHiddenContext(fiber: Fiber): void {
   if (hiddenTreeCursor.current !== fiber) {
     return;
   }
-  if (fiber.pendingProps.mode !== 'hidden') {
+  if (fiber.memoizedProps.mode !== 'hidden') {
     revealedTrees--;
   }
   // Restore the previous render lanes from the stack

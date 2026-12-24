@@ -12,7 +12,7 @@ import type {
   WorkTagMap,
   CurrentDispatcherRef,
 } from 'react-devtools-shared/src/backend/types';
-import type {FiberRoot} from 'react-reconciler/src/ReactInternalTypes';
+import type {FiberRoot} from 'react-devtools-shared/src/backend/fiber/shared/DevToolsFiberTypes';
 import type {
   getDisplayNameForFiberType,
   ReactPriorityLevelsType,

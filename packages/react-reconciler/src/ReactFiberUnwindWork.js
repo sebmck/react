@@ -16,6 +16,7 @@ import type {
   SuspenseListRenderState,
   RetryQueue,
 } from './ReactFiberSuspenseComponent';
+import {getFiberType, getFiberUpdateQueue} from './ReactFiberPermanentFiber';
 import {
   HostRoot,
   HostComponent,
@@ -52,7 +53,9 @@ function transferRetryQueueToCapturingBoundary(unwoundBoundary: Fiber): void {
   // commit. If it caught wakeables in this render, nothing would listen for
   // them. Its content can be tried again as soon as one of them resolves, so
   // retry the boundary that is about to capture when they resolve, too.
-  const retryQueue: RetryQueue | null = unwoundBoundary.updateQueue as any;
+  const retryQueue: RetryQueue | null = getFiberUpdateQueue(
+    unwoundBoundary,
+  ) as any;
   if (retryQueue === null && unwoundBoundary.tag !== SuspenseListComponent) {
     return;
   }
@@ -79,18 +82,18 @@ function transferRetryQueueToCapturingBoundary(unwoundBoundary: Fiber): void {
       targetRetryQueue.addDroppedRow(retryQueue);
     } else if (
       unwoundBoundary.alternate === null &&
-      unwoundBoundary.pendingProps.revealOrder === 'together'
+      unwoundBoundary.memoizedProps.revealOrder === 'together'
     ) {
       // A later row suspended before the list could collect the queues
       // of its completed rows. Only visit that completed prefix.
       let row = unwoundBoundary.child;
-      while (row !== null && row.memoizedProps !== null) {
+      while (row !== null) {
         if (
           row.tag === SuspenseComponent &&
           row.memoizedState !== null &&
-          row.updateQueue !== null
+          getFiberUpdateQueue(row) !== null
         ) {
-          targetRetryQueue.addDroppedRow(row.updateQueue as any);
+          targetRetryQueue.addDroppedRow(getFiberUpdateQueue(row) as any);
         }
         row = row.sibling;
       }
@@ -149,7 +152,9 @@ function unwindWork(
       // This assumes that we have already confirmed that none of these are
       // already mounted.
       const row = renderState.rendering;
-      const queue: RetryQueue | null = workInProgress.updateQueue as any;
+      const queue: RetryQueue | null = getFiberUpdateQueue(
+        workInProgress,
+      ) as any;
       if (row !== null && row.child !== null && queue !== null) {
         keepDroppedRowPromises(workInProgress, row, queue);
       }
@@ -207,7 +212,7 @@ function unwindInterruptedWork(
       popSuspenseHandler(interruptedWork);
       break;
     case ContextProvider:
-      const context: ReactContext<any> = interruptedWork.type;
+      const context: ReactContext<any> = getFiberType(interruptedWork);
       popProvider(context, interruptedWork);
       break;
     case OffscreenComponent:

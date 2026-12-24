@@ -29,6 +29,7 @@ import {
   current as currentOwner,
   isRendering,
 } from 'react-reconciler/src/ReactCurrentFiber';
+import {getFiberType} from 'react-reconciler/src/ReactFiberPermanentFiber';
 
 export function findHostInstance_DEPRECATED<TElementType: ElementType>(
   componentOrHandle: ?(ElementRef<TElementType> | number),
@@ -43,7 +44,7 @@ export function findHostInstance_DEPRECATED<TElementType: ElementType>(
             'never access something that requires stale data from the previous ' +
             'render, such as refs. Move this logic to componentDidMount and ' +
             'componentDidUpdate instead.',
-          getComponentNameFromType(owner.type) || 'A component',
+          getComponentNameFromType(getFiberType(owner)) || 'A component',
         );
       }
 
@@ -92,7 +93,7 @@ export function findNodeHandle(componentOrHandle: any): ?number {
             'never access something that requires stale data from the previous ' +
             'render, such as refs. Move this logic to componentDidMount and ' +
             'componentDidUpdate instead.',
-          getComponentNameFromType(owner.type) || 'A component',
+          getComponentNameFromType(getFiberType(owner)) || 'A component',
         );
       }
 

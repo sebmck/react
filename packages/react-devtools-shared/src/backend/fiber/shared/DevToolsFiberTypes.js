@@ -7,7 +7,12 @@
  * @flow
  */
 
-import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
+import type {
+  Dependencies,
+  Fiber as ReconcilerFiber,
+  FiberRef,
+  FiberRoot as ReconcilerFiberRoot,
+} from 'react-reconciler/src/ReactInternalTypes';
 import type {
   ReactComponentInfo,
   ReactAsyncInfo,
@@ -15,6 +20,28 @@ import type {
   ReactFunctionLocation,
 } from 'shared/ReactTypes';
 import type {Rect} from '../../types';
+
+// The legacy DevTools backend inspects older React versions (16-19) whose
+// fibers store these fields directly on the Fiber object.
+export type Fiber = {
+  ...ReconcilerFiber,
+  type: any,
+  ref: FiberRef,
+  pendingProps: any,
+  updateQueue: any,
+  dependencies: Dependencies | null,
+  return: Fiber | null,
+  child: Fiber | null,
+  sibling: Fiber | null,
+  alternate: Fiber | null,
+  _debugOwner?: ReactComponentInfo | Fiber | null,
+};
+
+export type FiberRoot = {
+  ...ReconcilerFiberRoot,
+  current: Fiber,
+  memoizedUpdaters: Set<Fiber>,
+};
 
 // Kinds
 export const FIBER_INSTANCE = 0;

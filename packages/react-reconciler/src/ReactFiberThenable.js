@@ -22,7 +22,7 @@ import {callLazyInitInDEV} from './ReactFiberCallUserSpace';
 
 import {getWorkInProgressRoot} from './ReactFiberWorkLoop';
 import {getSuspenseHandler} from './ReactFiberSuspenseContext';
-import {getPermanentFiber} from './ReactFiberPermanentFiber';
+import {getFiberType, getPermanentFiber} from './ReactFiberPermanentFiber';
 import getComponentNameFromFiber from './getComponentNameFromFiber';
 
 import forgetStack from 'shared/forgetStack';
@@ -546,7 +546,7 @@ function areSameKeyPath(a: Fiber, b: Fiber): boolean {
   }
   if (
     a.tag !== b.tag ||
-    a.type !== b.type ||
+    getFiberType(a) !== getFiberType(b) ||
     a.key !== b.key ||
     a.index !== b.index
   ) {

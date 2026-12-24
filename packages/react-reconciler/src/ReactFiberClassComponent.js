@@ -55,6 +55,10 @@ import {
 import {startUpdateTimerByLane} from './ReactProfilerTimer';
 
 import {markClassInstanceUsed} from './ReactFiberPausedRender';
+import {
+  getFiberDependencies,
+  getFiberUpdateQueue,
+} from './ReactFiberPermanentFiber';
 
 const fakeInternalInstance = {};
 
@@ -100,6 +104,15 @@ function warnOnInvalidCallback(callback: mixed) {
       );
     }
   }
+}
+
+// Tracks the previously attempted unresolved props for a ClassComponent work
+// fiber across multi-pass renders (e.g. error boundary recovery) now that
+// pendingProps and memoizedProps share a single field.
+const classRenderedProps: WeakMap<Fiber, any> = new WeakMap();
+
+export function clearClassRenderedProps(fiber: Fiber): void {
+  classRenderedProps.delete(fiber);
 }
 
 function warnOnUndefinedDerivedState(type: any, partialState: any) {
@@ -149,8 +162,9 @@ function applyDerivedStateFromProps(
   // base state.
   if (workInProgress.lanes === NoLanes) {
     // Queue is always non-null for classes
-    const updateQueue: ClassUpdateQueue<any> =
-      workInProgress.updateQueue as any;
+    const updateQueue: ClassUpdateQueue<any> = getFiberUpdateQueue(
+      workInProgress,
+    ) as any;
     updateQueue.baseState = memoizedState;
   }
 }
@@ -770,6 +784,7 @@ function mountClassInstance(
     instance.state = workInProgress.memoizedState;
   }
 
+  classRenderedProps.set(workInProgress, workInProgress.memoizedProps);
   markCommitLifecycles(null, workInProgress, true);
 }
 
@@ -817,10 +832,14 @@ function updateClassInstance(
     cloneUpdateQueue(current, workInProgress);
   }
 
-  const unresolvedOldProps = workInProgress.memoizedProps;
+  const unresolvedNewProps = workInProgress.memoizedProps;
+  const unresolvedOldProps = classRenderedProps.has(workInProgress)
+    ? classRenderedProps.get(workInProgress)
+    : current !== null
+      ? current.memoizedProps
+      : null;
   const oldProps = resolveClassComponentProps(ctor, unresolvedOldProps);
   instance.props = oldProps;
-  const unresolvedNewProps = workInProgress.pendingProps;
 
   const oldContext = instance.context;
   const contextType = ctor.contextType;
@@ -876,13 +895,14 @@ function updateClassInstance(
     !checkHasForceUpdateAfterProcessing() &&
     !(
       current !== null &&
-      current.dependencies !== null &&
-      checkIfContextChanged(current.dependencies)
+      getFiberDependencies(current) !== null &&
+      checkIfContextChanged(getFiberDependencies(current) as any)
     )
   ) {
     // If an update was already in progress, we should schedule an Update
     // effect even though we're bailing out, so that cWU/cDU are called.
     markCommitLifecycles(current, workInProgress, didChangeBefore);
+    classRenderedProps.set(workInProgress, unresolvedNewProps);
     return false;
   }
 
@@ -912,8 +932,8 @@ function updateClassInstance(
     // but I'm loath to refactor this function. This only happens for memoized
     // components so it's not that common.
     (current !== null &&
-      current.dependencies !== null &&
-      checkIfContextChanged(current.dependencies));
+      getFiberDependencies(current) !== null &&
+      checkIfContextChanged(getFiberDependencies(current) as any));
 
   if (shouldUpdate) {
     // In order to support react-lifecycles-compat polyfilled components,
@@ -942,8 +962,7 @@ function updateClassInstance(
     markCommitLifecycles(current, workInProgress, didChangeBefore);
 
     // If shouldComponentUpdate returned false, we should still update the
-    // memoized props/state to indicate that this work can be reused.
-    workInProgress.memoizedProps = newProps;
+    // memoized state to indicate that this work can be reused.
     workInProgress.memoizedState = newState;
   }
 
@@ -952,6 +971,7 @@ function updateClassInstance(
   instance.props = newProps;
   instance.state = newState;
   instance.context = nextContext;
+  classRenderedProps.set(workInProgress, unresolvedNewProps);
 
   return shouldUpdate;
 }

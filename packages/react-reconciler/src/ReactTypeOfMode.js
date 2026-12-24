@@ -9,37 +9,64 @@
 
 export type TypeOfMode = number;
 
-export const NoMode = /*                         */ 0b0000000;
+export const NoMode = /*                         */ 0b00000000000000000;
+// Inherited by children (bits 0..5):
 // TODO: Remove ConcurrentMode by reading from the root tag instead
-export const ConcurrentMode = /*                 */ 0b0000001;
-export const ProfileMode = /*                    */ 0b0000010;
-//export const DebugTracingMode = /*             */ 0b0000100; // Removed
-export const StrictLegacyMode = /*               */ 0b0001000;
-export const StrictEffectsMode = /*              */ 0b0010000;
+export const ConcurrentMode = /*                 */ 0b00000000000000001;
+export const ProfileMode = /*                    */ 0b00000000000000010;
+export const StrictLegacyMode = /*               */ 0b00000000000000100;
+export const StrictEffectsMode = /*              */ 0b00000000000001000;
 // Keep track of if we're in a SuspenseyImages eligible subtree.
-export const SuspenseyImagesMode = /*            */ 0b0100000;
-
+export const SuspenseyImagesMode = /*            */ 0b00000000000010000;
 // A ViewTransition names the first host elements in its subtree, including
 // those in portals and singletons. An ordinary host element clears this bit.
-export const InsideViewTransitionMode = /*    */ 0b100000000;
+export const InsideViewTransitionMode = /*       */ 0b00000000000100000;
+export const InheritedModeMask: TypeOfMode = /*  */ 0b00000000000111111;
 
 // Unlike the ones above, these aren't passed on to the children.
 //
 // This fiber only has the children that have work. The others are in the
 // permanent fiber. See ReactFiberPermanentTree.
-export const PartialChildrenMode = /*            */ 0b1000000;
+export const PartialChildrenMode = /*            */ 0b00000000001000000;
 // There's a ViewTransition somewhere below. It's not reset if that unmounts.
-export const HasViewTransitionMode = /*         */ 0b10000000;
+export const HasViewTransitionMode = /*          */ 0b00000000010000000;
 // Only for the fibers of a render that may continue later, see ReactFiberPausedRender.
 // This one began but didn't complete.
-export const IncompleteMode = /*             */ 0b10000000000;
+export const IncompleteMode = /*                 */ 0b00000000100000000;
 // It has to begin, because it didn't, or because it suspended.
-export const NotStartedMode = /*            */ 0b100000000000;
+export const NotStartedMode = /*                 */ 0b00000001000000000;
 // Only a wide list with a few updates has an entry in childrenWithWork.
-export const TrackedChildrenMode = /*     */ 0b10000000000000;
+export const TrackedChildrenMode = /*            */ 0b00000010000000000;
+// Inline/external side-storage markers so Fiber stays <= 16 inline slots.
+export const HasInlineRefMode = /*               */ 0b00000100000000000;
+export const HasExternalRefMode = /*             */ 0b00001000000000000;
+export const HasUpdateQueueMode = /*             */ 0b00010000000000000;
+export const HasDependenciesMode = /*            */ 0b00100000000000000;
+export const HasResolvedTypeMode = /*            */ 0b01000000000000000;
+export const HasDeletionsMode = /*               */ 0b10000000000000000;
+
+// Render slot packed into bits 17..29 (0 = permanent fiber, 1..8191 = work fiber).
+export const RenderIdShift = 17;
+export const MaxRenderSlot = 8191;
+export const RenderIdMask: TypeOfMode = MaxRenderSlot << RenderIdShift;
+
 export const ModesOfOneFiber: TypeOfMode =
-  IncompleteMode |
-  NotStartedMode |
   PartialChildrenMode |
   HasViewTransitionMode |
-  TrackedChildrenMode;
+  IncompleteMode |
+  NotStartedMode |
+  TrackedChildrenMode |
+  HasInlineRefMode |
+  HasExternalRefMode |
+  HasUpdateQueueMode |
+  HasDependenciesMode |
+  HasResolvedTypeMode |
+  HasDeletionsMode |
+  RenderIdMask;
+
+export const SettledModeMask: TypeOfMode =
+  HasInlineRefMode |
+  HasExternalRefMode |
+  HasUpdateQueueMode |
+  HasDependenciesMode |
+  HasResolvedTypeMode;

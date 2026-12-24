@@ -10,6 +10,7 @@
 import type {Fiber} from './ReactInternalTypes';
 import type {ReactComponentInfo} from 'shared/ReactTypes';
 
+import {getFiberType} from './ReactFiberPermanentFiber';
 import {
   HostComponent,
   HostHoistable,
@@ -39,7 +40,7 @@ function describeFiber(fiber: Fiber, childFiber: null | Fiber): string {
     case HostHoistable:
     case HostSingleton:
     case HostComponent:
-      return describeBuiltInComponentFrame(fiber.type);
+      return describeBuiltInComponentFrame(getFiberType(fiber));
     case LazyComponent:
       // TODO: When we support Thenables as component types we should rename this.
       return describeBuiltInComponentFrame('Lazy');
@@ -56,11 +57,11 @@ function describeFiber(fiber: Fiber, childFiber: null | Fiber): string {
       return describeBuiltInComponentFrame('SuspenseList');
     case FunctionComponent:
     case SimpleMemoComponent:
-      return describeFunctionComponentFrame(fiber.type);
+      return describeFunctionComponentFrame(getFiberType(fiber));
     case ForwardRef:
-      return describeFunctionComponentFrame(fiber.type.render);
+      return describeFunctionComponentFrame(getFiberType(fiber).render);
     case ClassComponent:
-      return describeClassComponentFrame(fiber.type);
+      return describeClassComponentFrame(getFiberType(fiber));
     case ActivityComponent:
       return describeBuiltInComponentFrame('Activity');
     case ViewTransitionComponent:
@@ -135,7 +136,7 @@ export function getOwnerStackByFiberInDev(workInProgress: Fiber): string {
       case HostHoistable:
       case HostSingleton:
       case HostComponent:
-        info += describeBuiltInComponentFrame(workInProgress.type);
+        info += describeBuiltInComponentFrame(getFiberType(workInProgress));
         break;
       case SuspenseComponent:
         info += describeBuiltInComponentFrame('Suspense');
@@ -157,14 +158,14 @@ export function getOwnerStackByFiberInDev(workInProgress: Fiber): string {
           // Only if we have no other data about the callsite do we add
           // the component name as the single stack frame.
           info += describeFunctionComponentFrameWithoutLineNumber(
-            workInProgress.type,
+            getFiberType(workInProgress),
           );
         }
         break;
       case ForwardRef:
         if (!workInProgress._debugOwner && info === '') {
           info += describeFunctionComponentFrameWithoutLineNumber(
-            workInProgress.type.render,
+            getFiberType(workInProgress).render,
           );
         }
         break;

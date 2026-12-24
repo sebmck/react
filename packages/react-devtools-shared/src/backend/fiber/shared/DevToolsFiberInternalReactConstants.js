@@ -7,7 +7,7 @@
  * @flow
  */
 
-import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
+import type {Fiber} from './DevToolsFiberTypes';
 import type {WorkTagMap} from 'react-devtools-shared/src/backend/types';
 
 import {

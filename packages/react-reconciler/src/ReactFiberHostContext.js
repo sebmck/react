@@ -16,6 +16,7 @@ import type {
 } from './ReactFiberConfig';
 import type {Hook} from './ReactFiberHooks';
 
+import {HasInlineRefMode, NoMode} from './ReactTypeOfMode';
 import {
   getChildHostContext,
   getRootHostContext,
@@ -94,7 +95,8 @@ function getHostContext(): HostContext {
 }
 
 function pushHostContext(fiber: Fiber): void {
-  const stateHook: Hook | null = fiber.memoizedState;
+  const stateHook: Hook | null =
+    (fiber.mode & HasInlineRefMode) !== NoMode ? null : fiber.memoizedState;
   if (stateHook !== null) {
     // Propagate the current state to all the descendents.
     // We use Context as an implementation detail for this.
@@ -122,7 +124,7 @@ function pushHostContext(fiber: Fiber): void {
   }
 
   const context: HostContext = requiredContext(contextStackCursor.current);
-  const nextContext = getChildHostContext(context, fiber.type);
+  const nextContext = getChildHostContext(context, fiber.elementType);
 
   // Don't push this Fiber's context unless it's unique.
   if (context !== nextContext) {

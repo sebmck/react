@@ -35,6 +35,10 @@ import {
   markChildWithWork,
   getParentOfChildren,
   getPermanentFiber,
+  getFiberDependencies,
+  getFiberRenderId,
+  getFiberType,
+  setFiberDependencies,
 } from './ReactFiberPermanentFiber';
 import {
   ContextStatic,
@@ -43,7 +47,7 @@ import {
   NeedsPropagation,
 } from './ReactFiberFlags';
 
-import {NoMode, TrackedChildrenMode} from './ReactTypeOfMode';
+import {HasInlineRefMode, NoMode, TrackedChildrenMode} from './ReactTypeOfMode';
 import is from 'shared/objectIs';
 import {getHostTransitionProvider} from './ReactFiberHostContext';
 
@@ -130,7 +134,7 @@ function didProviderChange(providerFiber: Fiber): boolean {
   return (
     current !== null &&
     providerFiber.tag === ContextProvider &&
-    !hasSameValue(current.memoizedProps, providerFiber.pendingProps)
+    !hasSameValue(current.memoizedProps, providerFiber.memoizedProps)
   );
 }
 
@@ -162,7 +166,9 @@ function didFormChange(form: Fiber): boolean {
 
 // The same for a single node, before it's on the stack. A form provides its status.
 export function providesChangedContext(fiber: Fiber): boolean {
-  return fiber.tag === HostComponent && fiber.memoizedState !== null
+  return fiber.tag === HostComponent &&
+    (fiber.mode & HasInlineRefMode) === NoMode &&
+    fiber.memoizedState !== null
     ? didFormChange(fiber)
     : didProviderChange(fiber);
 }
@@ -259,7 +265,7 @@ export function popProvider(
 export function popProvidersInside(outer: ProvidedValue | null): void {
   while (closestProvidedValue !== outer && closestProvidedValue !== null) {
     const provider: Fiber = closestProvidedValue.provider;
-    popProvider(provider.type, provider);
+    popProvider(getFiberType(provider), provider);
   }
 }
 
@@ -275,8 +281,8 @@ export function scheduleContextWorkOnParentPath(
     // Track the path only when we know which permanent child got work.
     if (
       child !== null &&
-      child.renderId === PermanentFiberId &&
-      node.renderId === PermanentFiberId
+      getFiberRenderId(child) === PermanentFiberId &&
+      getFiberRenderId(node) === PermanentFiberId
     ) {
       markChildWithWork(node, child);
     } else {
@@ -323,8 +329,8 @@ export function scheduleContextWorkOnFiber(
 // update or a deferred value. The work can be from another render, also from one that was given
 // up: a new one takes its lanes from the permanent fiber, which always gets them.
 function hasReadNewValues(work: Fiber, contexts: Set<any>): boolean {
-  let dependency =
-    work.dependencies !== null ? work.dependencies.firstContext : null;
+  const workDeps = getFiberDependencies(work);
+  let dependency = workDeps !== null ? workDeps.firstContext : null;
   if (dependency === null) {
     return false;
   }
@@ -351,7 +357,7 @@ function propagateContextChanges(
   // If the children are still the permanent ones, so is their parent.
   const parent = getParentOfChildren(workInProgress);
   // What a render works on doesn't know yet what's in it.
-  const isPermanent = parent.renderId === PermanentFiberId;
+  const isPermanent = getFiberRenderId(parent) === PermanentFiberId;
   if (fiber !== null) {
     // Set the return pointer of the child to the work-in-progress fiber.
     fiber.return = parent;
@@ -366,7 +372,7 @@ function propagateContextChanges(
     let nextFiber;
 
     // Visit this fiber.
-    const list = fiber.dependencies;
+    const list = getFiberDependencies(fiber);
     if (list !== null) {
       nextFiber = fiber.child;
 
@@ -477,13 +483,15 @@ function propagateContextChanges(
     if (nextFiber !== null) {
       const childrenParent = getParentOfChildren(fiber);
       // A nested provider masks this context until we visit its siblings.
+      const providerContext =
+        fiber.tag === ContextProvider ? getFiberType(fiber) : null;
       const hidesContext =
-        fiber.tag === ContextProvider && contexts.has(fiber.type);
+        providerContext !== null && contexts.has(providerContext);
       if (hidesContext && contexts.size === 1) {
         nextFiber = null;
       } else if (childrenParent !== fiber || hidesContext) {
-        if (hidesContext) {
-          contexts.delete(fiber.type);
+        if (hidesContext && providerContext !== null) {
+          contexts.delete(providerContext);
         }
         try {
           propagateContextChanges(
@@ -493,8 +501,8 @@ function propagateContextChanges(
             forcePropagateEntireTree,
           );
         } finally {
-          if (hidesContext) {
-            contexts.add(fiber.type);
+          if (hidesContext && providerContext !== null) {
+            contexts.add(providerContext);
           }
         }
         if (includesSomeLane(childrenParent.childLanes, renderLanes)) {
@@ -602,7 +610,7 @@ function propagateParentContextChanges(
       // Lazy propagation stopped at the previous consumer. If it stopped
       // reading context this render, it didn't set NeedsPropagation again.
       const current = parent.alternate;
-      if (current !== null && current.dependencies !== null) {
+      if (current !== null && getFiberDependencies(current) !== null) {
         break;
       }
       if (
@@ -703,21 +711,27 @@ export function prepareToReadContext(
   currentlyRenderingFiber = workInProgress;
   lastContextDependency = null;
   lastReconciledDependencies = null;
-  workInProgress.dependencies = null;
+  setFiberDependencies(workInProgress, null);
 }
 
 // The same for a component with hooks. Those know which one renders, so this doesn't have to
 // remember it as well.
 export function prepareHooksToReadContext(workInProgress: Fiber): void {
-  currentlyRenderingFiber = null;
-  lastReconciledDependencies = null;
-  lastContextDependency = null;
-  workInProgress.dependencies = null;
+  if (currentlyRenderingFiber !== null) {
+    currentlyRenderingFiber = null;
+  }
+  if (lastReconciledDependencies !== null) {
+    lastReconciledDependencies = null;
+  }
+  if (lastContextDependency !== null) {
+    lastContextDependency = null;
+  }
+  setFiberDependencies(workInProgress, null);
 }
 
 // Called if a component has rendered before, and only its children are missing.
 function continueToReadContext(component: Fiber): void {
-  const {dependencies} = component;
+  const dependencies = getFiberDependencies(component);
   let dependency = dependencies !== null ? dependencies.firstContext : null;
   lastContextDependency = null;
   while (dependency !== null) {
@@ -766,13 +780,16 @@ export function readContext<T>(context: ReactContext<T>): T {
 // Called before something that's read again whenever this fiber begins can read a context.
 export function readContextsFor(consumer: Fiber): void {
   const current = consumer.alternate;
-  if (current !== null && consumer.dependencies === current.dependencies) {
+  if (
+    current !== null &&
+    getFiberDependencies(consumer) === getFiberDependencies(current)
+  ) {
     // Nothing has read a context for it in this render. These are the previous ones.
-    consumer.dependencies = null;
+    setFiberDependencies(consumer, null);
   }
   // Contexts used as siblings are normally read back to back. If another
   // component rendered in between, find the end of this list again.
-  const dependencies = consumer.dependencies;
+  const dependencies = getFiberDependencies(consumer);
   if (
     consumer !== currentlyRenderingFiber ||
     dependencies === null ||
@@ -789,7 +806,7 @@ export function readContextDuringReconciliation<T>(
 ): T {
   readContextsFor(consumer);
   const value = readContextForConsumer(consumer, context);
-  lastReconciledDependencies = consumer.dependencies;
+  lastReconciledDependencies = getFiberDependencies(consumer);
   return value;
 }
 
@@ -821,16 +838,19 @@ function readContextForConsumer<T>(
     // This is the first dependency for this component. Create a new list.
     // $FlowFixMe[incompatible-type]
     lastContextDependency = contextItem;
-    consumer.dependencies = __DEV__
-      ? // $FlowFixMe[incompatible-type]
-        {
-          firstContext: contextItem,
-          _debugThenableState: null,
-        }
-      : // $FlowFixMe[incompatible-type]
-        {
-          firstContext: contextItem,
-        };
+    setFiberDependencies(
+      consumer,
+      __DEV__
+        ? // $FlowFixMe[incompatible-type]
+          {
+            firstContext: contextItem,
+            _debugThenableState: null,
+          }
+        : // $FlowFixMe[incompatible-type]
+          {
+            firstContext: contextItem,
+          },
+    );
     consumer.flags |= NeedsPropagation | ContextStatic;
   } else {
     // Append a new context item.

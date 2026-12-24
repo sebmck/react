@@ -10,6 +10,7 @@
 import type {Fiber} from './ReactInternalTypes';
 
 import {runWithFiberInDEV} from './ReactCurrentFiber';
+import {getFiberType} from './ReactFiberPermanentFiber';
 import getComponentNameFromFiber from 'react-reconciler/src/getComponentNameFromFiber';
 import {StrictLegacyMode} from './ReactTypeOfMode';
 
@@ -62,7 +63,7 @@ if (__DEV__) {
     instance: any,
   ) => {
     // Dedupe strategy: Warn once per component.
-    if (didWarnAboutUnsafeLifecycles.has(fiber.type)) {
+    if (didWarnAboutUnsafeLifecycles.has(getFiberType(fiber))) {
       return;
     }
 
@@ -118,7 +119,7 @@ if (__DEV__) {
         componentWillMountUniqueNames.add(
           getComponentNameFromFiber(fiber) || 'Component',
         );
-        didWarnAboutUnsafeLifecycles.add(fiber.type);
+        didWarnAboutUnsafeLifecycles.add(getFiberType(fiber));
       });
       pendingComponentWillMountWarnings = [];
     }
@@ -129,7 +130,7 @@ if (__DEV__) {
         UNSAFE_componentWillMountUniqueNames.add(
           getComponentNameFromFiber(fiber) || 'Component',
         );
-        didWarnAboutUnsafeLifecycles.add(fiber.type);
+        didWarnAboutUnsafeLifecycles.add(getFiberType(fiber));
       });
       pendingUNSAFE_ComponentWillMountWarnings = [];
     }
@@ -140,7 +141,7 @@ if (__DEV__) {
         componentWillReceivePropsUniqueNames.add(
           getComponentNameFromFiber(fiber) || 'Component',
         );
-        didWarnAboutUnsafeLifecycles.add(fiber.type);
+        didWarnAboutUnsafeLifecycles.add(getFiberType(fiber));
       });
 
       pendingComponentWillReceivePropsWarnings = [];
@@ -152,7 +153,7 @@ if (__DEV__) {
         UNSAFE_componentWillReceivePropsUniqueNames.add(
           getComponentNameFromFiber(fiber) || 'Component',
         );
-        didWarnAboutUnsafeLifecycles.add(fiber.type);
+        didWarnAboutUnsafeLifecycles.add(getFiberType(fiber));
       });
 
       pendingUNSAFE_ComponentWillReceivePropsWarnings = [];
@@ -164,7 +165,7 @@ if (__DEV__) {
         componentWillUpdateUniqueNames.add(
           getComponentNameFromFiber(fiber) || 'Component',
         );
-        didWarnAboutUnsafeLifecycles.add(fiber.type);
+        didWarnAboutUnsafeLifecycles.add(getFiberType(fiber));
       });
 
       pendingComponentWillUpdateWarnings = [];
@@ -176,7 +177,7 @@ if (__DEV__) {
         UNSAFE_componentWillUpdateUniqueNames.add(
           getComponentNameFromFiber(fiber) || 'Component',
         );
-        didWarnAboutUnsafeLifecycles.add(fiber.type);
+        didWarnAboutUnsafeLifecycles.add(getFiberType(fiber));
       });
 
       pendingUNSAFE_ComponentWillUpdateWarnings = [];
@@ -301,15 +302,15 @@ if (__DEV__) {
     }
 
     // Dedup strategy: Warn once per component.
-    if (didWarnAboutLegacyContext.has(fiber.type)) {
+    if (didWarnAboutLegacyContext.has(getFiberType(fiber))) {
       return;
     }
 
     let warningsForRoot = pendingLegacyContextWarning.get(strictRoot);
 
     if (
-      fiber.type.contextTypes != null ||
-      fiber.type.childContextTypes != null ||
+      getFiberType(fiber).contextTypes != null ||
+      getFiberType(fiber).childContextTypes != null ||
       (instance !== null && typeof instance.getChildContext === 'function')
     ) {
       if (warningsForRoot === undefined) {
@@ -331,7 +332,7 @@ if (__DEV__) {
         const uniqueNames = new Set<string>();
         fiberArray.forEach(fiber => {
           uniqueNames.add(getComponentNameFromFiber(fiber) || 'Component');
-          didWarnAboutLegacyContext.add(fiber.type);
+          didWarnAboutLegacyContext.add(getFiberType(fiber));
         });
 
         const sortedNames = setToSortedString(uniqueNames);

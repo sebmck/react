@@ -16,6 +16,7 @@ import type {
   Awaited,
 } from 'shared/ReactTypes';
 import type {
+  Dependencies,
   Fiber,
   FiberRoot,
   Dispatcher,
@@ -141,6 +142,11 @@ import {
   getCurrentFiber,
   getPermanentFiber,
   isSameNode,
+  getFiberDependencies,
+  getFiberType,
+  getFiberUpdateQueue,
+  setFiberDependencies,
+  setFiberUpdateQueue,
 } from './ReactFiberPermanentFiber';
 import {
   markDidReadStore,
@@ -263,6 +269,8 @@ export type FunctionComponentUpdateQueue = {
   memoCache: MemoCache | null,
   // What a component that uses forwardRef got, if its ref had to be left out.
   propsWithoutRef: {[string]: any} | null,
+  // Context dependencies when a function component also has an update queue.
+  dependencies: Dependencies | null,
 };
 
 type Dispatch<A> = A => void;
@@ -276,6 +284,7 @@ let renderLanes: Lanes = NoLanes;
 // the init function of `lazy`.
 export let currentlyRenderingFiber: Fiber = null as any;
 let isRendering: boolean = false;
+let hooksNeedReset: boolean = false;
 
 // Hooks are stored as a linked list on the fiber's memoizedState field. The
 // current hook list is the list that belongs to the current fiber. The
@@ -562,17 +571,31 @@ function areHookInputsEqual(
 
 export function renderWithHooks<Props, SecondArg>(
   current: Fiber | null,
-  workInProgress: Fiber | null,
+  workInProgress: Fiber,
   Component: (p: Props, arg: SecondArg) => any,
   props: Props,
   secondArg: SecondArg,
   nextRenderLanes: Lanes,
 ): any {
+  // This is for all components and roots. Usually it's reset already, but not if one threw
+  // (for replay or without room on the stack to handle that).
+  if (hooksNeedReset || isRendering) {
+    currentHook = null;
+    workInProgressHook = null;
+    didScheduleRenderPhaseUpdate = false;
+    didScheduleRenderPhaseUpdateDuringThisPass = false;
+    localIdCounter = 0;
+    thenableIndexCounter = 0;
+    thenableState = null;
+    hooksNeedReset = false;
+  }
+
   renderLanes = nextRenderLanes;
-  // Without a fiber, that's the permanent one, and nothing changes it.
-  currentlyRenderingFiber = (workInProgress || current) as any;
+  currentlyRenderingFiber = workInProgress;
   isRendering = true;
-  isRerender = false;
+  if (isRerender) {
+    isRerender = false;
+  }
 
   if (__DEV__) {
     hookTypesDev =
@@ -583,7 +606,8 @@ export function renderWithHooks<Props, SecondArg>(
     isRecordingHookTypesDev = hookTypesDev === null;
     // Used for hot reloading:
     ignorePreviousDependencies =
-      current !== null && current.type !== (workInProgress as any).type;
+      current !== null &&
+      getFiberType(current) !== getFiberType(workInProgress);
 
     if (current === null || ignorePreviousDependencies) {
       warnIfAsyncClientComponent(Component);
@@ -592,27 +616,22 @@ export function renderWithHooks<Props, SecondArg>(
 
   const hasKeptHooks =
     current === null &&
-    (workInProgress as any).memoizedState !== null &&
-    takeKeptHooks(workInProgress as any);
-  if (workInProgress !== null) {
-    if (!hasKeptHooks) {
+    workInProgress.memoizedState !== null &&
+    takeKeptHooks(workInProgress);
+  if (!hasKeptHooks) {
+    if (workInProgress.memoizedState !== null) {
       workInProgress.memoizedState = null;
-      workInProgress.updateQueue = null;
-    } else if (workInProgress.updateQueue !== null) {
-      resetFunctionComponentUpdateQueue(workInProgress.updateQueue as any);
     }
+    setFiberUpdateQueue(workInProgress, null);
+  } else {
+    const keptQueue = getFiberUpdateQueue(workInProgress);
+    if (keptQueue !== null) {
+      resetFunctionComponentUpdateQueue(keptQueue);
+    }
+  }
+  if (workInProgress.lanes !== NoLanes) {
     workInProgress.lanes = NoLanes;
   }
-
-  // This is for all components and roots. Usually it's reset already, but not if one threw and
-  // there was no room on the stack to handle that.
-  currentHook = null;
-  workInProgressHook = null;
-  didScheduleRenderPhaseUpdate = false;
-  didScheduleRenderPhaseUpdateDuringThisPass = false;
-  localIdCounter = 0;
-  thenableIndexCounter = 0;
-  thenableState = null;
 
   // In Strict Mode, during development, user functions are double invoked to
   // help detect side effects. The logic for how this is implemented for in
@@ -698,7 +717,7 @@ function checkIfEffectsWereAddedInDEV(
     ) {
       return;
     }
-    if (current.type !== workInProgress.type) {
+    if (getFiberType(current) !== getFiberType(workInProgress)) {
       // Someone just added the effect, and the component was hot reloaded.
       return;
     }
@@ -737,15 +756,16 @@ function finishRenderingHooks<Props, SecondArg>(
     workInProgress._debugHookTypes = hookTypesDev;
     checkIfEffectsWereAddedInDEV(current, workInProgress);
     // Stash the thenable state for use by DevTools.
-    if (workInProgress.dependencies === null) {
+    const workDeps = getFiberDependencies(workInProgress);
+    if (workDeps === null) {
       if (thenableState !== null) {
-        workInProgress.dependencies = {
+        setFiberDependencies(workInProgress, {
           firstContext: null,
           _debugThenableState: thenableState,
-        };
+        });
       }
     } else {
-      workInProgress.dependencies._debugThenableState = thenableState;
+      workDeps._debugThenableState = thenableState;
     }
     checkIfUseWasUsedBefore(workInProgress, thenableState);
   }
@@ -757,9 +777,14 @@ function finishRenderingHooks<Props, SecondArg>(
 
   renderLanes = NoLanes;
   isRendering = false;
+  hooksNeedReset = false;
 
-  currentHook = null;
-  workInProgressHook = null;
+  if (currentHook !== null) {
+    currentHook = null;
+  }
+  if (workInProgressHook !== null) {
+    workInProgressHook = null;
+  }
 
   if (__DEV__) {
     currentHookNameInDev = null;
@@ -767,14 +792,19 @@ function finishRenderingHooks<Props, SecondArg>(
     hookTypesUpdateIndexDev = -1;
   }
 
-  didScheduleRenderPhaseUpdate = false;
+  if (didScheduleRenderPhaseUpdate) {
+    didScheduleRenderPhaseUpdate = false;
+  }
   // This is reset by checkDidRenderIdHook
   // localIdCounter = 0;
 
-  thenableIndexCounter = 0;
-  thenableState = null;
+  if (thenableIndexCounter !== 0 || thenableState !== null) {
+    thenableIndexCounter = 0;
+    thenableState = null;
+  }
 
   if (didRenderTooFewHooks) {
+    localIdCounter = 0;
     throw new Error(
       'Rendered fewer hooks than expected. This may be caused by an accidental ' +
         'early return statement.',
@@ -790,7 +820,7 @@ function finishRenderingHooks<Props, SecondArg>(
       // internal API), we could compare in there. OTOH, we only hit this case
       // if everything else bails out, so on the whole it might be better to
       // keep the comparison out of the common path.
-      const currentDependencies = current.dependencies;
+      const currentDependencies = getFiberDependencies(current);
       if (
         currentDependencies !== null &&
         checkIfContextChanged(currentDependencies)
@@ -841,14 +871,15 @@ export function replaySuspendedComponentWithHooks<Props, SecondArg>(
     hookTypesUpdateIndexDev = -1;
     // Used for hot reloading:
     ignorePreviousDependencies =
-      current !== null && current.type !== workInProgress.type;
+      current !== null &&
+      getFiberType(current) !== getFiberType(workInProgress);
   }
   // renderWithHooks only resets the updateQueue but does not clear it, since
   // it needs to work for both this case (suspense replay) as well as for double
   // renders in dev and setState-in-render. However, for the suspense replay case
   // we need to reset the updateQueue to correctly handle unmount effects, so we
   // clear the queue here
-  workInProgress.updateQueue = null;
+  setFiberUpdateQueue(workInProgress, null);
   const children = renderWithHooksAgain(
     workInProgress,
     Component,
@@ -909,8 +940,9 @@ function renderWithHooksAgain<Props, SecondArg>(
     currentHook = null;
     workInProgressHook = null;
 
-    if (workInProgress.updateQueue != null) {
-      resetFunctionComponentUpdateQueue(workInProgress.updateQueue as any);
+    const rerenderQueue = getFiberUpdateQueue(workInProgress);
+    if (rerenderQueue != null) {
+      resetFunctionComponentUpdateQueue(rerenderQueue);
     }
 
     if (__DEV__) {
@@ -980,7 +1012,7 @@ export function checkDidRenderIdHook(): boolean {
 }
 
 export function bailoutHooks(current: Fiber, workInProgress: Fiber): void {
-  workInProgress.updateQueue = current.updateQueue;
+  setFiberUpdateQueue(workInProgress, getFiberUpdateQueue(current));
   // The state didn't change, but the dependencies of effects or memos can be new.
   // These effects won't run, so if we kept their dependencies, the next render
   // would skip them as well.
@@ -1018,6 +1050,7 @@ export function resetHooksAfterThrow(): void {
   //
   // It should only prevent hooks from being called outside of a component.
   isRendering = false;
+  hooksNeedReset = true;
 }
 
 export function resetHooksOnUnwind(workInProgress: Fiber): void {
@@ -1058,6 +1091,7 @@ export function resetHooksOnUnwind(workInProgress: Fiber): void {
   localIdCounter = 0;
   thenableIndexCounter = 0;
   thenableState = null;
+  hooksNeedReset = false;
 }
 
 function createHook(): Hook {
@@ -1136,16 +1170,19 @@ function getNextHook(): Hook {
 function getComponentUpdateQueue(
   workInProgress: Fiber,
 ): FunctionComponentUpdateQueue {
-  let updateQueue: FunctionComponentUpdateQueue | null =
-    workInProgress.updateQueue as any;
+  let updateQueue: FunctionComponentUpdateQueue | null = getFiberUpdateQueue(
+    workInProgress,
+  ) as any;
   if (updateQueue === null) {
-    updateQueue = workInProgress.updateQueue = {
+    updateQueue = {
       lastEffect: null,
       events: null,
       stores: null,
       memoCache: null,
       propsWithoutRef: null,
+      dependencies: null,
     };
+    setFiberUpdateQueue(workInProgress, updateQueue);
   }
   return updateQueue;
 }
@@ -1158,7 +1195,7 @@ export function getPropsWithoutRef(
 ): {[string]: any} {
   if (current !== null && current.memoizedProps === props) {
     const updateQueue: FunctionComponentUpdateQueue | null =
-      current.updateQueue as any;
+      getFiberUpdateQueue(current) as any;
     if (updateQueue !== null && updateQueue.propsWithoutRef !== null) {
       return updateQueue.propsWithoutRef;
     }
@@ -1182,7 +1219,7 @@ export function keepPropsWithoutRef(
   // Without these, it only renders again if it gets other props.
   if (
     workInProgress.memoizedState !== null ||
-    workInProgress.dependencies !== null
+    getFiberDependencies(workInProgress) !== null
   ) {
     getComponentUpdateQueue(workInProgress).propsWithoutRef = propsWithoutRef;
   }
@@ -1270,7 +1307,7 @@ function useMemoCache(size: number): Array<any> {
       // Otherwise clone from the current fiber
       const current: Fiber | null = currentlyRenderingFiber.alternate;
       const currentUpdateQueue: FunctionComponentUpdateQueue | null =
-        current !== null ? (current.updateQueue as any) : null;
+        current !== null ? (getFiberUpdateQueue(current) as any) : null;
       const currentMemoCache =
         currentUpdateQueue !== null ? currentUpdateQueue.memoCache : null;
       if (currentMemoCache === null) {

@@ -62,7 +62,7 @@ export function restoreStateIfNeeded() {
         const node = instance.stateNode;
         restoreControlledState(
           node,
-          instance.type,
+          instance.elementType,
           getFiberCurrentPropsFromNode(node),
         );
       }
