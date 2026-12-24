@@ -219,13 +219,6 @@ const classComponentUpdater = {
   },
 };
 
-// A PureComponent whose parent already compared its props, and found that they changed.
-let instanceWithChangedProps: any = null;
-
-export function setInstanceWithChangedProps(instance: any): void {
-  instanceWithChangedProps = instance;
-}
-
 function checkShouldComponentUpdate(
   workInProgress: Fiber,
   ctor: any,
@@ -236,9 +229,6 @@ function checkShouldComponentUpdate(
   nextContext: any,
 ) {
   const instance = workInProgress.stateNode;
-  if (instance === instanceWithChangedProps) {
-    return true;
-  }
   if (typeof instance.shouldComponentUpdate === 'function') {
     let shouldUpdate = instance.shouldComponentUpdate(
       newProps,

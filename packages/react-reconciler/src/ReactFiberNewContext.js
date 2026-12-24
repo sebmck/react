@@ -56,7 +56,7 @@ type ProvidedValue = {
 
 // Of the closest provider. This isn't on the stack for cursors since pushing something there is
 // a call. If there's no room for one, a provider must be either on the stack or not.
-export let closestProvidedValue: ProvidedValue | null = null;
+let closestProvidedValue: ProvidedValue | null = null;
 
 let rendererSigil;
 if (__DEV__) {
@@ -598,7 +598,7 @@ export function prepareHooksToReadContext(workInProgress: Fiber): void {
 }
 
 // Called if a component has rendered before, and only its children are missing.
-export function continueToReadContext(component: Fiber): void {
+function continueToReadContext(component: Fiber): void {
   const {dependencies} = component;
   let dependency = dependencies !== null ? dependencies.firstContext : null;
   lastContextDependency = null;

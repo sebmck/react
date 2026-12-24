@@ -253,10 +253,7 @@ export function createWorkInProgress(current: Fiber, pendingProps: any): Fiber {
 }
 
 // The same, but the permanent fiber doesn't know about it.
-export function createUnconnectedWork(
-  current: Fiber,
-  pendingProps: any,
-): Fiber {
+function createUnconnectedWork(current: Fiber, pendingProps: any): Fiber {
   // The same fields in the same order as in createFiber. A render creates one for each
   // component, so this sets each of them only once.
   const workInProgress: Fiber = {

@@ -19,7 +19,6 @@ import type {
   SuspenseListRevealOrder,
   SuspenseListTailMode,
   ProfilerProps,
-  Thenable,
 } from 'shared/ReactTypes';
 import type {LazyComponent as LazyComponentType} from 'react/src/ReactLazy';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
@@ -79,7 +78,6 @@ import {
   Callback,
   ContentReset,
   DidCapture,
-  DirectUpdate,
   Update,
   Ref,
   RefStatic,
@@ -149,19 +147,7 @@ import {
   pickArbitraryLane,
   getLaneInstancesOfRunningActions,
 } from './ReactFiberLane';
-import {
-  NoMode,
-  PartialChildrenMode,
-  ProfileMode,
-  StrictLegacyMode,
-} from './ReactTypeOfMode';
-import {
-  discardDirectUpdates,
-  markStructureChanged,
-  giveOnlyUpdates,
-} from './ReactFiberDirectUpdates';
-import {needsFiberForEffects, takeEarlyRender} from './ReactFiberEarlyRender';
-import type {EarlyRender} from './ReactFiberEarlyRender';
+import {PartialChildrenMode, StrictLegacyMode} from './ReactTypeOfMode';
 import {
   shouldSetTextContent,
   isSuspenseInstancePending,
@@ -188,7 +174,6 @@ import {
 import {
   pushHostContext,
   pushHostContainer,
-  popHostContainer,
   getRootHostContainer,
 } from './ReactFiberHostContext';
 import {
@@ -222,7 +207,6 @@ import {
   checkIfContextChanged,
   readContext,
   prepareHooksToReadContext,
-  continueToReadContext,
   prepareToReadContext,
   scheduleContextWorkOnFiber,
 } from './ReactFiberNewContext';
@@ -231,7 +215,6 @@ import {
   getPropsWithoutRef,
   keepPropsWithoutRef,
   renderWithHooks,
-  waitForThenables,
   checkDidRenderIdHook,
   bailoutHooks,
   replaySuspendedComponentWithHooks,
@@ -306,7 +289,7 @@ export const SelectiveHydrationException: mixed = forgetStack(
 let didReceiveUpdate: boolean = false;
 
 // What a component returns if it has the same props and state as before.
-export const DidBailOut: mixed = {};
+const DidBailOut: mixed = {};
 
 let didWarnAboutBadClass;
 let didWarnAboutContextTypeOnFunctionComponent;
@@ -334,10 +317,6 @@ export function reconcileChildren(
   nextChildren: any,
   renderLanes: Lanes,
 ) {
-  // Most have none, and this is called for each fiber that mounts.
-  if ((workInProgress.flags & DirectUpdate) !== NoFlags) {
-    discardDirectUpdates(workInProgress);
-  }
   if (nextChildren === null && current !== null && current.child === null) {
     // There's nothing to compare, for example in an element with only text.
     workInProgress.child = null;
@@ -428,7 +407,6 @@ export function renderForwardRef(
   Component: any,
   nextProps: any,
   renderLanes: Lanes,
-  thenables?: Array<Thenable<any>> | null,
 ): any {
   // TODO: current can be non-null here even if the component
   // hasn't yet mounted. This happens after the first render suspends.
@@ -459,7 +437,7 @@ export function renderForwardRef(
   const nextChildren = renderWithHooks(
     current,
     workInProgress,
-    thenables != null ? waitForThenables(render, thenables) : render,
+    render,
     propsWithoutRef,
     ref,
     renderLanes,
@@ -484,13 +462,12 @@ function updateForwardRef(
   nextProps: any,
   renderLanes: Lanes,
 ) {
-  const nextChildren = renderOrTakeEarly(
+  const nextChildren = renderForwardRef(
     current,
     workInProgress,
     Component,
     nextProps,
     renderLanes,
-    renderForwardRef,
   );
   const hasId = checkDidRenderIdHook();
 
@@ -1240,71 +1217,21 @@ function markRef(current: Fiber | null, workInProgress: Fiber) {
   }
 }
 
-// If the component was already rendered when its parent compared it, that's the result.
-function renderOrTakeEarly(
+export function renderFunctionComponent(
   current: null | Fiber,
   workInProgress: Fiber,
   Component: any,
   nextProps: any,
   renderLanes: Lanes,
-  render: (
-    current: null | Fiber,
-    workInProgress: Fiber,
-    Component: any,
-    nextProps: any,
-    renderLanes: Lanes,
-    thenables: Array<Thenable<any>> | null,
-  ) => any,
 ): any {
-  const early = takeEarlyRender(workInProgress);
-  const failure = early !== null ? early.failure : null;
-  if (early === null || (failure !== null && failure.thenables !== null)) {
-    return render(
-      current,
-      workInProgress,
-      Component,
-      nextProps,
-      renderLanes,
-      failure !== null ? failure.thenables : null,
-    );
-  }
-  finishEarlyRender(workInProgress, early);
-  return early.children;
-}
-
-function finishEarlyRender(workInProgress: Fiber, early: EarlyRender): void {
-  if (early.failure !== null) {
-    throw early.failure.error;
-  }
-  forgetRenderedComponent();
-  continueToReadContext(workInProgress);
-  workInProgress.lanes = early.lanes;
-  const current = workInProgress.alternate;
-  if (current !== null && needsFiberForEffects(workInProgress)) {
-    // It probably has one the next time as well.
-    markStructureChanged(current);
-  }
-}
-
-export function renderFunctionComponent(
-  current: null | Fiber,
-  // It's null if the component renders without a fiber, see ReactFiberEarlyRender.
-  workInProgress: Fiber | null,
-  Component: any,
-  nextProps: any,
-  renderLanes: Lanes,
-  thenables?: Array<Thenable<any>> | null,
-): any {
-  if (workInProgress !== null) {
-    prepareHooksToReadContext(workInProgress);
-  }
+  prepareHooksToReadContext(workInProgress);
   if (enableSchedulingProfiler) {
-    markComponentRenderStarted((workInProgress || current) as any);
+    markComponentRenderStarted(workInProgress);
   }
   const nextChildren = renderWithHooks(
     current,
     workInProgress,
-    thenables != null ? waitForThenables(Component, thenables) : Component,
+    Component,
     nextProps,
     undefined,
     renderLanes,
@@ -1313,8 +1240,7 @@ export function renderFunctionComponent(
     markComponentRenderStopped();
   }
   if (current !== null && !didReceiveUpdate) {
-    // It has a fiber then, because its props are the same.
-    bailoutHooks(current, workInProgress as any);
+    bailoutHooks(current, workInProgress);
     return DidBailOut;
   }
   return nextChildren;
@@ -1370,13 +1296,12 @@ function updateFunctionComponent(
     }
   }
 
-  const nextChildren = renderOrTakeEarly(
+  const nextChildren = renderFunctionComponent(
     current,
     workInProgress,
     Component,
     nextProps,
     renderLanes,
-    renderFunctionComponent,
   );
   const hasId = checkDidRenderIdHook();
 
@@ -1486,13 +1411,12 @@ function updateClassComponent(
     }
   }
 
-  const nextChildren = renderOrTakeEarly(
+  const nextChildren = renderClassComponent(
     current,
     workInProgress,
     Component,
     workInProgress.pendingProps,
     renderLanes,
-    renderClassComponent,
   );
 
   // Refs should update even if shouldComponentUpdate returns false
@@ -1621,29 +1545,6 @@ function callRender(workInProgress: Fiber, instance: any): any {
 function pushHostRootContext(workInProgress: Fiber) {
   const root = workInProgress.stateNode as FiberRoot;
   pushHostContainer(workInProgress, root.containerInfo);
-}
-
-// Only components below the root were updated, and they have rendered. See
-// compareOnlyComponent. Returns whether the root doesn't have to begin anymore.
-export function updateRootForOnlyComponent(
-  workInProgress: Fiber,
-  renderLanes: Lanes,
-): boolean {
-  const current: Fiber = workInProgress.alternate as any;
-  pushHostRootContext(workInProgress);
-  const isDone = giveOnlyUpdates(workInProgress);
-  if (isDone) {
-    markSkippedUpdateLanes(workInProgress.lanes);
-    workInProgress.memoizedProps = workInProgress.pendingProps;
-    if (enableProfilerTimer && (current.mode & ProfileMode) !== NoMode) {
-      // It completes like others, to get its durations.
-      return true;
-    }
-    workInProgress.childLanes = removeLanes(current.childLanes, renderLanes);
-    workInProgress.subtreeFlags |= current.subtreeFlags & StaticMask;
-  }
-  popHostContainer(workInProgress);
-  return isDone;
 }
 
 function updateHostRoot(
@@ -2049,7 +1950,7 @@ function validateFunctionComponentInDev(workInProgress: Fiber, Component: any) {
   }
 }
 
-export const SUSPENDED_MARKER: SuspenseState = {
+const SUSPENDED_MARKER: SuspenseState = {
   dehydrated: null,
   treeContext: null,
   retryLane: NoLane,
@@ -2057,9 +1958,7 @@ export const SUSPENDED_MARKER: SuspenseState = {
   laneStorage: null,
 };
 
-export function mountSuspenseOffscreenState(
-  renderLanes: Lanes,
-): OffscreenState {
+function mountSuspenseOffscreenState(renderLanes: Lanes): OffscreenState {
   return {
     baseLanes: renderLanes,
     deferredLanes: getDeferredLanes(null, renderLanes),
@@ -2125,25 +2024,6 @@ function getRemainingWorkInPrimaryTree(
   return remainingLanes;
 }
 
-// A list can render its rows a second time, and then a new boundary in it has to show its
-// fallback. Only the nearest boundary does that, but what's in a fallback doesn't count as
-// inside of one.
-export function isInRowOfSuspenseList(boundary: Fiber): boolean {
-  let child = boundary;
-  let parent = boundary.return;
-  while (
-    parent !== null &&
-    !(parent.tag === SuspenseComponent && child.tag === OffscreenComponent)
-  ) {
-    if (parent.tag === SuspenseListComponent) {
-      return true;
-    }
-    child = parent;
-    parent = parent.return;
-  }
-  return false;
-}
-
 function updateSuspenseComponent(
   current: null | Fiber,
   workInProgress: Fiber,
@@ -2174,10 +2054,6 @@ function updateSuspenseComponent(
     // rendering the fallback children.
     showFallback = true;
     workInProgress.flags &= ~DidCapture;
-    if (current !== null && current.memoizedState !== null) {
-      // It has waited before, so it probably still does in the next update.
-      markStructureChanged(current.return as any);
-    }
   }
 
   // Check if the primary children spawned a deferred task (useDeferredValue)
@@ -3413,13 +3289,12 @@ function updateContextConsumer(
   workInProgress: Fiber,
   renderLanes: Lanes,
 ) {
-  const newChildren = renderOrTakeEarly(
+  const newChildren = renderContextConsumer(
     current,
     workInProgress,
     workInProgress.type,
     workInProgress.pendingProps,
     renderLanes,
-    renderContextConsumer,
   );
 
   // React DevTools reads this flag.
@@ -3434,22 +3309,6 @@ export function markWorkInProgressReceivedUpdate() {
 
 export function checkIfWorkInProgressReceivedUpdate(): boolean {
   return didReceiveUpdate;
-}
-
-// The same as what beginWork does before a component renders.
-export function prepareToRenderEarly(
-  current: Fiber,
-  // It's null if the component renders without a fiber.
-  workInProgress: Fiber | null,
-  nextProps: any,
-): void {
-  if (workInProgress !== null) {
-    workInProgress.lanes = NoLanes;
-  }
-  didReceiveUpdate =
-    current.memoizedProps !== nextProps ||
-    // Fast Refresh changed it.
-    (__DEV__ && current.type !== (workInProgress as any).type);
 }
 
 function bailoutOnAlreadyFinishedWork(
@@ -3467,8 +3326,6 @@ function bailoutOnAlreadyFinishedWork(
     }
     // Reuse previous dependencies
     workInProgress.dependencies = dependencies;
-    // It can have rendered early, and found out that nothing changed.
-    takeEarlyRender(workInProgress);
   }
 
   if (enableProfilerTimer) {

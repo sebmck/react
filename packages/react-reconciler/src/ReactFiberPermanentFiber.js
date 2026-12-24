@@ -11,6 +11,13 @@ import type {Fiber} from './ReactInternalTypes';
 import type {Lanes} from './ReactFiberLane';
 
 import {NoMode, PartialChildrenMode} from './ReactTypeOfMode';
+import {
+  ClassComponent,
+  ContextConsumer,
+  ForwardRef,
+  FunctionComponent,
+  SimpleMemoComponent,
+} from './ReactWorkTags';
 
 // This doesn't import the rest of the reconciler, because some of what uses it
 // is loaded before that.
@@ -248,4 +255,18 @@ export function getChildrenWithWork(parent: Fiber): Array<Fiber> | null {
     rows.sort((a, b) => a.index - b.index);
   }
   return rows;
+}
+
+// Whether it calls code of the app when it renders.
+export function isComponentFiber(fiber: Fiber): boolean {
+  switch (fiber.tag) {
+    case FunctionComponent:
+    case SimpleMemoComponent:
+    case ForwardRef:
+    case ClassComponent:
+    case ContextConsumer:
+      return true;
+    default:
+      return false;
+  }
 }

@@ -119,7 +119,6 @@ export {
 } from './ReactFiberErrorLogger';
 import {getLabelForLane, TotalLanes} from 'react-reconciler/src/ReactFiberLane';
 import {registerDefaultIndicator} from './ReactFiberAsyncAction';
-import {forEachDirectUpdate} from './ReactFiberDirectUpdates';
 import {createDevToolsReader, longFieldNames} from './ReactFiberDevToolsReader';
 
 type OpaqueRoot = FiberRoot;
@@ -826,7 +825,7 @@ type DevToolsEdit = {
 // What DevTools get in development. They never see a fiber.
 function createDevToolsRenderer(internals: any): Object {
   const {getNode, getFiber, readTree, readParents} = createDevToolsReader(
-    forEachDirectUpdate,
+    () => {},
     {
       get: fiber => fiber._debugNode,
       set: (fiber, node) => {
@@ -936,8 +935,6 @@ export function injectIntoDevTools(): boolean {
     // which may not match for third party renderers.
     reconcilerVersion: ReactVersion,
   };
-  // What an update changed without a fiber.
-  internals.forEachDirectUpdate = forEachDirectUpdate;
   // $FlowFixMe[invalid-compare]
   if (extraDevToolsConfig !== null) {
     internals.rendererConfig = extraDevToolsConfig as RendererInspectionConfig;

@@ -21,7 +21,6 @@ import {
   includesOnlyRetries,
   includesLoadingIndicatorLanes,
   includesOnlySuspenseyCommitEligibleLanes,
-  claimNextRetryLane,
 } from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {SuspenseState, RetryQueue} from './ReactFiberSuspenseComponent';
@@ -52,7 +51,6 @@ import {
 import {
   discardBehindFallback,
   markClassInstanceUsed,
-  keepAddedBehindFallback,
 } from './ReactFiberPausedRender';
 import {
   FunctionComponent,
@@ -99,7 +97,6 @@ import {
   MaySuspendCommit,
   FormReset,
   Cloned,
-  DirectUpdate,
   PerformedWork,
   ForceClientRender,
   DidCapture,
@@ -108,7 +105,6 @@ import {
   PortalStatic,
   LayoutStatic,
   PassiveStatic,
-  ContextStatic,
 } from './ReactFiberFlags';
 import {
   commitStartTime,
@@ -175,7 +171,6 @@ import {
   resolveRetryWakeable,
   attachContextPreservingListener,
   markCommitTimeOfFallback,
-  markSpawnedRetryLane,
   markBoundaryFallback,
   restorePendingUpdaters,
   scheduleViewTransitionEvent,
@@ -213,13 +208,7 @@ import {
 import {
   commitHostMount,
   commitHostUpdate,
-  commitDirectEffectEvents,
-  commitDirectSnapshots,
-  getFirstSnapshot,
   commitEffectEvents,
-  commitEffects,
-  hasEffectsInPhase,
-  commitDirectUpdates,
   commitHookMutationEffects,
   commitHostTextUpdate,
   commitHostResetTextContent,
@@ -236,24 +225,6 @@ import {
   commitHostSingletonRelease,
   resetInsertionPoints,
 } from './ReactFiberCommitHostEffects';
-import type {ListedUpdate} from './ReactFiberDirectUpdates';
-import {enqueueConcurrentRenderForLane} from './ReactFiberConcurrentUpdates';
-import {
-  SUSPENDED_MARKER,
-  mountSuspenseOffscreenState,
-} from './ReactFiberBeginWork';
-import {
-  Added,
-  Updated,
-  Removed,
-  forEachDirectUpdate,
-  getFirstUpdate,
-  flagsOfOnlyUpdates,
-} from './ReactFiberDirectUpdates';
-import {
-  forgetPreviousSiblings,
-  getFlagsOfTree,
-} from './ReactFiberDirectChildren';
 import {
   commitFragmentInstanceDeletionEffects,
   commitFragmentInstanceInsertionEffects,
@@ -358,12 +329,12 @@ export function commitBeforeMutationEffects(
   const isViewTransitionEligible =
     canAnimateCommit &&
     // If only the state of components changed, nothing on the page can move.
-    (flags & (MutationMask & ~DirectUpdate)) !== NoFlags &&
+    (flags & (MutationMask & ~Cloned)) !== NoFlags &&
     // A retry that suspended again only listens to its data. If it shows something, or it
     // changes the page, there are other flags.
     !(
       includesOnlyRetries(committedLanes) &&
-      (flags & (MutationMask & ~(DirectUpdate | Update | Ref))) === NoFlags
+      (flags & (MutationMask & ~(Cloned | Update | Ref))) === NoFlags
     );
 
   if (isViewTransitionEligible || (flags & BeforeMutationMask) !== NoFlags) {
@@ -446,22 +417,15 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
     }
 
     const child = fiber.child;
-    const first = getFirstSnapshot(fiber);
     if (
       (fiber.subtreeFlags & subtreeMask) !== NoFlags &&
       child !== null &&
       // If it shares its children with the permanent fiber, it's only about its list.
       child.renderId === fiber.renderId
     ) {
-      nextSnapshots.push(
-        first !== null ? commitDirectSnapshots(first, child.index) : null,
-      );
       child.return = fiber;
       nextEffect = child;
     } else {
-      if (first !== null) {
-        commitDirectSnapshots(first, Infinity);
-      }
       if (isViewTransitionEligible) {
         // We are inside an updated subtree. Any mutations that affected the
         // parent HostInstance's layout or set of children (such as reorders)
@@ -474,9 +438,6 @@ function commitBeforeMutationEffects_begin(isViewTransitionEligible: boolean) {
   }
 }
 
-// Where to continue in the list of each parent of the next effect.
-const nextSnapshots: Array<ListedUpdate | null> = [];
-
 function commitBeforeMutationEffects_complete(
   isViewTransitionEligible: boolean,
 ) {
@@ -485,18 +446,6 @@ function commitBeforeMutationEffects_complete(
     commitBeforeMutationEffectsOnFiber(fiber, isViewTransitionEligible);
 
     const sibling = fiber.sibling;
-    if (fiber.return !== null) {
-      let next: ListedUpdate | null = nextSnapshots.pop() as any;
-      if (next !== null) {
-        next = commitDirectSnapshots(
-          next,
-          sibling !== null ? sibling.index : Infinity,
-        );
-      }
-      if (sibling !== null) {
-        nextSnapshots.push(next);
-      }
-    }
     if (sibling !== null) {
       sibling.return = fiber.return;
       nextEffect = sibling;
@@ -1024,7 +973,7 @@ function detachFiberMutation(fiber: Fiber) {
   fiber.return = null;
 }
 
-export function detachFiberAfterEffects(fiber: Fiber) {
+function detachFiberAfterEffects(fiber: Fiber) {
   const alternate = fiber.alternate;
   if (alternate !== null) {
     fiber.alternate = null;
@@ -1531,125 +1480,6 @@ function attachSuspenseRetryListeners(
   });
 }
 
-// For something that was removed without a fiber around it.
-export function commitDirectDeletion(removed: Fiber, parent: Fiber): void {
-  commitDeletionEffects(inProgressRoot as any, parent, removed);
-}
-
-// Neither the content nor what's around it was hidden before.
-function disappearContent(offscreen: Fiber): void {
-  offscreenSubtreeIsHidden = true;
-  recursivelyTraverseDisappearLayoutEffects(
-    offscreen,
-    supportsSingletons ? IncludeHostSingletons : NoLayoutEffectTraversalFlags,
-  );
-  offscreenSubtreeIsHidden = false;
-}
-
-// For a boundary that shows its fallback now, without a fiber for it. The fallback itself is
-// added right after this.
-/** @noinline */
-export function commitSuspended(
-  boundary: Fiber,
-  props: any,
-  update: ListedUpdate,
-): void {
-  const content: Fiber = boundary.child as any;
-  content.memoizedState = mountSuspenseOffscreenState(inProgressLanes as any);
-  content.pendingProps = content.memoizedProps = {
-    mode: 'hidden',
-    children: props.children,
-  };
-  boundary.pendingProps = boundary.memoizedProps = props;
-  boundary.memoizedState = SUSPENDED_MARKER;
-  // The next content may read a context, and this doesn't know that yet. The fallback, which is
-  // added next, tells it to what's around it.
-  boundary.flags |= ContextStatic;
-  (update.next as any).fiber.flags |= ContextStatic;
-  content.stateNode._visibility &= ~OffscreenVisible;
-  disappearContent(content);
-  hideOrUnhideAllChildren(content, true, false);
-  if (enableSuspenseThrottleConfig) {
-    markBoundaryFallback(content.stateNode);
-  }
-  markCommitTimeOfFallback();
-  keepAddedBehindFallback(boundary);
-  attachSuspenseRetryListeners(boundary, new Set([update.ref]));
-  // It renders the rest of its content behind the fallback.
-  const lane = claimNextRetryLane((inProgressRoot as any).pendingLanes);
-  markSpawnedRetryLane(lane);
-  enqueueConcurrentRenderForLane(boundary, lane);
-}
-
-// For something that was added without a fiber around it. It's in the tree already, and
-// from here on it commits like everything else that mounts.
-export function commitDirectPlacement(added: Fiber): void {
-  added.flags |= Placement;
-  commitMutationEffectsOnFiber(
-    added,
-    inProgressRoot as any,
-    inProgressLanes as any,
-  );
-}
-
-// Commits what changed below the root if the root has no fiber for it.
-function commitOnlyMutationsOfRoot(
-  root: FiberRoot,
-  updates: ListedUpdate,
-  flags: Flags,
-  committedLanes: Lanes,
-): void {
-  if ((flags & Placement) === NoFlags) {
-    commitDirectUpdates(root.current, updates, Infinity, false);
-    return;
-  }
-  inProgressLanes = committedLanes;
-  inProgressRoot = root;
-  if (supportsResources) {
-    prepareToCommitHoistables();
-    currentHoistableContainer = root.containerInfo;
-  }
-  try {
-    commitDirectUpdates(root.current, updates, Infinity, false);
-  } finally {
-    currentHoistableContainer = null as any;
-    resetInsertionPoints();
-    forgetPreviousSiblings();
-    inProgressLanes = null;
-    inProgressRoot = null;
-  }
-}
-
-export function commitOnlyMutations(
-  root: FiberRoot,
-  updates: ListedUpdate,
-  flags: Flags,
-  committedLanes: Lanes,
-): void {
-  if (enableDefaultTransitionIndicator) {
-    pushRootMutationContext();
-  }
-  commitOnlyMutationsOfRoot(root, updates, flags, committedLanes);
-  if (enableDefaultTransitionIndicator) {
-    popMutationContext(false);
-    if (rootMutationContext && includesLoadingIndicatorLanes(committedLanes)) {
-      markIndicatorHandled(root);
-    }
-  }
-}
-
-export function commitOnlyPassiveEffects(
-  root: FiberRoot,
-  updates: ListedUpdate,
-  committedLanes: Lanes,
-): void {
-  commitDirectPassiveUnmountEffects(updates, Infinity);
-  // Otherwise something was only removed. Nothing else renders before this.
-  if ((flagsOfOnlyUpdates & Passive) !== NoFlags) {
-    commitDirectPassiveMountEffects(root, committedLanes, updates, Infinity);
-  }
-}
-
 export function commitMutationEffects(
   root: FiberRoot,
   finishedWork: Fiber,
@@ -1687,43 +1517,12 @@ function recursivelyTraverseMutationEffects(
     }
   }
 
-  if ((parentFiber.flags & Callback) !== NoFlags) {
-    commitDirectEffectEvents(getFirstUpdate(parentFiber));
-  }
-  // The ones before a child have to happen before it, like for all siblings.
-  let update =
-    (parentFiber.flags & DirectUpdate) !== NoFlags
-      ? getFirstUpdate(parentFiber)
-      : null;
-  if (parentFiber.subtreeFlags & (MutationMask | Cloned)) {
+  if (parentFiber.subtreeFlags & MutationMask) {
     let child = parentFiber.child;
-    if (child !== null && child.renderId !== parentFiber.renderId) {
-      // These are the permanent fibers. The flags are for what's in the list.
-      child = null;
-    }
     while (child !== null) {
-      if (
-        update !== null &&
-        (child.flags | child.subtreeFlags) & MutationMask
-      ) {
-        update = commitDirectUpdates(
-          parentFiber,
-          update,
-          child.index,
-          offscreenSubtreeWasHidden,
-        );
-      }
       commitMutationEffectsOnFiber(child, root, lanes);
       child = child.sibling;
     }
-  }
-  if (update !== null) {
-    commitDirectUpdates(
-      parentFiber,
-      update,
-      Infinity,
-      offscreenSubtreeWasHidden,
-    );
   }
 }
 
@@ -2444,7 +2243,7 @@ function commitReconciliationEffects(
   // before the effects on this fiber have fired.
   const flags = finishedWork.flags;
   if (flags & Placement) {
-    commitHostPlacement(finishedWork, false);
+    commitHostPlacement(finishedWork);
     // Clear the "placement" from effect tag so that we know that this is
     // inserted, before any life-cycles like componentDidMount gets called.
     // TODO: findDOMNode doesn't rely on this any more but isMounted does
@@ -2648,68 +2447,30 @@ function recursivelyTraverseLayoutEffects(
   parentFiber: Fiber,
   lanes: Lanes,
 ) {
-  // The refs and effects before a child come before it, like for all siblings.
-  let update =
-    (parentFiber.flags & Callback) !== NoFlags
-      ? getFirstUpdate(parentFiber)
-      : null;
   if (parentFiber.subtreeFlags & LayoutMask) {
     let child = parentFiber.child;
     while (child !== null) {
-      if (update !== null) {
-        update = commitDirectLayoutEffects(root, lanes, update, child.index);
-      }
       const current = child.alternate;
       commitLayoutEffectOnFiber(root, current, child, lanes);
       child = child.sibling;
     }
   }
-  if (update !== null) {
-    commitDirectLayoutEffects(root, lanes, update, Infinity);
-  }
-}
-
-function commitLayoutEffectsOfUpdate(leaf: Fiber, previous: Fiber): void {
-  if (leaf.tag === ClassComponent) {
-    commitClassLayoutLifecycles(leaf, previous);
-  } else {
-    commitHookLayoutEffects(leaf, HookLayout | HookHasEffect);
-  }
-}
-
-// Attaches the refs and runs the layout effects of everything in the list that comes
-// before a child.
-export function commitDirectLayoutEffects(
-  root: FiberRoot,
-  lanes: Lanes,
-  first: ListedUpdate | null,
-  beforeIndex: number,
-): ListedUpdate | null {
-  let update = first;
-  while (update !== null && update.child.index < beforeIndex) {
-    const {fiber, change, work} = update;
-    if (change === Added) {
-      commitLayoutEffectOnFiber(root, null, fiber, lanes);
-    } else if (change === Updated) {
-      if (work !== null && hasEffectsInPhase(work, Update)) {
-        commitEffects(fiber, work, commitLayoutEffectsOfUpdate);
-      }
-      if (
-        update.ref !== undefined &&
-        (fiber.tag === HostComponent || fiber.tag === ClassComponent)
-      ) {
-        safelyAttachRef(fiber, fiber.return);
-      }
-    }
-    update = update.next;
-  }
-  return update;
 }
 
 export function disappearLayoutEffectsForDEVValidation(finishedWork: Fiber) {
   if (__DEV__) {
     disappearLayoutEffects(finishedWork, NoLayoutEffectTraversalFlags);
   }
+}
+
+// Neither the content nor what's around it was hidden before.
+function disappearContent(offscreen: Fiber): void {
+  offscreenSubtreeIsHidden = true;
+  recursivelyTraverseDisappearLayoutEffects(
+    offscreen,
+    supportsSingletons ? IncludeHostSingletons : NoLayoutEffectTraversalFlags,
+  );
+  offscreenSubtreeIsHidden = false;
 }
 
 /** @noinline */
@@ -3252,64 +3013,6 @@ function getEndTimeOfRender(child: Fiber, endTimeOfParent: number): number {
   return endTimeOfParent;
 }
 
-// The ones that rendered without being a part of the tree.
-function logEarlyRenders(parentFiber: Fiber, committedLanes: Lanes): void {
-  forEachDirectUpdate(parentFiber, (permanent, previousProps, work) => {
-    if (
-      work === null ||
-      (work.mode & ProfileMode) === NoMode ||
-      (work.flags & PerformedWork) === NoFlags
-    ) {
-      return;
-    }
-    const nextProps = permanent.memoizedProps;
-    const startTime: number = work.actualStartTime as any;
-    // It compares the props with those of the other fiber.
-    permanent.memoizedProps = previousProps;
-    work.memoizedProps = nextProps;
-    logComponentRender(
-      work,
-      startTime,
-      startTime + (work.actualDuration as any as number),
-      inHydratedSubtree,
-      committedLanes,
-    );
-    permanent.memoizedProps = nextProps;
-    work.memoizedProps = previousProps;
-  });
-}
-
-function commitPassiveMountEffectsOfUpdate(leaf: Fiber): void {
-  commitHookPassiveMountEffects(leaf, HookPassive | HookHasEffect);
-}
-
-function commitDirectPassiveMountEffects(
-  root: FiberRoot,
-  committedLanes: Lanes,
-
-  first: ListedUpdate | null,
-  beforeIndex: number,
-): ListedUpdate | null {
-  let update = first;
-  while (update !== null && update.child.index < beforeIndex) {
-    const {fiber, work} = update;
-    if (update.change === Added) {
-      commitPassiveMountOnFiber(
-        root,
-        fiber,
-        committedLanes,
-        enableProfilerTimer && enableComponentPerformanceTrack
-          ? (fiber.actualStartTime as any) + (fiber.actualDuration as any)
-          : 0,
-      );
-    } else if (work !== null && hasEffectsInPhase(work, Passive)) {
-      commitEffects(fiber, work, commitPassiveMountEffectsOfUpdate);
-    }
-    update = update.next;
-  }
-  return update;
-}
-
 function recursivelyTraversePassiveMountEffects(
   root: FiberRoot,
   parentFiber: Fiber,
@@ -3318,18 +3021,6 @@ function recursivelyTraversePassiveMountEffects(
 ) {
   // TODO: We could optimize this by marking these with the Passive subtree flag in the render phase.
   const subtreeMask = canAnimateCommit ? PassiveTransitionMask : PassiveMask;
-  let update =
-    (parentFiber.flags & Passive) !== NoFlags ||
-    // What was added is logged like everything else.
-    (enableProfilerTimer &&
-      enableComponentPerformanceTrack &&
-      (parentFiber.mode & ProfileMode) !== NoMode)
-      ? getFirstUpdate(parentFiber)
-      : null;
-  if (enableProfilerTimer && enableComponentPerformanceTrack) {
-    // Also if nothing in here has a fiber.
-    logEarlyRenders(parentFiber, committedLanes);
-  }
   if (
     parentFiber.subtreeFlags & subtreeMask ||
     // If this subtree rendered with profiling this commit, we need to visit it to log it.
@@ -3341,14 +3032,6 @@ function recursivelyTraversePassiveMountEffects(
   ) {
     let child = parentFiber.child;
     while (child !== null) {
-      if (update !== null) {
-        update = commitDirectPassiveMountEffects(
-          root,
-          committedLanes,
-          update,
-          child.index,
-        );
-      }
       if (enableProfilerTimer && enableComponentPerformanceTrack) {
         const nextSibling = child.sibling;
         commitPassiveMountOnFiber(
@@ -3370,15 +3053,6 @@ function recursivelyTraversePassiveMountEffects(
     // ViewTransitions. Therefore we need to restore those too.
     restoreNestedViewTransitions(parentFiber);
   }
-  if (update !== null) {
-    commitDirectPassiveMountEffects(root, committedLanes, update, Infinity);
-  }
-}
-
-// The flag can also be for the list. If it didn't render itself, its effects are those of
-// its last render, and they ran already.
-function hasOwnPassiveEffects(flags: Flags): boolean {
-  return (flags & (Passive | PerformedWork)) === (Passive | PerformedWork);
 }
 
 let inHydratedSubtree = false;
@@ -3686,7 +3360,7 @@ function commitPassiveMountOnFiber(
         committedLanes,
         endTime,
       );
-      if (hasOwnPassiveEffects(flags)) {
+      if ((flags & Passive) !== NoFlags) {
         commitHookPassiveMountEffects(
           finishedWork,
           HookPassive | HookHasEffect,
@@ -4286,37 +3960,6 @@ function accumulateSuspenseyCommitOnFiber(
   }
 }
 
-function commitPassiveUnmountEffectsOfUpdate(leaf: Fiber): void {
-  commitHookPassiveUnmountEffects(
-    leaf,
-    leaf.return,
-    HookPassive | HookHasEffect,
-  );
-}
-
-function commitDirectPassiveUnmountEffects(
-  first: ListedUpdate | null,
-  beforeIndex: number,
-): ListedUpdate | null {
-  let update = first;
-  while (update !== null && update.child.index < beforeIndex) {
-    const {fiber, work} = update;
-    if (update.change === Removed) {
-      if ((getFlagsOfTree(fiber) & PassiveStatic) !== NoFlags) {
-        nextEffect = fiber;
-        commitPassiveUnmountEffectsInsideOfDeletedTree_begin(
-          fiber,
-          update.props,
-        );
-      }
-    } else if (work !== null && hasEffectsInPhase(work, Passive)) {
-      commitEffects(fiber, work, commitPassiveUnmountEffectsOfUpdate);
-    }
-    update = update.next;
-  }
-  return update;
-}
-
 function recursivelyTraversePassiveUnmountEffects(parentFiber: Fiber): void {
   // Deletions effects can be scheduled on any fiber type. They need to happen
   // before the children effects have fired.
@@ -4353,23 +3996,13 @@ function recursivelyTraversePassiveUnmountEffects(parentFiber: Fiber): void {
     }
   }
 
-  let update =
-    (parentFiber.flags & Passive) !== NoFlags
-      ? getFirstUpdate(parentFiber)
-      : null;
   // TODO: Split PassiveMask into separate masks for mount and unmount?
   if (parentFiber.subtreeFlags & PassiveMask) {
     let child = parentFiber.child;
     while (child !== null) {
-      if (update !== null) {
-        update = commitDirectPassiveUnmountEffects(update, child.index);
-      }
       commitPassiveUnmountOnFiber(child);
       child = child.sibling;
     }
-  }
-  if (update !== null) {
-    commitDirectPassiveUnmountEffects(update, Infinity);
   }
 }
 
@@ -4383,7 +4016,7 @@ function commitPassiveUnmountOnFiber(finishedWork: Fiber): void {
     case ForwardRef:
     case SimpleMemoComponent: {
       recursivelyTraversePassiveUnmountEffects(finishedWork);
-      if (hasOwnPassiveEffects(finishedWork.flags)) {
+      if ((finishedWork.flags & Passive) !== NoFlags) {
         commitHookPassiveUnmountEffects(
           finishedWork,
           finishedWork.return,

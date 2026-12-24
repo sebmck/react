@@ -11,7 +11,6 @@ import {REACT_STRICT_MODE_TYPE} from 'shared/ReactSymbols';
 
 import type {Wakeable, GestureOptionsRequired} from 'shared/ReactTypes';
 import type {Fiber, FiberRoot} from './ReactInternalTypes';
-import type {Flags} from './ReactFiberFlags';
 import type {Lanes, Lane} from './ReactFiberLane';
 import type {ActivityState} from './ReactFiberActivityComponent';
 import type {
@@ -66,7 +65,6 @@ import {
   NormalPriority as NormalSchedulerPriority,
 } from './Scheduler';
 import {
-  supportsUserTiming,
   logBlockingStart,
   logGestureStart,
   logTransitionStart,
@@ -94,7 +92,6 @@ import {
 import {
   resetAfterCommit,
   prepareForCommit,
-  supportsPersistence,
   scheduleTimeout,
   cancelTimeout,
   noTimeout,
@@ -114,20 +111,16 @@ import {
   stopViewTransition,
   addViewTransitionFinishedListener,
   createViewTransitionInstance,
-  maySuspendCommit as mayInstanceSuspendCommit,
 } from './ReactFiberConfig';
 
 import {createWorkInProgress, resetWorkInProgress} from './ReactFiber';
 import {isRootDehydrated} from './ReactFiberShellHydration';
-import {isCurrentTreeHidden} from './ReactFiberHiddenContext';
 import {
-  resetHydrationState,
   getIsHydrating,
   popHydrationStateOnInterruptedWork,
   hydration,
 } from './ReactFiberHydrationContext';
 import {
-  HasViewTransitionMode,
   NoMode,
   ProfileMode,
   StrictLegacyMode,
@@ -147,15 +140,8 @@ import {
   HostComponent,
   HostHoistable,
   HostSingleton,
-  HostText,
-  Fragment,
-  ContextProvider,
-  ContextConsumer,
-  HostPortal,
 } from './ReactWorkTags';
 import {
-  Callback,
-  Passive,
   NoFlags,
   Incomplete,
   StoreConsistency,
@@ -166,10 +152,9 @@ import {
   MutationMask,
   Update,
   Ref,
-  DirectUpdate,
+  Cloned,
   LayoutMask,
   PassiveMask,
-  Placement,
   PlacementDEV,
   Visibility,
   DidDefer,
@@ -209,12 +194,9 @@ import {
   markRootUpdated as _markRootUpdated,
   markRootPinged as _markRootPinged,
   markRootFinished,
-  getOnlyLanes,
-  markOnlyLanesFinished,
   getTransitionTypesOfLanes,
   holdLanes,
   releaseLanes,
-  getLanesWithHiddenUpdates,
   getLanesWithStorage,
   addFiberToLanesMap,
   movePendingFibersToMemoized,
@@ -244,11 +226,8 @@ import {
   beginWork,
   replayFunctionComponent,
   pushResumedWork,
-  updateRootForOnlyComponent,
-  isInRowOfSuspenseList,
 } from './ReactFiberBeginWork';
-import {getHostContext, getRootHostContainer} from './ReactFiberHostContext';
-import {completeWork, createInstancesOfAdded} from './ReactFiberCompleteWork';
+import {completeWork} from './ReactFiberCompleteWork';
 import {unwindWork, unwindInterruptedWork} from './ReactFiberUnwindWork';
 import {
   throwException,
@@ -261,9 +240,6 @@ import {
   commitAfterMutationEffects,
   commitLayoutEffects,
   commitMutationEffects,
-  commitDirectLayoutEffects,
-  commitOnlyMutations,
-  commitOnlyPassiveEffects,
   commitPassiveMountEffects,
   commitPassiveUnmountEffects,
   disappearLayoutEffectsForDEVValidation,
@@ -304,8 +280,6 @@ import {
 import {
   enqueueConcurrentRenderForLane,
   finishQueueingConcurrentUpdates,
-  markDeferredLaneFromFiberToRoot,
-  isHiddenBoundary,
   getConcurrentlyUpdatedLanesForRoot,
 } from './ReactFiberConcurrentUpdates';
 
@@ -380,9 +354,6 @@ import {
   retryClampTime,
   idleClampTime,
   animatingTask,
-  continueTimer,
-  getProfilerTime,
-  getRunningTimer,
 } from './ReactProfilerTimer';
 
 // DEV stuff
@@ -434,9 +405,7 @@ import {
   resetChildReconcilerOnUnwind,
 } from './ReactChildFiber';
 import {
-  firstScheduledRoot,
   ensureRootIsScheduled,
-  ensureRootIsUnscheduled,
   flushSyncWorkOnAllRoots,
   scheduleSkippedTasks,
   requestTransitionLane,
@@ -450,7 +419,6 @@ import {
 } from './ReactFiberGestureScheduler';
 import {repairPage} from './ReactFiberMutationTracking';
 import type {PausedRender} from './ReactFiberPausedRender';
-import {detachRemovedTrees} from './ReactFiberDirectChildren';
 import {settlePermanentTree} from './ReactFiberPermanentTree';
 import {
   getParentOfChildren,
@@ -477,31 +445,9 @@ import {
   keepFinishedRetry,
   releasePausedRendersOnCommit,
   startRender,
-  startOnlyUpdate,
-  finishOnlyUpdate,
   keepMemoCache,
   rendersWithKeptHooks,
-  markRestNotStarted,
 } from './ReactFiberPausedRender';
-import type {ListedUpdate} from './ReactFiberDirectUpdates';
-import {commitDirectEffectEvents} from './ReactFiberCommitHostEffects';
-import {
-  Added,
-  canAddElement,
-  compareOnlyComponent,
-  discardDirectUpdates,
-  getFirstUpdate,
-  releaseComparedFibers,
-  takeOnlyUpdates,
-  flagsOfOnlyUpdates,
-} from './ReactFiberDirectUpdates';
-import {
-  getEarlyRender,
-  getEarlyRenderedWork,
-  takeEarlyRender,
-  keepFailure,
-  hasUsableFailure,
-} from './ReactFiberEarlyRender';
 
 type ExecutionContext = number;
 
@@ -660,8 +606,6 @@ const PENDING_GESTURE_ANIMATION_PHASE = 7;
 let pendingEffectsStatus: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 = 0;
 let pendingEffectsRoot: FiberRoot = null as any;
 let pendingFinishedWork: Fiber = null as any;
-// The same if the root had no fiber, see performOnlyUpdate.
-let pendingOnlyUpdates: ListedUpdate | null = null;
 // Those of the commit that runs, or whose passive effects are left. One that waits has its
 // own in root.suspendedCommitLanes.
 let pendingEffectsLanes: Lanes = NoLanes;
@@ -856,7 +800,7 @@ export function requestDeferredLane(): Lane {
 // Marks the parent Suspense boundary so it knows to spawn the deferred lane. If something in it
 // suspends, nothing else remembers that lane. A component that rendered before its boundary
 // began, or that was kept, does this once it's in there.
-export function markDeferredWorkInBoundary(lanes: Lanes): void {
+function markDeferredWorkInBoundary(lanes: Lanes): void {
   if (!includesSomeLane(lanes, workInProgressDeferredLane)) {
     return;
   }
@@ -900,10 +844,6 @@ export function scheduleViewTransitionEvent(
     }
     pendingViewTransitionEvents.push(callback.bind(null, instance));
   }
-}
-
-export function peekDeferredLane(): Lane {
-  return workInProgressDeferredLane;
 }
 
 // An update from outside of React usually means that nothing loops. But an effect
@@ -1842,21 +1782,6 @@ function isRenderConsistentWithExternalStores(finishedWork: Fiber): boolean {
       // Found an inconsistent store.
       return false;
     }
-    if ((node.flags & StoreConsistency) !== NoFlags) {
-      // What was updated without a fiber. That isn't in subtreeFlags, because the children
-      // can still be what's on the page, with the values from before.
-      let update = getFirstUpdate(node);
-      for (; update !== null; update = update.next) {
-        const {fiber, change, work} = update;
-        if (
-          change === Added
-            ? !isRenderConsistentWithExternalStores(fiber)
-            : work !== null && readsChangedStore(work)
-        ) {
-          return false;
-        }
-      }
-    }
     const child = node.child;
     if (node.subtreeFlags & StoreConsistency && child !== null) {
       const childrenParent = getParentOfChildren(node);
@@ -2264,7 +2189,7 @@ function pauseUncommittedRenders(root: FiberRoot): void {
 function changesWhatShows(finishedWork: Fiber): boolean {
   return (
     ((finishedWork.flags | finishedWork.subtreeFlags) &
-      (MutationMask & ~(DirectUpdate | Update | Ref))) !==
+      (MutationMask & ~(Cloned | Update | Ref))) !==
     NoFlags
   );
 }
@@ -2280,342 +2205,6 @@ function cancelSuspendedCommit(root: FiberRoot): void {
   }
 }
 
-// Elements point to the fiber that created them, and it has the previous state.
-function releasePreviousStateInDEV(updates: ListedUpdate): void {
-  for (
-    let update: ListedUpdate | null = updates;
-    update !== null;
-    update = update.next
-  ) {
-    const {work} = update;
-    if (work !== null) {
-      work.memoizedState = work.updateQueue = null;
-    }
-  }
-}
-
-// The root whose only updated component rendered already, but that needs a fiber.
-let rootAfterOnlyUpdate: FiberRoot | null = null;
-// After such an update, the component that has all other work of its root, or something in
-// it does. For example a transition that starts with an update that shows it's pending.
-let componentWithOtherWork: Fiber | null = null;
-let rootWithOtherWork: FiberRoot | null = null;
-
-// If components were updated and nothing else is going on, this renders them, and if only
-// attributes and texts change, it commits them as well. There's no fiber for the root then,
-// and none of what a render and a commit prepare for everything else. Returns false if the
-// caller has to find out what to do.
-export function performOnlyUpdate(root: FiberRoot): boolean {
-  const lanes = getOnlyLanes(root);
-  if (
-    lanes === NoLanes ||
-    root.pausedRenders !== null ||
-    root.finishedRender !== null ||
-    root.cancelPendingCommit !== null ||
-    root.timeoutHandle !== noTimeout ||
-    executionContext !== NoContext ||
-    workInProgressRoot !== null ||
-    rootAboutToCommit !== null ||
-    pendingEffectsStatus !== NO_PENDING_EFFECTS ||
-    pendingViewTransition !== null ||
-    supportsPersistence
-  ) {
-    return false;
-  }
-  settlePermanentTree();
-  const current = root.current;
-  const otherWork = rootWithOtherWork === root ? componentWithOtherWork : null;
-  rootWithOtherWork = componentWithOtherWork = null;
-  const previousLanes = current.lanes | current.childLanes;
-  if (
-    current.memoizedState.isDehydrated ||
-    (otherWork === null && includesSomeLane(previousLanes, lanes))
-  ) {
-    return false;
-  }
-  const fiber = finishQueueingConcurrentUpdates(root, otherWork);
-  return (
-    fiber !== null &&
-    fiber !== current &&
-    !(includesTransitionLane(lanes) && mayHaveToAnimateOrWait(root)) &&
-    performUpdateOfComponent(
-      root,
-      lanes,
-      fiber,
-      previousLanes === NoLanes || otherWork !== null,
-    )
-  );
-}
-
-/** @noinline */
-function mayHaveToAnimateOrWait(root: FiberRoot): boolean {
-  return (
-    (root.current.mode & HasViewTransitionMode) !== NoMode ||
-    // It can also be one of another root.
-    suspendOnActiveViewTransition(
-      startSuspendingCommit(),
-      root.containerInfo,
-    ) !== false
-  );
-}
-
-// What's in a hidden Activity renders later. So if its only update is urgent, a render would
-// find nothing to do except for that. This does the same without one. Returns false if the
-// component isn't hidden.
-/** @noinline */
-function deferHiddenUpdate(
-  root: FiberRoot,
-  fiber: Fiber,
-  lanes: Lanes,
-): boolean {
-  if (
-    includesTransitionLane(lanes) ||
-    // The hidden content remembers which of them it has to wait for.
-    lanesOfRunningActions !== NoLanes ||
-    isDevToolsPresent
-  ) {
-    return false;
-  }
-  let hidden: Fiber | null = null;
-  let node: Fiber = fiber;
-  while (node.return !== null) {
-    node = node.return;
-    if (node.alternate !== null) {
-      return false;
-    }
-    if (node.tag === OffscreenComponent && isHiddenBoundary(node)) {
-      // The outer one decides when all of it renders.
-      hidden = node;
-    }
-  }
-  if (
-    hidden === null ||
-    node !== root.current ||
-    (hidden.return as any).tag !== ActivityComponent ||
-    hidden.memoizedState === null
-  ) {
-    return false;
-  }
-  hidden.memoizedState = {
-    ...hidden.memoizedState,
-    baseLanes: mergeLanes(hidden.memoizedState.baseLanes, lanes),
-  };
-  hidden.lanes = OffscreenLane;
-  node = hidden;
-  while (true) {
-    node.childLanes = removeLanes(node.childLanes, lanes) | OffscreenLane;
-    if (node.return === null) {
-      break;
-    }
-    node = node.return;
-  }
-  root.callbackNode = null;
-  root.callbackPriority = NoLane;
-  markOnlyLanesFinished(
-    root,
-    lanes,
-    node.lanes | node.childLanes | getConcurrentlyUpdatedLanesForRoot(root),
-    NoLane,
-    NoLanes,
-  );
-  ensureRootIsScheduled(root);
-  return true;
-}
-
-function commitOnlyPhases(
-  root: FiberRoot,
-  updates: ListedUpdate,
-  flags: Flags,
-  lanes: Lanes,
-): Array<CapturedValue<mixed>> | null {
-  let recoverableErrors = null;
-  const hasLayoutEffects = (flags & Callback) !== NoFlags;
-  prepareForCommit(root.containerInfo);
-  try {
-    if (hasLayoutEffects) {
-      commitDirectEffectEvents(updates);
-    }
-    commitOnlyMutations(root, updates, flags, lanes);
-  } finally {
-    resetAfterCommit(root.containerInfo);
-  }
-  // Layout effects can read the texts that this puts right.
-  if (repairPage !== null) {
-    recoverableErrors = repairPage(null);
-  }
-  if (hasLayoutEffects) {
-    commitDirectLayoutEffects(root, lanes, updates, Infinity);
-  }
-  return recoverableErrors;
-}
-
-// This is a function of its own, so that V8 doesn't compile it to mount or unmount a root.
-/** @noinline */
-function performUpdateOfComponent(
-  root: FiberRoot,
-  lanes: Lanes,
-  fiber: Fiber,
-  hasAllWork: boolean,
-): boolean {
-  const current = root.current;
-  const isTransition = includesTransitionLane(lanes);
-  if (
-    // Queueing the update found this out, so that others don't search for it.
-    getLanesWithHiddenUpdates(root, lanes) !== NoLanes &&
-    deferHiddenUpdate(root, fiber, lanes)
-  ) {
-    return true;
-  }
-  if (__DEV__) {
-    resetOwnerStackLimit();
-    ReactStrictModeWarnings.discardPendingWarnings();
-  }
-  executionContext = RenderContext;
-  const previousDispatcher = pushDispatcher(root.containerInfo);
-  const previousAsyncDispatcher = pushAsyncDispatcher();
-  startOnlyUpdate(root, lanes);
-  workInProgressRoot = root;
-  workInProgressRootRenderLanes =
-    entangledRenderLanes =
-    workInProgressRootEntangledRenderLanes =
-      lanes;
-  workInProgressRootSkippedLanes = workInProgressRootRenderPhaseUpdatedLanes =
-    NoLanes;
-  workInProgressDeferredLane = NoLane;
-  workInProgressSuspendedRetryLanes = NoLanes;
-  isRenderingConcurrently = isTransition;
-  isEagerAttempt = false;
-  if (isTransition) {
-    resetRenderTimer();
-  }
-  resetHydrationState();
-  const didCompare = compareOnlyComponent(fiber, current, lanes);
-  stopRendering(NoContext, previousDispatcher, previousAsyncDispatcher);
-  workInProgressRoot = null;
-  workInProgressRootRenderLanes = NoLanes;
-  if (!didCompare) {
-    finishOnlyUpdate();
-    return false;
-  }
-  // DevTools and the tracks in the Performance panel read what changed from the root. So in
-  // development, the component renders and is compared like in production, but in a browser
-  // the root commits it. React's own tests commit it like in production.
-  const updates =
-    isDevToolsPresent ||
-    (enableComponentPerformanceTrack &&
-      supportsUserTiming &&
-      (current.mode & ProfileMode) !== NoMode)
-      ? null
-      : takeOnlyUpdates(isTransition);
-  if (updates === null) {
-    rootAfterOnlyUpdate = root;
-    performWorkOnRoot(root, lanes, !isTransition, false);
-    return true;
-  }
-
-  const previousTask = root.callbackNode;
-  root.callbackNode = null;
-  root.callbackPriority = NoLane;
-  setCanAnimateCommit(false);
-  const flags = flagsOfOnlyUpdates;
-  const hasPassiveEffects = (flags & Passive) !== NoFlags;
-  if (
-    hasPassiveEffects &&
-    // Otherwise they run at the end of this commit.
-    (!includesSyncLane(lanes) ||
-      // The task still comes in time for the effects of what waits. Without it, they'd run
-      // after tasks that the app schedules in this commit.
-      root.pendingLanes !== lanes ||
-      // It isn't canceled, and can render what's updated after this.
-      previousTask !== null ||
-      firstScheduledRoot !== root ||
-      root.next !== null)
-  ) {
-    schedulePassiveEffects();
-  }
-  if (__DEV__) {
-    flushRenderPhaseStrictModeWarningsInDEV();
-    if (hasPotentialUseWarnings()) {
-      clearUseWarningsOfRoot(root);
-    }
-  }
-  const recoverableErrors = commitWithPriority(
-    commitOnlyPhases,
-    root,
-    updates,
-    flags,
-    lanes,
-  );
-  finishOnlyUpdate();
-  releaseComparedFibers();
-  if (!hasPassiveEffects && (flags & Placement) !== NoFlags) {
-    detachRemovedTrees();
-  }
-  // The lane of useDeferredValue. Its component is in the list, but the parents don't know.
-  const deferredLane = workInProgressDeferredLane;
-  if (deferredLane !== NoLane) {
-    for (
-      let update: ListedUpdate | null = updates;
-      update !== null;
-      update = update.next
-    ) {
-      const {fiber: updated, work} = update;
-      // A class has none anymore, but it can't defer a value.
-      const render = work !== null ? getEarlyRender(work) : null;
-      if (render !== null && includesSomeLane(render.lanes, deferredLane)) {
-        markDeferredLaneFromFiberToRoot(updated, deferredLane);
-      }
-    }
-  }
-  markOnlyLanesFinished(
-    root,
-    lanes,
-    current.lanes |
-      current.childLanes |
-      getConcurrentlyUpdatedLanesForRoot(root),
-    deferredLane,
-    workInProgressSuspendedRetryLanes,
-  );
-  cleanUpIndicatorIfDone(root);
-  if (hasAllWork && (current.lanes | current.childLanes) !== NoLanes) {
-    componentWithOtherWork = fiber;
-    rootWithOtherWork = root;
-  }
-  requestPaint();
-  if (recoverableErrors !== null) {
-    reportRecoverableErrors(root, recoverableErrors);
-  }
-  if (root.pendingLanes === NoLanes) {
-    legacyErrorBoundariesThatAlreadyFailed = null;
-  } else {
-    pingLanesWhenActionsFinish(root);
-  }
-  if (hasPassiveEffects) {
-    pendingEffectsStatus = PENDING_PASSIVE_PHASE;
-    pendingEffectsRoot = root;
-    pendingEffectsLanes = lanes;
-    pendingOnlyUpdates = updates;
-    if (includesSyncLane(lanes)) {
-      flushPassiveEffects();
-    }
-  } else if (__DEV__) {
-    nestedPassiveUpdateCount = 0;
-    rootWithPassiveNestedUpdates = null;
-    releasePreviousStateInDEV(updates);
-  }
-  if (root.pendingLanes !== NoLanes) {
-    ensureRootIsScheduled(root);
-  } else {
-    ensureRootIsUnscheduled();
-  }
-  if (__DEV__) {
-    onCommitRootTestSelector();
-  }
-  countNestedUpdates(root, lanes);
-  flushSyncWorkOnAllRoots();
-  return true;
-}
-
 function prepareFreshStack(
   root: FiberRoot,
   lanes: Lanes,
@@ -2623,9 +2212,6 @@ function prepareFreshStack(
 ): Fiber {
   rootWithoutSiblings = null;
   didLeaveOutSiblings = false;
-  // Then it began already, and has rendered a component.
-  const isAfterOnlyUpdate = rootAfterOnlyUpdate !== null;
-  rootAfterOnlyUpdate = rootWithOtherWork = componentWithOtherWork = null;
   if (lanes !== NoLanes) {
     // Without lanes this only resets the root, and that can happen while the
     // effects of another one still run.
@@ -2872,9 +2458,7 @@ function prepareFreshStack(
   resetWorkInProgressStack();
   popProvidersInside(null);
   const entangledLanes = getEntangledLanes(root, lanes);
-  const resumed = isAfterOnlyUpdate
-    ? null
-    : startRender(root, lanes, entangledLanes);
+  const resumed = startRender(root, lanes, entangledLanes);
   workInProgressRoot = root;
   const rootWorkInProgress: Fiber =
     resumed !== null ? resumed.root : createWorkInProgress(root.current, null);
@@ -2904,13 +2488,10 @@ function prepareFreshStack(
   workInProgressRootDidAttachPingListener = false;
   workInProgressRootExitStatus = RootInProgress;
   workInProgressRootInterleavedUpdatedLanes = NoLanes;
-  if (!isAfterOnlyUpdate) {
-    workInProgressRootSkippedLanes =
-      resumed !== null ? resumed.skippedLanes : NoLanes;
-    workInProgressRootRenderPhaseUpdatedLanes = NoLanes;
-    workInProgressDeferredLane =
-      resumed !== null ? resumed.deferredLane : NoLane;
-  }
+  workInProgressRootSkippedLanes =
+    resumed !== null ? resumed.skippedLanes : NoLanes;
+  workInProgressRootRenderPhaseUpdatedLanes = NoLanes;
+  workInProgressDeferredLane = resumed !== null ? resumed.deferredLane : NoLane;
   workInProgressRootPingedLanes = NoLanes;
   workInProgressSuspendedRetryLanes = NoLanes;
   workInProgressRootConcurrentErrors = null;
@@ -2926,28 +2507,8 @@ function prepareFreshStack(
   entangledRenderLanes = workInProgressRootEntangledRenderLanes =
     entangledLanes;
 
-  if (!isAfterOnlyUpdate) {
-    finishQueueingConcurrentUpdates(root, null);
-  }
-  // Otherwise that happened before the component rendered. What it updated since then is
-  // for the next render.
-  isRenderingConcurrently = isSync !== true;
-  if (
-    isAfterOnlyUpdate &&
-    updateRootForOnlyComponent(rootWorkInProgress, entangledLanes)
-  ) {
-    if (
-      enableProfilerTimer &&
-      (rootWorkInProgress.mode & ProfileMode) !== NoMode
-    ) {
-      completeUnitOfWork(rootWorkInProgress);
-    } else {
-      workInProgress = null;
-      workInProgressRootExitStatus = RootCompleted;
-    }
-  }
-
-  if (__DEV__ && !isAfterOnlyUpdate) {
+  finishQueueingConcurrentUpdates(root);
+  if (__DEV__) {
     resetOwnerStackLimit();
 
     ReactStrictModeWarnings.discardPendingWarnings();
@@ -3206,6 +2767,10 @@ function pushAsyncDispatcher() {
 
 function popAsyncDispatcher(prevAsyncDispatcher: any) {
   ReactSharedInternals.A = prevAsyncDispatcher;
+}
+
+export function peekDeferredLane(): Lane {
+  return workInProgressDeferredLane;
 }
 
 export function markRenderDerivedCause(fiber: Fiber): void {
@@ -3581,18 +3146,10 @@ function renderRoot(
 // The work loop is an extremely hot path. Tell Closure not to inline it.
 /** @noinline */
 function workLoopSync() {
-  isRenderingConcurrently = false;
   // Perform work without checking if we need to yield between fiber.
   while (workInProgress !== null) {
     performUnitOfWork(workInProgress);
   }
-}
-
-// Whether the current work loop stops when the browser has something to do.
-let isRenderingConcurrently = false;
-
-export function canPauseRender(): boolean {
-  return isRenderingConcurrently;
 }
 
 function shouldFinishHydrating(): boolean {
@@ -3603,13 +3160,8 @@ function shouldFinishHydrating(): boolean {
   );
 }
 
-export function shouldPauseRender(): boolean {
-  return isRenderingConcurrently && shouldYield() && !shouldFinishHydrating();
-}
-
 /** @noinline */
 function workLoopConcurrentByScheduler() {
-  isRenderingConcurrently = true;
   // Perform work until Scheduler asks us to yield
   while (
     workInProgress !== null &&
@@ -3988,21 +3540,9 @@ function panicOnRootError(root: FiberRoot, error: mixed) {
 }
 
 function beginAgain(unitOfWork: Fiber): void {
-  const current = unitOfWork.alternate;
-  if (
-    current !== null
-      ? getEarlyRenderedWork(current, unitOfWork.pendingProps) === unitOfWork
-      : hasUsableFailure(unitOfWork)
-  ) {
-    // It only rendered, and didn't begin yet.
-    return;
-  }
-  // Something changed since.
-  takeEarlyRender(unitOfWork);
   resetDuration(unitOfWork);
   const {flags, memoizedState, updateQueue} = unitOfWork;
   keepMemoCache(unitOfWork);
-  discardDirectUpdates(unitOfWork);
   resetWorkInProgress(unitOfWork, entangledRenderLanes);
   if (rendersWithKeptHooks(unitOfWork)) {
     unitOfWork.memoizedState = memoizedState;
@@ -4021,111 +3561,6 @@ function completeResumedUnitOfWork(unitOfWork: Fiber): void {
     workInProgress = returnFiber;
     completeUnitOfWork(returnFiber);
   }
-}
-
-function canRenderAdded(fiber: Fiber, canRenderNow: boolean): boolean {
-  switch (fiber.tag) {
-    case HostText:
-    case ContextProvider:
-      return true;
-    case Fragment:
-      return fiber.ref === null;
-    case HostComponent:
-      return (
-        canAddElement() &&
-        // It gets its instance before what's in it does. Browsers only have images here, but
-        // other renderers can have elements with children.
-        (fiber.pendingProps.children == null ||
-          !mayInstanceSuspendCommit(fiber.type, fiber.pendingProps))
-      );
-    case FunctionComponent:
-    case ClassComponent:
-    case ForwardRef:
-    case ContextConsumer:
-    case MemoComponent:
-    case SimpleMemoComponent:
-      // Components have to wait if one before them does, so that they render in order.
-      return canRenderNow && !shouldPauseRender();
-    case SuspenseComponent:
-      return !canPauseRender() && !isInRowOfSuspenseList(fiber);
-    case OffscreenComponent:
-      return !canPauseRender() && !isCurrentTreeHidden();
-    case HostPortal:
-      // It's often a whole page that another one replaces, see canRemoveTree.
-      return !canPauseRender();
-    default:
-      return false;
-  }
-}
-
-// While an update adds something, its instances are created once all of it has rendered. Then
-// the processor doesn't go back and forth between the two for each element, which takes up to
-// 14% longer when a whole page is added, with as many instructions.
-export let isRenderingAdded: boolean = false;
-
-// Renders something that an update adds, while its parent is compared. Returns false if it
-// needs a parent with a fiber. It's like the normal loop, but nothing in here can pause, so
-// only this function has to know where it is.
-export function renderAdded(
-  added: Fiber,
-  parent: Fiber,
-  canRenderNow: boolean,
-): boolean {
-  const isProfiling =
-    enableProfilerTimer && (added.mode & ProfileMode) !== NoMode;
-  const timerOfOwner = isProfiling ? getRunningTimer() : -1;
-  const startTime = isProfiling ? getProfilerTime() : 0;
-  let unit: Fiber = added;
-  // The closest one that began and isn't complete.
-  let begun: Fiber | null = null;
-  isRenderingAdded = true;
-  try {
-    while (true) {
-      if (!canRenderAdded(unit, canRenderNow)) {
-        begun = unit.return as any;
-        markRestNotStarted(unit, parent);
-        break;
-      }
-      const child = beginUnitOfWork(unit);
-      unit.memoizedProps = unit.pendingProps;
-      if (child !== null) {
-        unit = child;
-        continue;
-      }
-      completeFiber(unit);
-      while (unit !== added && unit.sibling === null) {
-        unit = unit.return as any;
-        completeFiber(unit);
-      }
-      if (unit === added) {
-        break;
-      }
-      unit = unit.sibling as any;
-    }
-  } catch (thrownValue) {
-    begun = unit;
-    markRestNotStarted(unit, parent);
-    keepFailure(unit, thrownValue);
-    resetHooksAfterThrow();
-    resetSuspendedWorkLoopOnUnwind(unit);
-  } finally {
-    // This is for all roots. If the stack is full, the calls above can throw too.
-    isRenderingAdded = false;
-  }
-  const didRender = begun === null;
-  while (begun !== null && begun !== parent) {
-    unwindInterruptedWork(null, begun, workInProgressRootRenderLanes);
-    begun = begun.return;
-  }
-  const isComplete = createInstancesOfAdded(
-    added,
-    getHostContext(),
-    getRootHostContainer(),
-  );
-  if (isProfiling) {
-    continueTimer(timerOfOwner, startTime);
-  }
-  return didRender && isComplete;
 }
 
 function completeFiber(completedWork: Fiber): Fiber | null {
@@ -4881,7 +4316,7 @@ function flushMutationEffects(): void {
   //
   // If the render does not commit, the updates stay in the queue until the
   // next render starts.
-  finishQueueingConcurrentUpdates(root, null);
+  finishQueueingConcurrentUpdates(root);
 }
 
 function cleanUpIndicatorIfDone(root: FiberRoot): void {
@@ -5492,33 +4927,20 @@ function flushPassiveEffectsImpl() {
   const prevExecutionContext = executionContext;
   executionContext |= CommitContext;
 
-  const updates = pendingOnlyUpdates;
-  if (updates !== null) {
-    pendingOnlyUpdates = null;
-    commitOnlyPassiveEffects(root, updates, lanes);
-    // Their cleanups needed what was removed.
-    detachRemovedTrees();
-  } else {
-    commitPassiveUnmountEffects(root.current);
-    commitPassiveMountEffects(
-      root,
-      root.current,
-      lanes,
-      pendingEffectsRenderEndTime,
-    );
-  }
+  commitPassiveUnmountEffects(root.current);
+  commitPassiveMountEffects(
+    root,
+    root.current,
+    lanes,
+    pendingEffectsRenderEndTime,
+  );
 
   if (enableSchedulingProfiler) {
     markPassiveEffectsStopped();
   }
 
   if (__DEV__) {
-    if (updates !== null) {
-      // Nothing that has to run its effects twice is added without the root.
-      releasePreviousStateInDEV(updates);
-    } else {
-      commitDoubleInvokeEffectsInDEV(root);
-    }
+    commitDoubleInvokeEffectsInDEV(root);
   }
 
   executionContext = prevExecutionContext;
