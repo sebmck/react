@@ -445,7 +445,7 @@ This is [release 24](https://github.com/sebmck/react/releases/tag/one-update-pat
 
 **More is slower than faster, in every browser.** Above all what happens for the first time: opening a page, the first click, going to another page and back. Only Firefox goes to another page faster. That’s 1 to 3 ms on this fast Mac, so nobody sees a single one of them, but on a slow phone it’s more. What we do about it is in [Status](BRANCH.md#slower-than-today-and-what-we-do-about-it).
 
-This is release 21, and three releases changed these actions since. All of it is being timed again with release 25.
+This is release 21, and three releases changed these actions since. None of it has been timed again since.
 
 | | Until React is done | | | Until people see it | | |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -849,7 +849,7 @@ The first row is what kind of work it is, and the second which function it was f
 | The same, until the theme changes | 40 ms | ⚪ Unclear |
 
 - **Who gains from it:** people who type over a long list on a slow device. If nobody interrupts a render, pausing never runs: not once in 100 calm clicks and keys in our app, react-admin, antd and tldraw.
-- **What we do about the two losses:** we're looking for their causes. The box is probably the first click while a page still starts, and [a fix for that](BRANCH.md#slower-than-today-and-what-we-do-about-it) comes with the next batch.
+- **What we do about the two losses:** we're looking for their causes. The box is probably the first click while a page still starts, and [a fix for that](BRANCH.md#slower-than-today-and-what-we-do-about-it) isn't merged.
 - **What this can't say:** we compared whole versions, so other changes can be behind each of these numbers.
 
 ### What keeping interrupted work is for
