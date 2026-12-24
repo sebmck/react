@@ -1957,7 +1957,6 @@ function createMeasurement(
       computedStyle.overflow !== 'visible' ||
       computedStyle.filter !== 'none' ||
       computedStyle.mask !== 'none' ||
-      computedStyle.mask !== 'none' ||
       computedStyle.borderRadius !== '0px',
     view:
       // If the instance was within the bounds of the viewport. We don't care as
@@ -2045,6 +2044,9 @@ export function hasInstanceAffectedParent(
 // This timeout is also used for Suspensey Images when they're blocking a View Transition.
 const SUSPENSEY_FONT_AND_IMAGE_TIMEOUT = 500;
 
+const skippedViewTransitionError =
+  /^Transition was aborted because of invalid state\.?$|hidden\.?$|viewport (?:resize|size changed)\.?$/i;
+
 function customizeViewTransitionError(
   error: Object,
   ignoreAbort: boolean,
@@ -2084,39 +2086,27 @@ function customizeViewTransitionError(
       }
       case 'InvalidStateError': {
         // Skip unactionable cases like the document being hidden or the viewport
-        // being resized.
-        switch (error.message) {
-          // Chrome 152 and earlier use a generic error message instead of specific
-          // reasons. Some of these errors are important to surface like duplicate name
-          // errors but it's too noisy for the unactionable cases. Therefore, we hide
-          // all of them and hopefully it surfaces in another browser.
-          case 'Transition was aborted because of invalid state':
-          case 'Transition was aborted because of invalid state.': // Chrome 153+
-          case 'Transition was aborted because of invalid state. Document hidden': // Chrome 153+
-          case 'Transition was aborted because of invalid state. Viewport size changed': // Chrome 153+
-          case 'Skipped ViewTransition due to document being hidden': // Firefox
-          case 'Skipped view transition due to viewport resize': // Firefox
-          case 'View transition was skipped because document visibility state is hidden.': // Safari
-          case 'Skipping view transition because document visibility state has become hidden.': // Safari
-          case 'Skipping view transition because viewport size changed.': // Safari
-            // Skip logging this. This is not considered an error.
-            return null;
-          // Chrome 153+ reports these when verifying the transition names fails while
-          // capturing the old or new state. The specific reason is only logged to
-          // the console.
-          case 'Transition was aborted because of invalid state. Snapshot capture failed':
-          case 'Transition was aborted because of invalid state. Animation start failed': {
-            if (__DEV__) {
-              // eslint-disable-next-line react-internal/prod-error-codes
-              return new Error(
-                'A ViewTransition could not start. This usually means that two elements ' +
-                  'have the same view-transition-name at the same time. ' +
-                  'Check the console for details.',
-                {cause: error},
-              );
-            }
-            break;
-          }
+        // being resized (Chrome 152/153+, Firefox, Safari).
+        if (
+          typeof error.message === 'string' &&
+          skippedViewTransitionError.test(error.message)
+        ) {
+          return null;
+        }
+        if (
+          __DEV__ &&
+          (error.message ===
+            'Transition was aborted because of invalid state. Snapshot capture failed' ||
+            error.message ===
+              'Transition was aborted because of invalid state. Animation start failed')
+        ) {
+          // eslint-disable-next-line react-internal/prod-error-codes
+          return new Error(
+            'A ViewTransition could not start. This usually means that two elements ' +
+              'have the same view-transition-name at the same time. ' +
+              'Check the console for details.',
+            {cause: error},
+          );
         }
         break;
       }
@@ -3267,13 +3257,17 @@ function toggleObserver(
   let hasElement = false;
   findFragmentChild(fragmentInstance, false, (node, child) => {
     if (child.tag === HostText) {
-      hasText = true;
+      if (__DEV__) {
+        hasText = true;
+      }
     } else {
-      hasElement = true;
+      if (__DEV__) {
+        hasElement = true;
+      }
       observer[method](node);
     }
   });
-  return hasText && !hasElement;
+  return __DEV__ ? hasText && !hasElement : false;
 }
 
 fragmentPrototype.observeUsing = function (

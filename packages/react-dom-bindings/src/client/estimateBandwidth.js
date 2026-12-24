@@ -7,20 +7,7 @@
  * @flow
  */
 
-function isLikelyStaticResource(initiatorType: string) {
-  switch (initiatorType) {
-    case 'css':
-    case 'script':
-    case 'font':
-    case 'img':
-    case 'image':
-    case 'input':
-    case 'link':
-      return true;
-    default:
-      return false;
-  }
-}
+const STATIC_RESOURCE_TYPES = /^(css|script|font|img|image|input|link)$/;
 
 export default function estimateBandwidth(): number {
   // Estimate the current bandwidth for downloading static resources given resources already
@@ -31,61 +18,48 @@ export default function estimateBandwidth(): number {
     let bits = 0;
     const resourceEntries = performance.getEntriesByType('resource');
     for (let i = 0; i < resourceEntries.length; i++) {
-      const entry = resourceEntries[i];
-      // $FlowFixMe[prop-missing]
+      const entry: any = resourceEntries[i];
       const transferSize: number = entry.transferSize;
-      // $FlowFixMe[prop-missing]
-      const initiatorType: string = entry.initiatorType;
       const duration = entry.duration;
       if (
         !transferSize ||
         !duration ||
-        !isLikelyStaticResource(initiatorType)
+        !STATIC_RESOURCE_TYPES.test(entry.initiatorType)
       ) {
-        // Skip cached, cross-orgin entries and resources likely to be dynamically generated.
+        // Skip cached, cross-origin entries and resources likely to be dynamically generated.
         continue;
       }
       // Find any overlapping entries that were transferring at the same time since the total
       // bps at the time will include those bytes.
       let overlappingBytes = 0;
-      // $FlowFixMe[prop-missing]
       const parentEndTime: number = entry.responseEnd;
       let j;
       for (j = i + 1; j < resourceEntries.length; j++) {
-        const overlapEntry = resourceEntries[j];
+        const overlapEntry: any = resourceEntries[j];
         const overlapStartTime = overlapEntry.startTime;
         if (overlapStartTime > parentEndTime) {
           break;
         }
-        // $FlowFixMe[prop-missing]
         const overlapTransferSize: number = overlapEntry.transferSize;
-        // $FlowFixMe[prop-missing]
-        const overlapInitiatorType: string = overlapEntry.initiatorType;
         if (
           !overlapTransferSize ||
-          !isLikelyStaticResource(overlapInitiatorType)
+          !STATIC_RESOURCE_TYPES.test(overlapEntry.initiatorType)
         ) {
-          // Skip cached, cross-orgin entries and resources likely to be dynamically generated.
           continue;
         }
-        // $FlowFixMe[prop-missing]
         const overlapEndTime: number = overlapEntry.responseEnd;
-        const overlapFactor =
-          overlapEndTime < parentEndTime
+        overlappingBytes +=
+          overlapTransferSize *
+          (overlapEndTime < parentEndTime
             ? 1
             : (parentEndTime - overlapStartTime) /
-              (overlapEndTime - overlapStartTime);
-        overlappingBytes += overlapTransferSize * overlapFactor;
+              (overlapEndTime - overlapStartTime));
       }
-      // Skip past any entries we already considered overlapping. Otherwise we'd have to go
-      // back to consider previous entries when we then handled them.
+      // Skip past any entries we already considered overlapping.
       i = j - 1;
 
-      const bps =
-        ((transferSize + overlappingBytes) * 8) / (entry.duration / 1000);
-      bits += bps;
-      count++;
-      if (count > 10) {
+      bits += ((transferSize + overlappingBytes) * 8) / (duration / 1000);
+      if (++count > 10) {
         // We have enough to get an average.
         break;
       }
@@ -98,15 +72,10 @@ export default function estimateBandwidth(): number {
   // Fallback to the navigator.connection estimate if available
   // $FlowFixMe[prop-missing]
   const connection = navigator.connection;
-  if (connection) {
-    const downlink: ?number = connection.downlink;
-    if (typeof downlink === 'number') {
-      return downlink;
-    }
+  if (connection && typeof connection.downlink === 'number') {
+    return connection.downlink;
   }
 
   // Otherwise, use a default of 5mbps to compute heuristics.
-  // This can happen commonly in Safari if all static resources and images are loaded
-  // cross-orgin.
   return 5;
 }

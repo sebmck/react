@@ -13,6 +13,7 @@ import type {AnyNativeEvent} from './PluginModuleType';
 import type {ReactSyntheticEvent} from './ReactSyntheticEventType';
 import type {Fiber} from 'react-reconciler/src/ReactInternalTypes';
 import {allNativeEvents, registrationNames} from './EventRegistry';
+import {mediaEventTypes} from './DOMEventProperties';
 import {
   SHOULD_NOT_PROCESS_POLYFILL_EVENT_PLUGINS,
   IS_NON_DELEGATED,
@@ -196,33 +197,7 @@ function extractEvents(
   }
 }
 
-// List of events that need to be individually attached to media elements.
-export const mediaEventTypes: Array<DOMEventName> = [
-  'abort',
-  'canplay',
-  'canplaythrough',
-  'durationchange',
-  'emptied',
-  'encrypted',
-  'ended',
-  'error',
-  'loadeddata',
-  'loadedmetadata',
-  'loadstart',
-  'pause',
-  'play',
-  'playing',
-  'progress',
-  'ratechange',
-  'resize',
-  'seeked',
-  'seeking',
-  'stalled',
-  'suspend',
-  'timeupdate',
-  'volumechange',
-  'waiting',
-];
+export {mediaEventTypes};
 
 // We should not delegate these events to the container, but rather
 // set them on the actual target element itself. This is primarily
@@ -242,21 +217,25 @@ export const nonDelegatedEvents: Set<DOMEventName> = new Set([
   ...mediaEventTypes,
 ]);
 
+const errorAndLoadEvents: Array<DOMEventName> = ['error', 'load'];
+const invalidEvents: Array<DOMEventName> = ['invalid'];
+const loadEvents: Array<DOMEventName> = ['load'];
+
 const nonDelegatedEventsByTag: {[tag: string]: Array<DOMEventName>} = {
   __proto__: null as any,
   audio: mediaEventTypes,
   details: ['toggle'],
   dialog: ['beforetoggle', 'toggle', 'cancel', 'close'],
-  embed: ['error', 'load'],
-  iframe: ['load'],
-  image: ['error', 'load'],
-  img: ['error', 'load'],
-  input: ['invalid'],
-  link: ['error', 'load'],
-  object: ['load'],
-  select: ['invalid'],
-  source: ['error', 'load'],
-  textarea: ['invalid'],
+  embed: errorAndLoadEvents,
+  iframe: loadEvents,
+  image: errorAndLoadEvents,
+  img: errorAndLoadEvents,
+  input: invalidEvents,
+  link: errorAndLoadEvents,
+  object: loadEvents,
+  select: invalidEvents,
+  source: errorAndLoadEvents,
+  textarea: invalidEvents,
   video: mediaEventTypes,
 };
 

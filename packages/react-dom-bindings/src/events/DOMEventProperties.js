@@ -97,6 +97,22 @@ function registerLateEvents(
   });
 }
 
+// List of events that need to be individually attached to media elements.
+const discreteMediaEvents = 'pause play rateChange seeked volumeChange';
+const defaultMediaEvents =
+  'abort canPlay canPlayThrough durationChange emptied encrypted ended ' +
+  'error loadedData loadedMetadata loadStart playing progress ' +
+  'seeking stalled suspend timeUpdate waiting';
+
+export const mediaEventTypes: Array<DOMEventName> = (
+  defaultMediaEvents +
+  ' ' +
+  discreteMediaEvents +
+  ' resize'
+)
+  .toLowerCase()
+  .split(' ') as any;
+
 export function registerSimpleEvents(): void {
   // NOTE: Capitalization is important in these lists!
   //
@@ -111,18 +127,11 @@ export function registerSimpleEvents(): void {
       SyntheticEvent,
       DiscreteEventPriority,
       false,
-      'cancel close fullscreenChange fullscreenError invalid pause play ' +
-        'rateChange seeked volumeChange',
+      'cancel close fullscreenChange fullscreenError invalid ' +
+        discreteMediaEvents,
     ],
     [SyntheticEvent, ContinuousEventPriority, false, 'resize'],
-    [
-      SyntheticEvent,
-      DefaultEventPriority,
-      false,
-      'abort canPlay canPlayThrough durationChange emptied encrypted ended ' +
-        'error load loadedData loadedMetadata loadStart playing progress ' +
-        'seeking stalled suspend timeUpdate waiting',
-    ],
+    [SyntheticEvent, DefaultEventPriority, false, 'load ' + defaultMediaEvents],
     [
       SyntheticMouseEvent,
       DiscreteEventPriority,
